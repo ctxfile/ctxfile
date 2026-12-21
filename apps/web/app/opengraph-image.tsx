@@ -4,7 +4,7 @@ import { ImageResponse } from "next/og";
 export const dynamic = "force-static";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "ctxfile: one context, every agent, all local.";
+export const alt = "ctxfile — Switch agents. Keep the thread.";
 
 const CHIPS = ["Claude Code", "Cursor", "Codex", "Gemini CLI", "any MCP client"];
 
@@ -51,7 +51,8 @@ export default function OpengraphImage() {
         <div
           style={{
             display: "flex",
-            fontSize: 80,
+            flexDirection: "column",
+            fontSize: 88,
             fontWeight: 800,
             letterSpacing: "-3.5px",
             lineHeight: 1.02,
@@ -59,11 +60,12 @@ export default function OpengraphImage() {
             maxWidth: 1000,
           }}
         >
-          Stop re-explaining your project to every AI agent.
+          <span>Switch agents.</span>
+          <span style={{ color: "#ff834b" }}>Keep the thread.</span>
         </div>
 
         <div style={{ display: "flex", fontSize: 28, color: "#a5a49d", marginTop: 26, letterSpacing: "-0.3px" }}>
-          One context file, versioned in your repo. Local-first. Open source.
+          Save a decision in Claude Code. Pick it up in Codex or Cursor.
         </div>
 
         <div style={{ display: "flex", gap: 12, marginTop: 44 }}>

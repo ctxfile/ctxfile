@@ -6,7 +6,7 @@ const COLUMNS = [
     title: "Product",
     links: [
       { href: "/#features", label: "Features" },
-      { href: "/#pricing", label: "Pro" },
+      { href: "/docs/pro", label: "Pro" },
       { href: "/pricing", label: "Pricing" },
       { href: "/security", label: "Security" },
       { href: "/changelog", label: "Changelog" },
@@ -17,7 +17,7 @@ const COLUMNS = [
     title: "Docs",
     links: [
       { href: "/docs", label: "Quickstart" },
-      { href: "/docs/configuration", label: "Configuration" },
+      { href: "/docs/threads", label: "Threads and handoffs" },
       { href: "/docs/connectors", label: "Connectors" },
       { href: "/docs/privacy", label: "Privacy & redaction" },
       { href: "/docs/clients", label: "MCP clients" },
@@ -46,9 +46,8 @@ export function SiteFooter() {
               ctxfile
             </p>
             <p className="foot-claims">
-              <strong>The privacy claims on this site are the literal behavior of the code.</strong> Default path:
-              zero network calls. Every opt-in (Notion, Ollama summaries, consult providers, the anonymous install
-              ping) is off until you enable it.
+              Local handoffs work without an account. Product telemetry is off by default.
+              Your agent controls what it sends to its model provider.
             </p>
           </div>
           {COLUMNS.map((col) => (
@@ -70,7 +69,7 @@ export function SiteFooter() {
         </div>
         <div className="foot-base">
           <span>© 2026 ctxfile · Apache-2.0</span>
-          <span className="foot-tag">Local-first by architecture, not by policy.</span>
+          <span className="foot-tag">Open source · Local by default</span>
         </div>
       </div>
     </footer>

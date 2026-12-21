@@ -31,6 +31,8 @@ const EVENT_ENDPOINT = "https://ping.ctxfile.dev/v1/event";
 
 /** Maps the human event names used in components to the worker's closed set. */
 const EVENT_KEYS: Record<string, string> = {
+  "Prompt copied": "prompt-copied",
+  "Demo command copied": "demo-copied",
   "Setup command copied": "setup-copied",
   "Extension downloaded": "extension-downloaded",
   "Demo opened": "demo-opened",
@@ -63,11 +65,9 @@ export function track(event: string, props?: PlausibleProps): void {
     const body = JSON.stringify(label !== undefined ? { name, label } : { name });
     // sendBeacon survives the navigation a click usually triggers; fetch is
     // the fallback for browsers that lack it.
-    if (typeof navigator.sendBeacon === "function") {
-      navigator.sendBeacon(EVENT_ENDPOINT, new Blob([body], { type: "application/json" }));
-    } else {
-      void fetch(EVENT_ENDPOINT, { method: "POST", body, headers: { "content-type": "application/json" }, keepalive: true });
-    }
+    if (navigator.sendBeacon?.(EVENT_ENDPOINT, new Blob([body], { type: "text/plain" }))) return;
+    void fetch(EVENT_ENDPOINT, { method: "POST", body, keepalive: true, credentials: "omit" })
+      .catch(() => false);
   } catch {
     // Same rule: never break the interaction.
   }

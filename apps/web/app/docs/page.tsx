@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { CONNECT_COMMAND, DEMO_COMMAND, SAVE_PROMPT, RESUME_PROMPT } from "@/lib/handoff";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Quickstart",
-  description: "Install ctxfile, register it with Claude Code or Cursor, and load your first snapshot.",
+  description: "Connect Claude Code, Codex or Cursor, save a session and resume it in a different coding tool.",
 };
 
 export default function Quickstart() {
@@ -11,46 +12,34 @@ export default function Quickstart() {
     <>
       <h1>Quickstart</h1>
       <p className="lede">
-        ctxfile is a local-first MCP server that snapshots your project&apos;s working state (plan, key
-        files, git state, optionally more) into one structured context object any MCP client can load. Install
-        to first snapshot takes about a minute.
+        Save work in one coding tool and pick it up in another on the same computer. No account or
+        subscription required. Use Node.js 20+ on macOS or Linux and 22+ on Windows.
       </p>
-
-      <h2>Install</h2>
-      <pre>
-        <code>npm install -g ctxfile</code>
-      </pre>
+      <h2>Try a sample handoff</h2>
+      <pre><code>{DEMO_COMMAND}</code></pre>
       <p>
-        This gives you the <code>ctxfile</code> binary. It runs as an MCP server over stdio. Your client
-        starts it, talks to it, and stops it. Nothing listens on the network.
+        Available from 0.7.0. The demo uses simulated clients and an in-memory database.
+        Look for the checkout decision and the missing timeout test in the second client’s response.
+        The demo leaves your project and client settings alone.
       </p>
-      <pre>
-        <code>ctxfile --root &lt;dir&gt;</code>
-      </pre>
+      <h2>Connect your tools</h2>
+      <p>Run this in your project. Replace <code>codex</code> with <code>cursor</code> if needed.</p>
+      <pre><code>{CONNECT_COMMAND} claude-code codex</code></pre>
       <p>
-        <code>--root</code> defaults to the current working directory. Configuration is optional: see{" "}
-        <Link href="/docs/configuration">Configuration</Link>.
+        This changes both clients’ user settings. Append <code>--dry-run</code> to preview.
+        For manual setup or older releases, use the <Link href="/docs/clients">per-client instructions</Link>.
+        To use the shorter commands below, install the CLI with <code>npm install -g ctxfile@latest</code>.
       </p>
-
-      <h2>Register with Claude Code</h2>
-      <pre>
-        <code>claude mcp add ctxfile -- ctxfile --root .</code>
-      </pre>
-
-      <h2>Register with Cursor</h2>
+      <h2>Save and resume</h2>
+      <p>Restart both tools in the same folder. After working on a change, ask the first agent to save it.</p>
+      <pre><code>{SAVE_PROMPT}</code></pre>
+      <p>Open a new chat in the other tool and ask it to pick up the thread.</p>
+      <pre><code>{RESUME_PROMPT}</code></pre>
       <p>
-        Add to <code>.cursor/mcp.json</code> (per-project) or <code>~/.cursor/mcp.json</code> (global):
+        Check that the second agent reports the same decision and next step. If the thread is missing,
+        compare the <code>get_context</code> project root in both clients and run <code>ctxfile threads</code>
+        in that directory. See <Link href="/docs/threads">threads and handoffs</Link> for more.
       </p>
-      <pre>
-        <code>{`{
-  "mcpServers": {
-    "ctxfile": {
-      "command": "ctxfile",
-      "args": ["--root", "."]
-    }
-  }
-}`}</code>
-      </pre>
 
       <h2>What your agent sees</h2>
       <div className="table-scroll">
@@ -62,6 +51,10 @@ export default function Quickstart() {
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td>save_session · continue_thread · list_threads</td>
+              <td>Save a summary, resume named work, or find your existing threads.</td>
+            </tr>
             <tr>
               <td>get_context</td>
               <td>

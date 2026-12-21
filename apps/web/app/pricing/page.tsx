@@ -1,3 +1,4 @@
+import { CheckoutLink } from "@/components/CheckoutLink";
 import type { Metadata } from "next";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
@@ -30,11 +31,10 @@ export default function Pricing() {
             Pricing
           </p>
           <h1 className="enter" style={{ animationDelay: "70ms" }}>
-            The core is free. <span className="grad-text">Memory</span> is what you pay for.
+            Local handoffs are free.
           </h1>
           <p className="enter" style={{ animationDelay: "140ms" }}>
-            Everything that snapshots and serves your context is Apache-2.0, forever. Pro adds the parts that make
-            agents feel hired instead of hourly. Sync carries the same context to your phone and every chat app.
+            Save and resume work across coding tools on one computer with the Apache-2.0 core. Pro reads supported session histories automatically. Sync connects your other devices and supported web chats.
           </p>
         </div>
 
@@ -57,12 +57,11 @@ export default function Pricing() {
               <li>Notion and Ollama connectors (opt-in)</li>
             </ul>
             <a className="tier-cta" href="/#install">
-              npm install -g ctxfile
+              Connect your tools
             </a>
           </div>
 
           <div className="tier spot" data-tier="pro">
-            <span className="tier-badge">Most popular</span>
             <h2 style={{ color: "var(--pro)" }}>Pro</h2>
             <p className="price">
               $12 <small>/ month</small>
@@ -77,9 +76,7 @@ export default function Pricing() {
               <li>ctxfile serve: the HTTP door, bearer tokens with scopes</li>
               <li>Offline license: signed key, 14-day grace</li>
             </ul>
-            <a className="tier-cta" href={POLAR_CHECKOUT_URL} rel="noopener">
-              Get Pro via Polar
-            </a>
+            <CheckoutLink plan="Pro" href={POLAR_CHECKOUT_URL} />
           </div>
 
           <div className="tier spot" data-tier="sync" id="sync">
@@ -97,9 +94,7 @@ export default function Pricing() {
               <li>Revocable per-client tokens, every grant auditable</li>
               <li>Bundle with Pro for $15/month</li>
             </ul>
-            <a className="tier-cta" href={POLAR_CHECKOUT_URL} rel="noopener">
-              Get Sync via Polar
-            </a>
+            <CheckoutLink plan="Sync" href={POLAR_CHECKOUT_URL} />
           </div>
 
           <div className="tier spot">
@@ -144,7 +139,7 @@ export default function Pricing() {
         <p className="pricing-fineprint">
           Checkout, receipts, and subscription management are handled by Polar as merchant of record. Your license
           verifies offline against a signed key. The product never phones home to check it. Cancel any time from
-          Polar&apos;s customer portal. Free and Pro keep your data on your machine because it never left. Sync
+          Polar&apos;s customer portal. Local storage is the default. Your agent may send context to its model provider. Sync
           uploads only what you choose, encrypted on your device first; Standard mode is encrypted at rest and in
           transit with zero plaintext persistence (not zero-knowledge, and we say so), Strict mode is true
           end-to-end. The relay is open source, and you can self-host it.

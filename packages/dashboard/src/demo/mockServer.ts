@@ -6,6 +6,7 @@
  * the same contract, so the demo shows exactly what a local install renders.
  */
 
+import { VERSION } from "../../../core/src/version";
 import type {
   ConnectorStatus,
   ContextObject,
@@ -57,7 +58,7 @@ const RECENT = Array.from({ length: 14 }, (_, i) => ({
 
 function state(): DashboardState {
   return {
-    version: "0.5.0",
+    version: VERSION,
     root: "/Users/you/projects/acme-checkout",
     license: LICENSE,
     config: {
@@ -301,7 +302,7 @@ function context(scope: ContextScope): ContextObject {
   const base: ContextObject = {
     meta: {
       name: "acme-checkout",
-      version: "0.5.0",
+      version: VERSION,
       generatedAt: latestGeneratedAt,
       root: "/Users/you/projects/acme-checkout",
       tokenBudget: TOKEN_BUDGET,

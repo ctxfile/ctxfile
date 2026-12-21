@@ -11,11 +11,12 @@
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
+    "test": "node --test scripts/release-check.test.mjs scripts/traction.test.mjs && npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint packages/core/src packages/core/tests packages/relay/src packages/relay/tests",
     "mcpb:pack": "bash scripts/pack-mcpb.sh",
-    "behaviors:render": "node scripts/render-behaviors.mjs"
+    "behaviors:render": "node scripts/render-behaviors.mjs",
+    "traction": "node scripts/traction.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

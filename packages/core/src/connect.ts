@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -12,7 +13,7 @@ import path from "node:path";
  * - A client with its own `mcp add` command is driven through that command
  *   (the client owns its file format); we never hand-edit TOML or YAML.
  * - A JSON config is merged, never replaced: only our one entry changes,
- *   the previous file is kept as `<file>.ctxfile-backup`, and the write is
+ *   project backups stay in the user cache, global ones next to the settings. Each write is
  *   atomic. A file that is not plain JSON (comments, trailing commas) is
  *   left alone and the snippet is printed instead.
  * - An existing, different `ctxfile` entry is left as it is unless --force.
@@ -582,31 +583,50 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+function replacePrivateFile(file: string, contents: string): void {
+  const tmp = file + ".ctxfile-" + randomUUID();
+  try {
+    writeFileSync(tmp, contents, { mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function backupPath(ctx: ConnectContext, target: JsonTarget, file: string): string {
+  if (target.scope !== "project") return file + ".ctxfile-backup";
+  const directory = path.join(ctx.home, ".ctxfile", "client-backups");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const id = createHash("sha256").update(file).digest("hex");
+  return path.join(directory, id + "-" + path.basename(file));
+}
+
 function connectJson(spec: ClientSpec, target: JsonTarget, ctx: ConnectContext, options: ConnectOptions): ConnectResult {
   const file = target.file(ctx);
   const entry = target.entry(ctx, target);
   const base = { client: spec.id, scope: target.scope, target: file };
   let doc: Record<string, unknown> = {};
-  let existed = false;
-  if (existsSync(file)) {
-    existed = true;
-    const raw = readFileSync(file, "utf8");
-    if (raw.trim().length > 0) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return {
-          ...base,
-          action: "printed",
-          detail: `${file} is not plain JSON (comments or trailing commas?), so it was left untouched. Add this by hand:\n${jsonSnippet(target.container, entry)}`,
-        };
-      }
-      if (!isPlainObject(parsed)) {
-        return { ...base, action: "printed", detail: `${file} does not hold a JSON object; left untouched. Add this by hand:\n${jsonSnippet(target.container, entry)}` };
-      }
-      doc = parsed;
+  const linked = (name: string) => lstatSync(name, { throwIfNoEntry: false })?.isSymbolicLink();
+  if (linked(file) || (target.scope === "project" && linked(path.dirname(file)))) {
+    return { ...base, action: "printed", detail: `Linked settings at ${file} left untouched. Add this by hand:\n${jsonSnippet(target.container, entry)}` };
+  }
+  const existed = existsSync(file);
+  const raw = existed ? readFileSync(file, "utf8") : "";
+  if (raw.trim().length > 0) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return {
+        ...base,
+        action: "printed",
+        detail: `${file} is not plain JSON (comments or trailing commas?), so it was left untouched. Add this by hand:\n${jsonSnippet(target.container, entry)}`,
+      };
     }
+    if (!isPlainObject(parsed)) {
+      return { ...base, action: "printed", detail: `${file} does not hold a JSON object; left untouched. Add this by hand:\n${jsonSnippet(target.container, entry)}` };
+    }
+    doc = parsed;
   }
   let holder: Record<string, unknown> = doc;
   for (const key of target.container) {
@@ -627,13 +647,12 @@ function connectJson(spec: ClientSpec, target: JsonTarget, ctx: ConnectContext, 
     };
   }
   holder.ctxfile = entry;
-  if (options.dryRun) return { ...base, action: "printed", detail: `would write ${file}:\n${JSON.stringify(doc, null, 2)}` };
+  if (options.dryRun) return { ...base, action: "printed", detail: `would merge into ${file}:\n${jsonSnippet(target.container, entry)}` };
   mkdirSync(path.dirname(file), { recursive: true });
-  if (existed) writeFileSync(`${file}.ctxfile-backup`, readFileSync(file));
-  const tmp = `${file}.ctxfile-tmp`;
-  writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
-  renameSync(tmp, file);
-  return { ...base, action: "added", detail: existed ? `updated (previous file kept at ${file}.ctxfile-backup)` : "created" };
+  const backup = existed ? backupPath(ctx, target, file) : null;
+  if (backup) replacePrivateFile(backup, raw);
+  replacePrivateFile(file, `${JSON.stringify(doc, null, 2)}\n`);
+  return { ...base, action: "added", detail: backup ? `updated (previous file kept at ${backup})` : "created" };
 }
 
 function connectCli(spec: ClientSpec, target: CliTarget, ctx: ConnectContext, options: ConnectOptions): ConnectResult {
@@ -646,8 +665,10 @@ function connectCli(spec: ClientSpec, target: CliTarget, ctx: ConnectContext, op
   if (result.missing) return { ...base, action: "printed", detail: `\`${target.bin}\` is not on your PATH; run this yourself:\n${command}` };
   const output = `${result.stdout}\n${result.stderr}`;
   if (result.status === 0) return { ...base, action: "ran", detail: `ran: ${command}` };
-  if (/already exists|already configured|already added/i.test(output)) return { ...base, action: "already", detail: "already registered" };
-  return { ...base, action: "failed", detail: `\`${command}\` failed: ${output.trim().slice(0, 400)}` };
+  if (/already exists|already configured|already added/i.test(output)) {
+    return { ...base, action: "exists-different", detail: `An entry already exists. Verify its command matches this setup:\n${command}` };
+  }
+  return { ...base, action: "failed", detail: `\`${command}\` failed. Check your ${target.bin} installation and retry.` };
 }
 
 export function connectClient(spec: ClientSpec, ctx: ConnectContext, options: ConnectOptions = {}): ConnectResult {
@@ -665,7 +686,13 @@ export function connectClient(spec: ClientSpec, ctx: ConnectContext, options: Co
       detail: parts.length > 0 ? parts.join("\n") : `no ${options.scope ?? ""} config ctxfile can write for ${spec.name}; see ${spec.docs}`,
     };
   }
-  const result = target.kind === "json" ? connectJson(spec, target, ctx, options) : connectCli(spec, target, ctx, options);
+  let result: ConnectResult;
+  try {
+    result = target.kind === "json" ? connectJson(spec, target, ctx, options) : connectCli(spec, target, ctx, options);
+  } catch {
+    return { client: spec.id, scope: target.scope, action: "failed", target: spec.docs,
+      detail: `Could not configure ${spec.name}. Check permissions or run ctxfile connect --print ${spec.id} for manual setup.` };
+  }
   if (spec.note && (result.action === "added" || result.action === "ran")) result.detail = `${result.detail}\n${spec.note}`;
   return result;
 }
