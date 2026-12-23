@@ -16,7 +16,7 @@ ctxfile has a commercial **Pro** tier (session connectors, encrypted memory, mul
 ## Hard rules
 
 - **The MCP stdio server must never write to stdout** except the JSON-RPC transport — all diagnostics use `console.error`. (Human CLI subcommands like `--help`, `--version`, `ctxfile export --stdout`, and `ctxfile threads` do print to stdout intentionally; that is their output channel, not the MCP path.)
-- **Privacy default:** zero network calls unless explicitly configured (Notion token+pageIds, `ollama.summarize`, `consult.providers`, `telemetry.enabled`). Telemetry is opt-in only.
+- **Privacy default:** zero network calls unless explicitly configured (Notion token+pageIds, `ollama.summarize`, `consult.providers`, `telemetry.enabled`, or the user running `ctxfile activate` / `ctxfile pro install`). Telemetry is opt-in only.
 - Everything ingested (files, Notion, session transcripts) passes `redactContent()`; denied paths (`.env*`, keys, credentials) are never read. Symlinks are never followed out of the configured root.
 - Core is read-only over user data.
 - Runtime SDK imports only in `packages/core/src/server.ts` and `cli.ts` (type-only imports allowed in `plugin.ts`) and, in the relay, only `packages/relay/src/mcp.ts` (`http.ts` re-exports the transport from it to stay SDK-free).
@@ -34,6 +34,7 @@ See `CONTRIBUTING.md` for the contributor workflow.
 - Local run: `node packages/core/dist/cli.js --root <dir>` (stdio); `ctxfile ui` (dashboard)
 - Connect clients: `ctxfile connect [<client>...|--all|--print <client>] [--project|--global] [--dry-run]` (client registry in `packages/core/src/connect.ts`; agent-readable steps at `apps/web/public/setup.md`)
 - Tasks: `ctxfile tasks [show|post|approve|reject|cancel|approve-effect|deny-effect|freeze|off|on|status]` (approvals, posting, `on`, and `freeze --off` need an interactive terminal; agents never run them)
+- Pro: `ctxfile activate <key>` and `ctxfile pro install|status` (`packages/core/src/pro-install.ts` downloads the signed add-on into `~/.ctxfile/pro`; no Pro code lives here)
 - Sync vault: `ctxfile vault create|join|recover|status|delete`, `ctxfile sync` (passphrase via `CTXFILE_VAULT_PASSPHRASE`, recovery code via `CTXFILE_VAULT_RECOVERY_CODE`; never on argv)
 - Relay/hub: `node packages/relay/dist/cli.js start` (or `ctxfile-relay ...`); config via `CTXFILE_RELAY_*` env
 - Inspect: `npx @modelcontextprotocol/inspector node packages/core/dist/cli.js`

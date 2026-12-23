@@ -42,6 +42,7 @@ import {
 } from "./sync/vault.js";
 import { sendPingIfDue } from "./telemetry.js";
 import { storeLicenseKey } from "./license-store.js";
+import { installedProVersion, installPro, readActivatedCredential } from "./pro-install.js";
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
@@ -66,7 +67,8 @@ Usage: ctxfile [options]
        ctxfile tasks [list|show|post|approve|reject|cancel|approve-effect|deny-effect|freeze|off|on|status] [options]
        ctxfile vault create|join|recover|status|delete [options]
        ctxfile sync [options]
-       ctxfile activate <license-key>
+       ctxfile activate <key> [--no-install]
+       ctxfile pro install|status
 
 Options:
   --root <dir>      Project root to snapshot (default: current directory)
@@ -77,6 +79,12 @@ Options:
 serve options (Pro; the HTTP door: same tools over Streamable HTTP):
   --port <n>        Port to listen on (default: 4949, or serve.port in .ctxfile.json)
   --host <h>        Bind address (default: 127.0.0.1; non-loopback requires serve.tokens)
+
+activate / pro (the paid add-on, https://ctxfile.dev/pricing):
+  activate <key>    Store the activation code from your Pro email, then download and
+                    install Pro (--no-install only stores it)
+  pro install       Download and install the latest Pro again (update or repair)
+  pro status        Show the installed Pro version and whether it is active
 
 ui options:
   --port <n>        Local dashboard port (default: 4747; next 10 tried if busy)
@@ -238,10 +246,40 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function activate(key: string | undefined): void {
+async function activate(argv: string[]): Promise<void> {
+  const key = argv.find((arg) => !arg.startsWith("--"));
   if (!key) throw new Error("activate requires a license key argument");
   const { filePath, detail } = storeLicenseKey(key);
   console.error(`license stored at ${filePath} (${detail}); signature is verified when the server starts`);
+  if (argv.includes("--no-install") || readActivatedCredential() === null) return;
+  try {
+    await downloadPro();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`your code is saved, but Pro is not installed yet: ${reason}. Try again with: ctxfile pro install`);
+  }
+}
+
+async function downloadPro(): Promise<void> {
+  const credential = readActivatedCredential();
+  if (credential === null) {
+    throw new Error("no subscription is activated on this machine; run the 'ctxfile activate' command from your Pro email first");
+  }
+  console.error("ctxfile: downloading Pro...");
+  const { version, dir } = await installPro(credential);
+  console.error(`ctxfile: Pro ${version} installed in ${dir}. Restart your AI tools to start using it.`);
+}
+
+async function runPro(argv: string[]): Promise<void> {
+  if (argv[0] === "install") return downloadPro();
+  if (argv[0] !== "status") throw new Error('pro requires "install" or "status" (see --help)');
+  const pro = await loadProModule();
+  if (pro === null) {
+    console.error("ctxfile: Pro is not installed (see https://ctxfile.dev/docs/pro)");
+    return;
+  }
+  const version = installedProVersion();
+  console.error(`ctxfile: Pro ${version ?? "(linked package)"} is installed; ${pro.licenseStatus() ?? "active"}`);
 }
 
 async function runUi(args: CliArgs): Promise<void> {
@@ -294,6 +332,9 @@ async function runServe(args: CliArgs): Promise<void> {
   // The transport lives in the open core (auditable); the convenience of
   // running it is Pro, per the pricing ladder. Everything stays free on stdio.
   if (!runtime.proActive) {
+    if (runtime.pro === null && readActivatedCredential() !== null) {
+      throw new Error("ctxfile serve needs Pro, which is activated but not installed here. Run: ctxfile pro install");
+    }
     throw new Error(
       "ctxfile serve requires an active Pro license ('ctxfile activate <key>', https://ctxfile.dev/pricing). " +
         "Every tool, threads, memory and tasks included, stays free over stdio."
@@ -792,7 +833,11 @@ function runIngest(argv: string[]): void {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv[0] === "activate") {
-    activate(argv[1]);
+    await activate(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "pro") {
+    await runPro(argv.slice(1));
     return;
   }
   if (argv[0] === "ingest" && argv[1] === "import") {

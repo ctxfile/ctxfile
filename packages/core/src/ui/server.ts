@@ -283,7 +283,8 @@ export function createUiServer(deps: UiServerDeps): Server {
       }
       try {
         const { detail } = storeLicenseKey(key, deps.homedir);
-        sendJson(res, 200, { stored: true, detail, restartRequired: true });
+        const next = deps.pro === null ? "; to download Pro, run in a terminal: ctxfile pro install" : "";
+        sendJson(res, 200, { stored: true, detail: `${detail}${next}`, restartRequired: true });
       } catch (error) {
         console.error(
           `ctxfile ui: failed to store license key: ${error instanceof Error ? error.message : String(error)}`

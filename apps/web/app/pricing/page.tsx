@@ -75,7 +75,7 @@ export default function Pricing() {
               <li>Playbooks: reusable prompts distilled from your sessions</li>
               <li>Voice notes with repo-aware vocabulary</li>
               <li>ctxfile serve: the HTTP door, bearer tokens with scopes</li>
-              <li>Offline license: signed key, 14-day grace</li>
+              <li>Works offline: signed license, 14-day grace</li>
             </ul>
             <a className="tier-cta" href={POLAR_CHECKOUT_URL} rel="noopener">
               Get Pro via Polar
@@ -143,7 +143,8 @@ export default function Pricing() {
 
         <p className="pricing-fineprint">
           Checkout, receipts, and subscription management are handled by Polar as merchant of record. Your license
-          verifies offline against a signed key. The product never phones home to check it. Cancel any time from
+          is a signed key verified on your machine; Pro contacts our license server only to renew it and to download
+          Pro. Cancel any time from
           Polar&apos;s customer portal. Free and Pro keep your data on your machine because it never left. Sync
           uploads only what you choose, encrypted on your device first; Standard mode is encrypted at rest and in
           transit with zero plaintext persistence (not zero-knowledge, and we say so), Strict mode is true

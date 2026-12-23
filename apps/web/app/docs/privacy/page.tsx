@@ -23,7 +23,7 @@ export default function Privacy() {
       </div>
 
       <h2>The complete list of network opt-ins</h2>
-      <p>Exactly four things can cause a network call, and each is off until you explicitly enable it:</p>
+      <p>Exactly five things can cause a network call, and each is off until you explicitly enable it:</p>
       <div className="table-scroll">
         <table>
           <thead>
@@ -56,6 +56,16 @@ export default function Privacy() {
                 <code>consult.providers</code> configured (Pro feature)
               </td>
               <td>Only the providers you listed, using API keys from env vars you named</td>
+            </tr>
+            <tr>
+              <td>Pro subscription</td>
+              <td>
+                Activating a Pro subscription with <code>ctxfile activate</code>
+              </td>
+              <td>
+                Our license server, which receives your activation code when Pro is downloaded and when it renews
+                its license. npm&apos;s registry also serves Pro&apos;s open-source dependencies
+              </td>
             </tr>
             <tr>
               <td>telemetry ping</td>
@@ -182,10 +192,12 @@ export default function Privacy() {
         no ping ever happens.
       </p>
 
-      <h2>Licensing without phoning home</h2>
+      <h2>Pro licensing</h2>
       <p>
-        Pro licenses are Ed25519-signed keys verified locally against a public key embedded in the binary.
-        License checks make no network calls. There is no activation server to contact.
+        The free core never contacts a license server. Pro licenses are Ed25519-signed keys verified locally, and
+        an active subscription renews its license by sending your activation code to our license server when Pro
+        starts. Nothing about your projects is part of that request. See{" "}
+        <Link href="/docs/pro">Pro</Link>.
       </p>
     </>
   );
