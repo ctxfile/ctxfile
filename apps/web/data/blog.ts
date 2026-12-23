@@ -41,6 +41,43 @@ export interface BlogPost {
  */
 export const blogPosts: BlogPost[] = [
   {
+    slug: "switching-leads-chatgpt-gemini",
+    title: "Can Gemini pick up where ChatGPT left off?",
+    excerpt: "We changed leads halfway through a release plan. The second prompt left out the release name, the checkpoint and every original number. Here’s what came back.",
+    date: "2026-12-21",
+    category: "Field test",
+    readTime: "2 min read",
+    body: `The easiest way to fake continuity is to repeat every important detail in the follow-up. We left them out. We also asked the first assistant to invent a name so that a correct calculation alone couldn’t pass the test.
+
+## First turn, ChatGPT leads
+
+We opened a fresh thread in ctxfile for Mac 0.2.0. No project folder or prior messages were attached. ChatGPT ran through Codex and Gemini through Antigravity CLI. Both clients used existing sign-ins.
+
+The fictional release was **Juniper-482**. We had 41 testers, with room for eight in each batch. We asked ChatGPT to delegate the calculation to Gemini and request a two-word checkpoint.
+
+Gemini proposed **Cedar Pulse** and returned five groups of eight and one group of one. ChatGPT included both in its final answer. We opened Team replies to check which agent had supplied the name.
+
+::demo:lead-switch::
+
+## Second turn, Gemini leads
+
+We switched the lead inside that same thread, enabled ChatGPT as an assistant and sent this follow-up.
+
+~~~text
+Continue the same plan with seven additional testers, keeping the original per-batch cap. As the new lead, delegate the recalculation to ChatGPT for a cross-check. Ask it to recover the prior release ID and exact checkpoint from the thread as well. Return those unchanged, the new total and updated batch sizes in one line. No tools or external actions.
+~~~
+
+The review screen showed the earlier question and final answer beside the new request. Gemini asked ChatGPT to recover the missing details and recalculate. We checked the assistant reply and the final response. They agreed on **Juniper-482, Cedar Pulse, 48 testers and six groups of eight**.
+
+## What this establishes
+
+Both providers took a turn leading and a turn checking the other’s work. Each turn used three model requests. The replay above illustrates those two turns locally. Clicking it never sends a model request.
+
+This was one short thread on one Mac. We tested no third provider, automatic web history import or long-thread recall. The app can leave older messages out to fit a request. Pin decisions that need to survive a long conversation.
+
+Try the [two-turn exercise](/docs/lead), check [provider sign-in](/docs/providers) or [connect your existing coding tools](/docs/clients#manual).`,
+  },
+  {
     slug: "export-chatgpt-memory-to-every-ai-agent",
     title: "Export your ChatGPT memory and give it to every AI agent",
     metaTitle: "Export ChatGPT Memory (and Grok, Claude) to Every AI Agent",

@@ -4,26 +4,21 @@ import Link from "next/link";
 export const metadata: Metadata = {
   title: "Privacy",
   description:
-    "Zero network calls by default. The complete list of opt-ins, what each enables, and what never leaves your machine.",
+    "What stays on your device, when ctxfile sends data to an agent, how optional Sync works and where history lives.",
 };
 
 export default function Privacy() {
   return (
     <>
       <h1>Privacy</h1>
-      <p className="lede">
-        These are not policy statements: they are the behavior of the code, which is open source and verifiable.
-      </p>
-
-      <div className="callout">
-        <p>
-          <strong>Default behavior: zero network calls.</strong> A default install snapshots files and git state
-          and serves them over stdio to your local MCP client. No request leaves your machine.
-        </p>
-      </div>
-
-      <h2>The complete list of network opt-ins</h2>
-      <p>Exactly four things can cause a network call, and each is off until you explicitly enable it:</p>
+      <p className="lede">By default, the local MCP server reads your project and answers a local client over stdio without calling the network. The client you connect may send tool results to its model provider.</p>
+      <h2>Mac conversations</h2>
+      <p>The Mac app checks installed clients for status. A client may contact its provider. Direct and Lead use your selected clients or enabled APIs. A team request can share your prompt, project brief, recent messages, pinned decisions and selected sources with the lead and assistants. They can also receive one another’s replies. Review the recipients and context before sending.</p>
+      <p>Threads start in session-only mode. Encrypted local history is optional. API keys use Keychain. Saving answers to a shared MCP thread creates a separate project record. Clearing workspace history won’t delete that record, a synchronized copy or any provider-held data.</p>
+      <p><Link href="/docs/mac#desktop">Continue in</Link> sends a reviewed handoff to a saved provider session. While its workspace thread is open, ctxfile reads that session for new text. The provider copy can remain on disk even in session-only mode. Disconnecting stops future imports and leaves past messages in place.</p>
+      <p>Web chats are isolated browser sessions. Opening a website or Mac app sends no thread. Opening an existing web chat in your browser uses its conversation URL. Uploads inside web chats go directly to that service. Check each provider’s retention settings.</p>
+      <h2>Network connections</h2>
+      <p>Optional <Link href="/docs/sync">Sync</Link> transfers encrypted records to your chosen relay. Standard vaults allow remote access to decrypted results with authorization. Strict vaults require decryption on your device. The following settings enable other network activity.</p>
       <div className="table-scroll">
         <table>
           <thead>
@@ -80,24 +75,20 @@ export default function Privacy() {
         all</strong>. They are excluded before ingestion, not redacted after.
       </p>
 
-      <h2>Read-only over your data</h2>
-      <p>
-        The core never writes to your repository, your Notion workspace, or your git state. File access is scoped
-        to the single configured root. Session connectors (Pro) read a copy, read-only. The two deliberate
-        exceptions, both actions you invoke yourself: <code>ctxfile export</code> writes{" "}
-        <code>.ctxfile/context.&#123;json,md&#125;</code> in your project, and <code>ctxfile hooks install</code>{" "}
-        writes a managed block in <code>.git/hooks/pre-commit</code>.
-      </p>
+      <h2>What gets written</h2>
+      <p>Snapshot connectors read project sources. ctxfile keeps its cache, sessions, tasks and other saved records in local storage. Explicit commands such as export, init, hooks install and connect can write files or client settings. Review generated files before sharing them.</p>
+      <p>The Mac workspace can propose a coding handoff or a draft pull request. Review the repository, branch and requested action. Authorizing a coding client can let it edit files. Creating a draft sends data to GitHub.</p>
       <p>
         <Link href="/docs/tasks">Cross-agent tasks</Link> do not change this. ctxfile stores tasks in its own
         local database, redacted like everything else, and never carries one out itself. The agent that picks up
         a task does the work with its own host&apos;s tools.
       </p>
 
+      <h2>This website</h2>
+      <p>The static site can send interaction counts, such as a demo click and its short label, to <code>ping.ctxfile.dev</code>. A site build can also enable Plausible. Site counters are independent of the optional CLI telemetry below. The handoff replays use fixed examples and make no AI requests.</p>
       <h2>Exports</h2>
       <p>
-        <code>ctxfile export</code> is the one feature whose whole point is moving context somewhere else, so it
-        defaults to the least: the <strong>repo-safe</strong> profile ships plan, git state, and a key-file
+        For sharing files, <code>ctxfile export</code> defaults to the <strong>repo-safe</strong> profile ships plan, git state, and a key-file
         manifest, and excludes file bodies, Notion pages, and session digests entirely. The <code>full</code>{" "}
         profile requires an explicit flag and prints a loud warning. Every profile re-runs secret redaction on
         every exported text field, and your absolute local path never appears in an export (directory basename
@@ -107,7 +98,7 @@ export default function Privacy() {
 
       <h2>Pro memory encryption</h2>
       <p>
-        Pro&apos;s cross-session memory is the one place the product writes data, and it writes only to its own
+        Pro stores cross-session memory in its own
         store under <code>~/.ctxfile/</code>. Memory content is encrypted with AES-256-GCM; the key lives
         in your OS keychain, not on disk next to the data. Every entry records its provenance: which tool wrote
         it, when, and from what source.

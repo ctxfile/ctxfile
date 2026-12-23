@@ -1,0 +1,136 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import Home from "../app/page";
+import { DocsSidebar } from "../components/DocsSidebar";
+import { CopyBlocks } from "../components/CopyBlocks";
+import { ClientSetup } from "../components/ClientSetup";
+import sitemap from "../app/sitemap";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/docs/threads" }));
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+it("replays both real leads locally, keeps the checkpoint and can reset", () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  render(<Home />);
+  const demo = within(screen.getByRole("figure", { name: "Juniper-482 handoff replay" }));
+  expect(demo.getByText("41 testers")).toBeTruthy();
+  expect(demo.getByText("ChatGPT", { exact: true })).toBeTruthy();
+  expect(demo.getByText("Cedar Pulse")).toBeTruthy();
+  fireEvent.click(demo.getByRole("button", { name: /Switch to Gemini/ }));
+  expect(demo.getByText("48 testers")).toBeTruthy();
+  expect(demo.getByText("Cedar Pulse")).toBeTruthy();
+  expect(demo.getByText(/six full batches/i)).toBeTruthy();
+  fireEvent.click(demo.getByRole("button", { name: "Replay from ChatGPT" }));
+  expect(demo.getByText("41 testers")).toBeTruthy();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("offers working per-client setup and labels the version required by connect", () => {
+  render(<Home />);
+  const first = screen.getByRole("link", { name: "Set up Claude Code" });
+  expect(first.getAttribute("href")).toBe("/docs/clients?tab=claude-code#manual");
+  fireEvent.change(screen.getByLabelText("Start in"), { target: { value: "cursor" } });
+  expect(screen.getByRole("link", { name: "Set up Cursor" }).getAttribute("href")).toBe(
+    "/docs/clients?tab=cursor#manual",
+  );
+  expect(screen.getByText(/Guided setup requires ctxfile 0.7.0/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Explore Mac preview" }).getAttribute("href")).toBe("/mac");
+});
+
+it("finds named clients and topics across documentation, handles no matches and clears on Escape", () => {
+  render(<DocsSidebar />);
+  const search = screen.getByRole("searchbox", { name: "Filter documentation" });
+  expect(screen.getByRole("link", { name: "Threads & handoff" }).getAttribute("aria-current")).toBe("page");
+  fireEvent.change(search, { target: { value: "antigravity" } });
+  expect(screen.getByRole("link", { name: "Provider sign-in" }).getAttribute("href")).toBe("/docs/providers");
+  expect(screen.queryByText("Quickstart")).toBeNull();
+  fireEvent.change(search, { target: { value: "missingword" } });
+  expect(screen.getByRole("status").textContent).toContain("No matching");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.getByText("Quickstart")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Browse docs" }));
+  expect(screen.getByRole("button", { name: "Close docs" }).getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Close docs" }));
+  expect(screen.getByRole("button", { name: "Browse docs" }).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("avoids double copy buttons and recovers when clipboard permissions are denied", async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("sensitive")).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  render(
+    <article className="prose">
+      <pre>ctxfile threads</pre>
+      <ClientSetup />
+      <CopyBlocks />
+    </article>,
+  );
+  const button = screen.getByRole("button", { name: "Copy to clipboard" });
+  fireEvent.click(button);
+  await waitFor(() => expect(button.textContent).toBe("Select text"));
+  fireEvent.click(button);
+  await waitFor(() => expect(button.textContent).toBe("Copied"));
+  expect(writeText).toHaveBeenLastCalledWith("ctxfile threads");
+  expect(screen.queryByText("sensitive")).toBeNull();
+});
+
+it("indexes the preview, agent guides, and live test report", () => {
+  const urls = sitemap().map((entry) => entry.url);
+  for (const path of [
+    "/mac",
+    "/docs/mac",
+    "/docs/providers",
+    "/docs/lead",
+    "/blog/switching-leads-chatgpt-gemini",
+  ]) {
+    expect(urls).toContain("https://ctxfile.dev" + path);
+  }
+});
+
+it("keeps an unpublished installer off the homepage and links a configured release to its exact tag", () => {
+  try {
+    vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "");
+    const view = render(<Home />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    vi.stubEnv(
+      "NEXT_PUBLIC_MAC_DMG_URL",
+      "https://github.com.example.org/ctxfile/ctxfile-mac/releases/download/v0.2.0/ctxfile.dmg",
+    );
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "f".repeat(64));
+    view.rerender(<Home />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    const url = "https://github.com/ctxfile/ctxfile-mac/releases/download/v0.2.0/ctxfile.dmg";
+    vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", url);
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "invalid");
+    view.rerender(<Home />);
+    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "f".repeat(64));
+    view.rerender(<Home />);
+    expect(screen.getByRole("link", { name: "Download for Mac" }).getAttribute("href")).toBe(url);
+    expect(screen.getAllByRole("link", { name: "Mac app" }).map((link) => link.getAttribute("href"))).toEqual(
+      ["/mac", "/mac"],
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("uses same-origin first-party artwork for the five provider sign-ins", async () => {
+  const { default: Providers } = await import("../app/docs/providers/page");
+  render(<Providers />);
+  for (const name of ["ChatGPT", "Claude", "Gemini", "Grok", "Muse"]) {
+    const row = screen.getByRole("rowheader", { name });
+    expect(row.querySelector("img")?.getAttribute("src")).toBe(
+      "/providers/" + name.toLowerCase() + (name === "Muse" ? ".svg" : ".png"),
+    );
+    expect(row.querySelector("img")?.getAttribute("alt")).toBe("");
+  }
+});

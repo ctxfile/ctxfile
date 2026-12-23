@@ -15,15 +15,26 @@ export default function Changelog() {
       <main className="wrap">
         <div className="pricing-head">
           <p className="eyebrow">Changelog</p>
-          <h1>What shipped.</h1>
-          <p>Releases of the core and Pro, most recent first.</p>
+          <h1>Releases and previews</h1>
+          <p>The Mac app, core server and relay have separate versions. Check your installed version before trying preview features.</p>
         </div>
 
         <div className="log-list">
           <article className="log-entry">
+            <span className="log-date">2026-12-21</span>
+            <div className="log-body">
+              <span className="log-tag">Mac 0.3.0 · Local preview</span>
+              <h2>Continue a task in a desktop app</h2>
+              <p><a href="/docs/mac#desktop">Link a local chat</a> to bring new text back from ChatGPT or Claude Code. Claude remains experimental. Provider logos in the composer now stay inside the picker row.</p>
+              <p>Use installed provider clients, tag reviewers and inspect their replies. The Mac preview can also follow a project thread and save new answer excerpts to it. Public download is pending.</p>
+              <p>Open installed Mac apps or provider websites from Connections. The menu can also reopen recognized web chats in your browser. Check Team replies for workspace results.</p>
+              <p><a href="/blog/switching-leads-chatgpt-gemini">Read the ChatGPT and Gemini test</a> or open the <a href="/docs/mac">Mac setup guide</a>.</p>
+            </div>
+          </article>
+          <article className="log-entry">
             <span className="log-date">2026-10-18</span>
             <div className="log-body">
-              <span className="log-tag">v0.7.0 · relay 0.5.0</span>
+              <span className="log-tag">v0.7.0 · relay 0.5.0 · Preview</span>
               <h2>Agents can leave work for each other</h2>
               <p>
                 A handoff says where the work stands. A task asks another agent to do the next piece: Grok leaves

@@ -1,6 +1,8 @@
 # Set up ctxfile (instructions for an AI agent)
 
-You are an AI agent and the user asked you to set up ctxfile for them. ctxfile is a local-first MCP server: it gives every AI tool the user works with the same project context, threads, memory, and tasks. Follow these steps in order. Ask the user before anything marked **ask**.
+Use these instructions for the local MCP server. For ctxfile for Mac, use https://ctxfile.dev/docs/mac and https://ctxfile.dev/docs/providers. The Mac app includes its own server. Leave provider sign-in to the user. Do not request passwords, cookies or tokens.
+
+Confirm the project and which clients should receive its context. Ask before installing software or changing settings. Skip clients that are already configured.
 
 ## 1. Check Node.js
 
@@ -17,7 +19,14 @@ ctxfile --version
 
 If `npm install -g` fails with a permissions error, tell the user; do not use `sudo` without asking.
 
-If the version is below 0.7.0, stop here. Use the manual setup instructions at https://ctxfile.dev/docs/clients instead.
+With 0.6.0, use https://ctxfile.dev/docs/clients#manual. For example, after approval, run the matching commands from the project directory for the selected clients.
+
+```sh
+claude mcp add ctxfile -- npx -y ctxfile --root .
+codex mcp add ctxfile -- npx -y ctxfile --root .
+```
+
+Restart the selected clients in that directory and test a save and resume using https://ctxfile.dev/docs#resume. Finish here for 0.6.0. For earlier versions check upgrade options with the user. Continue with guided setup only on 0.7.0 or later.
 
 ## 3. See which AI tools are on this machine
 

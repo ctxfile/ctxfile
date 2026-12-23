@@ -11,11 +11,7 @@ export default function Dashboard() {
   return (
     <>
       <h1>Dashboard</h1>
-      <p className="lede">
-        <code>ctxfile ui</code> starts a local dashboard: a cockpit for snapshots, the captured context, and
-        Pro features. It is a viewer and control surface over the same engine the MCP server uses; agents never
-        need it.
-      </p>
+      <p className="lede">Run <code>ctxfile ui</code> from your project to inspect local snapshots, threads and memory in a browser. The dashboard is also available from a Mac project. Use Workspace in the Mac app to ask an agent to act.</p>
 
       <h2>Starting it</h2>
       <pre>

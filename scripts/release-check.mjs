@@ -17,6 +17,11 @@ export function preflight(targets, env) {
 const pages = {
   "/": "ctxfile@latest demo",
   "/docs": "ctxfile@latest demo",
+  "/mac": "ctxfile for Mac",
+  "/docs/mac": "Set up ctxfile for Mac",
+  "/docs/providers": "Provider sign-in",
+  "/docs/lead": "Switch leads mid-task",
+  "/blog/switching-leads-chatgpt-gemini": "Cedar Pulse",
   "/docs/tasks": "post_task",
   "/docs/clients": "Choose which tools to connect",
   "/docs/cli": "ctxfile demo",

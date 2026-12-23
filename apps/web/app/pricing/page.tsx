@@ -34,7 +34,7 @@ export default function Pricing() {
             Local handoffs are free.
           </h1>
           <p className="enter" style={{ animationDelay: "140ms" }}>
-            Save and resume work across coding tools on one computer with the Apache-2.0 core. Pro reads supported session histories automatically. Sync connects your other devices and supported web chats.
+            The open-source MCP server and <a href="/mac">Mac preview</a> work without a ctxfile subscription. Your model plans, API usage and optional ctxfile services are billed separately.
           </p>
         </div>
 
@@ -45,16 +45,12 @@ export default function Pricing() {
               $0 <small>Apache-2.0</small>
             </p>
             <ul>
-              <li>Snapshot engine: plan, key files, git state</li>
-              <li>Any MCP client: Claude Code, Cursor, custom</li>
-              <li>Threads, local: save_session, continue_thread, list_threads, handoff packages</li>
-              <li>Tasks between your own tools: one agent leaves work, another picks it up, you approve</li>
-              <li>Secret redaction and denied paths</li>
-              <li>SQLite cache and local dashboard</li>
-              <li>Agent-assisted session ingest (any harness, one pasted prompt)</li>
-              <li>Memory import from ChatGPT, Grok, Claude, any assistant, with approval before it steers</li>
-              <li>Cloud export with redaction profiles</li>
-              <li>Notion and Ollama connectors (opt-in)</li>
+              <li>Save and resume project threads over MCP</li>
+              <li>Review files, Git state and open work in the local dashboard</li>
+              <li>Import memory and export redacted snapshots</li>
+              <li>Connect Notion or Ollama when needed</li>
+              <li>Mac preview with agent switching, delegation and tagged reviews</li>
+              <li>Cross-agent tasks in core 0.7.0+</li>
             </ul>
             <a className="tier-cta" href="/#install">
               Connect your tools
@@ -70,10 +66,10 @@ export default function Pricing() {
               <li>Everything in Free</li>
               <li>Session connectors: Claude Code, Cursor, Codex, OpenCode, Gemini CLI, Aider, OpenClaw, Hermes</li>
               <li>Encrypted cross-session memory (AES-256-GCM, keychain)</li>
-              <li>Multi-agent consult with answer diffing</li>
+              <li>Compare provider answers through the Pro consult tool</li>
               <li>Playbooks: reusable prompts distilled from your sessions</li>
               <li>Voice notes with repo-aware vocabulary</li>
-              <li>ctxfile serve: the HTTP door, bearer tokens with scopes</li>
+              <li>Scoped access tokens for the ctxfile serve HTTP server</li>
               <li>Offline license: signed key, 14-day grace</li>
             </ul>
             <CheckoutLink plan="Pro" href={POLAR_CHECKOUT_URL} />
@@ -85,12 +81,11 @@ export default function Pricing() {
               $6 <small>/ month</small>
             </p>
             <ul>
-              <li>Encrypted vault; your machine stays the source of truth</li>
-              <li>Connectors for Claude, ChatGPT, Grok, Perplexity, Le Chat</li>
-              <li>Cross-provider threads on your phone, the web, your desk</li>
-              <li>Tasks in ChatGPT, Claude, Grok, and Perplexity, plus push wake-ups for Claude Code Routines and webhooks</li>
-              <li>Standard mode: ciphertext storage, zero plaintext persistence</li>
-              <li>Strict mode: true end-to-end, your own devices only</li>
+              <li>Encrypted vault for records you choose to sync</li>
+              <li>Share selected records between your devices</li>
+              <li>Standard vaults can serve authenticated remote MCP requests</li>
+              <li>Web access depends on the client, plan and connector setup</li>
+              <li>Strict vaults keep decryption on your devices</li>
               <li>Revocable per-client tokens, every grant auditable</li>
               <li>Bundle with Pro for $15/month</li>
             </ul>
@@ -106,8 +101,8 @@ export default function Pricing() {
               <li>Shared writable context across the team</li>
               <li>Per-agent write permissions</li>
               <li>Full audit trail on every write</li>
-              <li>Cross-machine sync, still self-hosted</li>
-              <li>For teams that legally can&apos;t use cloud AI</li>
+              <li>Sync project records across machines</li>
+              <li>Self-host on your own infrastructure</li>
             </ul>
             <a className="tier-cta" href="mailto:hello@ctxfile.dev?subject=ctxfile%20Team">
               Talk to us
@@ -120,10 +115,8 @@ export default function Pricing() {
             <p className="tier-ent-eyebrow">Enterprise</p>
             <h2>Cross-org agent federation.</h2>
             <p>
-              Your agents and your partner&apos;s agents on one governed thread: scoped, revocable, org-signed
-              grants; BYOK so we never hold decryptable material; SSO/SCIM; audit exports; SOC 2 on the
-              roadmap. Self-hosted hubs by default, hub to hub over mutual TLS, no ctxfile server in the data
-              path.
+              Discuss a self-hosted deployment for sharing specific project threads across organizations.
+              Ask about access policies, revocable grants and audit requirements for your rollout.
             </p>
           </div>
           <div className="tier-ent-cta">

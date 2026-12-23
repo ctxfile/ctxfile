@@ -9,14 +9,8 @@ export const metadata: Metadata = {
 export default function PlaybooksPage() {
   return (
     <>
-      <h1>Playbooks: prompts distilled from what you actually did.</h1>
-      <p>
-        Every good session leaves a method behind: the order you checked things in, the traps you learned to
-        avoid, the framing that finally worked. Normally that knowledge evaporates when the tab closes.
-        Playbooks capture it. An AI reads your saved sessions and transcripts and <strong>distills the
-        reusable prompt</strong>: the one you would hand a fresh assistant to redo that kind of task for a
-        new subject. Nobody writes it by hand; the library is generated from your own work.
-      </p>
+      <h1>Turn past work into a playbook</h1>
+      <p className="lede">With Pro, distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.</p>
       <p>
         This is a <a href="/docs/pro">Pro</a> feature: it composes session capture, the encrypted store, and
         multi-provider consult.

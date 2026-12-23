@@ -11,10 +11,7 @@ export default function Pro() {
   return (
     <>
       <h1>Pro</h1>
-      <p className="lede">
-        The free core snapshots your project. Pro gives your agents continuity (memory, session history, and
-        cross-model judgment) while keeping everything as local as the core.
-      </p>
+      <p className="lede">Pro is a separate extension for session connectors, encrypted memory, consult, playbooks and voice. The local MCP server, project threads and Mac workspace do not require Pro. Provider access and API charges are separate.</p>
 
       <h2>What Pro adds</h2>
       <h3>Session connectors</h3>

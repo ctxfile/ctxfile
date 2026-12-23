@@ -10,7 +10,8 @@ export const metadata: Metadata = {
 export default function LocalModelsPage() {
   return (
     <>
-      <h1>Local models, all the way down.</h1>
+      <h1>Use local models</h1>
+      <p className="lede">For a Mac workspace comparison, add an installed model and a local Ollama endpoint in <a href="/docs/providers#api">Connections</a>. For project summaries and external MCP clients, follow the steps below.</p>
       <p>
         ctxfile pairs with models running on your own machine through{" "}
         <a href="https://ollama.com" rel="noopener">Ollama</a>. There are two directions, and knowing which

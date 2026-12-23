@@ -1,3 +1,4 @@
+import { macRelease } from "@/lib/mac-release";
 import Link from "next/link";
 import { BrandMark } from "@/components/SiteNav";
 
@@ -5,6 +6,7 @@ const COLUMNS = [
   {
     title: "Product",
     links: [
+      { href: "/mac", label: macRelease() ? "Mac app" : "Mac preview" },
       { href: "/#features", label: "Features" },
       { href: "/docs/pro", label: "Pro" },
       { href: "/pricing", label: "Pricing" },
@@ -17,6 +19,8 @@ const COLUMNS = [
     title: "Docs",
     links: [
       { href: "/docs", label: "Quickstart" },
+      { href: "/docs/lead", label: "Lead mode" },
+      { href: "/docs/providers", label: "Provider sign-in" },
       { href: "/docs/threads", label: "Threads and handoffs" },
       { href: "/docs/connectors", label: "Connectors" },
       { href: "/docs/privacy", label: "Privacy & redaction" },
@@ -46,8 +50,7 @@ export function SiteFooter() {
               ctxfile
             </p>
             <p className="foot-claims">
-              Local handoffs work without an account. Product telemetry is off by default.
-              Your agent controls what it sends to its model provider.
+              Keep your project threads on your computer. Sharing a request with a model sends it the context you select.
             </p>
           </div>
           {COLUMNS.map((col) => (

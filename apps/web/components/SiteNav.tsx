@@ -1,5 +1,6 @@
 "use client";
 
+import { macRelease } from "@/lib/mac-release";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -13,6 +14,7 @@ export interface NavLink {
 }
 
 const DEFAULT_LINKS: NavLink[] = [
+  { href: "/mac", label: "Mac preview" },
   { href: "/docs", label: "Docs" },
   { href: "/pricing", label: "Pricing" },
   { href: "/blog", label: "Blog" },
@@ -46,6 +48,8 @@ function isActive(pathname: string, href: string): boolean {
 
 export function SiteNav({ links = DEFAULT_LINKS }: { links?: NavLink[] }) {
   const pathname = usePathname();
+  const release = macRelease();
+  const items = links.map(link => link.href === "/mac" && release ? {...link,label:"Mac app"} : link);
   const [open, setOpen] = useState(false);
 
   // Close the sheet on navigation and on Escape.
@@ -71,8 +75,8 @@ export function SiteNav({ links = DEFAULT_LINKS }: { links?: NavLink[] }) {
         </Link>
 
         <nav className="nav-links" aria-label="Main">
-          {links.map((l) => (
-            <Link key={l.href} href={l.href} data-active={isActive(pathname, l.href) || undefined}>
+          {items.map((l) => (
+            <Link key={l.href} href={l.href} onClick={() => setOpen(false)} data-active={isActive(pathname, l.href) || undefined}>
               {l.label}
             </Link>
           ))}
@@ -83,7 +87,7 @@ export function SiteNav({ links = DEFAULT_LINKS }: { links?: NavLink[] }) {
             <Icon name="github" size={20} />
           </a>
           <a className="nav-cta" href="/#install">
-            Install
+            Get started
           </a>
           <ThemeToggle />
           <button
@@ -101,8 +105,8 @@ export function SiteNav({ links = DEFAULT_LINKS }: { links?: NavLink[] }) {
 
       <div id="site-menu" className="nav-sheet" data-open={open}>
         <nav className="nav-sheet-links" aria-label="Main, mobile">
-          {links.map((l) => (
-            <Link key={l.href} href={l.href} data-active={isActive(pathname, l.href) || undefined}>
+          {items.map((l) => (
+            <Link key={l.href} href={l.href} onClick={() => setOpen(false)} data-active={isActive(pathname, l.href) || undefined}>
               {l.label}
             </Link>
           ))}
@@ -110,7 +114,7 @@ export function SiteNav({ links = DEFAULT_LINKS }: { links?: NavLink[] }) {
             GitHub
           </a>
           <a className="nav-cta" href="/#install" onClick={() => setOpen(false)}>
-            Install ctxfile
+            Get started
           </a>
         </nav>
       </div>

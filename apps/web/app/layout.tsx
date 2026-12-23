@@ -29,8 +29,8 @@ const doto = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://ctxfile.dev"),
-  title: "ctxfile | Hand off work between Claude Code, Codex and Cursor",
-  description: "Save decisions, files and next steps in one coding agent and resume in another. Free, open-source MCP server with local storage and no account required.",
+  title: "ctxfile | Switch AI agents and keep the thread",
+  description: "Share project context between coding tools with a free, local MCP server. Explore the Mac preview for delegating between ChatGPT, Gemini and other agents.",
   // "./" resolves per-route against metadataBase: every page gets its own
   // canonical without per-page boilerplate.
   alternates: { canonical: "./" },

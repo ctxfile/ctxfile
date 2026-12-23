@@ -11,11 +11,7 @@ export default function ExportDocs() {
   return (
     <>
       <h1>Cloud agents &amp; export</h1>
-      <p className="lede">
-        The MCP server assumes the agent runs where the context lives. Agents that run elsewhere (hosted coding
-        agents, CI bots) get the context as a static artifact instead: <code>ctxfile export</code> writes a
-        versioned, self-describing snapshot the repo carries with it. No server, no account, no network.
-      </p>
+      <p className="lede">Use a reviewed snapshot when a hosted agent cannot connect to your MCP server. The exported file captures one point in time. Export again to include later changes.</p>
 
       <h2>Quick start</h2>
       <pre>

@@ -11,26 +11,31 @@ export default function Quickstart() {
   return (
     <>
       <h1>Quickstart</h1>
-      <p className="lede">
-        Save work in one coding tool and pick it up in another on the same computer. No account or
-        subscription required. Use Node.js 20+ on macOS or Linux and 22+ on Windows.
-      </p>
-      <h2>Try a sample handoff</h2>
+      <p className="lede">Choose where you want to work. Keep a project thread across editors with the free MCP server, or use the Mac preview to switch leads inside a single conversation.</p>
+      <div className="callout">
+        <p><strong>Using ctxfile for Mac?</strong> Start with the <Link href="/docs/mac">Mac setup guide</Link>, check <Link href="/docs/providers">provider sign-in</Link> and try a <Link href="/docs/lead">two-agent handoff</Link>. The Mac app includes its own server.</p>
+      </div>
+      <h2>Connect two editors with the published CLI</h2>
+      <p>Use Node.js 20+ on macOS or Linux and 22+ on Windows. Run these once from the same project directory with Claude Code and Codex CLI installed. These commands work with ctxfile 0.6.0 and later. No ctxfile account is required.</p>
+      <pre><code>{`claude mcp add ctxfile -- npx -y ctxfile --root .
+codex mcp add ctxfile -- npx -y ctxfile --root .`}</code></pre>
+      <p>Use the same folder when you restart both clients. Jump to <a href="#resume">Save and resume</a> or see <Link href="/docs/clients#manual">other client instructions</Link>. Each client controls how its model receives the context.</p>
+      <h2>Try a sample handoff with 0.7.0+</h2>
       <pre><code>{DEMO_COMMAND}</code></pre>
       <p>
         Available from 0.7.0. The demo uses simulated clients and an in-memory database.
         Look for the checkout decision and the missing timeout test in the second client’s response.
         The demo leaves your project and client settings alone.
       </p>
-      <h2>Connect your tools</h2>
-      <p>Run this in your project. Replace <code>codex</code> with <code>cursor</code> if needed.</p>
+      <h2>Guided setup with 0.7.0+</h2>
+      <p>Skip this if you already connected your tools. Run this in your project. Replace <code>codex</code> with <code>cursor</code> if needed.</p>
       <pre><code>{CONNECT_COMMAND} claude-code codex</code></pre>
       <p>
         This changes both clients’ user settings. Append <code>--dry-run</code> to preview.
         For manual setup or older releases, use the <Link href="/docs/clients">per-client instructions</Link>.
         To use the shorter commands below, install the CLI with <code>npm install -g ctxfile@latest</code>.
       </p>
-      <h2>Save and resume</h2>
+      <h2 id="resume">Save and resume</h2>
       <p>Restart both tools in the same folder. After working on a change, ask the first agent to save it.</p>
       <pre><code>{SAVE_PROMPT}</code></pre>
       <p>Open a new chat in the other tool and ask it to pick up the thread.</p>
