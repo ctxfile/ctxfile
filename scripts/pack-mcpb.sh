@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a self-contained .mcpb bundle (core dist + production node_modules).
 # Note: better-sqlite3 is a native module, so the bundle is specific to the
-# OS/arch it was packed on.
+# OS/arch it was packed on. It carries one binary per supported Node release.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,11 +49,33 @@ const manifestPath = path.join(staging, "manifest.json");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const { version } = JSON.parse(fs.readFileSync(path.join(staging, "package.json"), "utf8"));
 manifest.version = version;
-manifest.compatibility = { ...manifest.compatibility, platforms: [process.platform] };
+manifest.compatibility = {
+  ...manifest.compatibility,
+  platforms: [process.platform],
+  // better-sqlite3 publishes no Node 20 binary for the version we pin.
+  runtimes: { ...manifest.compatibility?.runtimes, node: ">=22" },
+};
 fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 
 (cd "$staging" && npm install --omit=dev --no-audit --no-fund >/dev/null)
+
+# npm builds better-sqlite3 only for the Node that ran the install, but the
+# bundle runs on whatever Node the user has. The `bindings` loader tries
+# build/Release first and then lib/binding/node-v<abi>-<platform>-<arch>, so
+# ship the official prebuilt binary for each supported release in the latter.
+sqlite="$staging/node_modules/better-sqlite3"
+platform="$(node -p process.platform)"
+arch="$(node -p process.arch)"
+for target in 22.0.0:127 24.0.0:137 25.0.0:141 26.0.0:147; do
+  rm -rf "$sqlite/build"
+  (cd "$sqlite" && node ../prebuild-install/bin.js --runtime node \
+    --target "${target%%:*}" --platform "$platform" --arch "$arch")
+  slot="$sqlite/lib/binding/node-v${target##*:}-$platform-$arch"
+  mkdir -p "$slot"
+  mv "$sqlite/build/Release/better_sqlite3.node" "$slot/"
+done
+rm -rf "$sqlite/build"
 
 # Name the artifact for the platform it can actually run on, so a release page
 # holding several of these stays unambiguous. Deliberately NOT versioned: a
