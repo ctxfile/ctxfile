@@ -1,6 +1,6 @@
 {
   "name": "ctxfile",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Save and resume coding sessions across Claude Code, Codex and Cursor with a local MCP server.",
   "mcpName": "dev.ctxfile/ctxfile",
   "type": "module",

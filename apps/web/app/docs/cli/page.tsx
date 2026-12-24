@@ -11,7 +11,7 @@ export default function Cli() {
   return (
     <>
       <h1>CLI reference</h1>
-      <p className="lede">Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, and the demo 0.7.2 or later. The Mac app bundles its own copy.</p>
+      <p className="lede">Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, the demo 0.7.2, and the activation prompt 0.7.3. The Mac app bundles its own copy.</p>
 
       <h2>ctxfile (default: the MCP server)</h2>
       <pre>

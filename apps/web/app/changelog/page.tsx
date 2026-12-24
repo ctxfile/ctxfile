@@ -23,6 +23,27 @@ export default function Changelog() {
           <article className="log-entry">
             <span className="log-date">2026-12-24</span>
             <div className="log-body">
+              <span className="log-tag">v0.7.3</span>
+              <h2>Your activation code stays private</h2>
+              <p>
+                <code>ctxfile activate</code> now asks for the code from your Pro email and keeps it hidden while
+                you paste it, so it no longer ends up in your shell history. In a script, pipe the code in.
+              </p>
+              <ul>
+                <li>
+                  <code>ctxfile activate &lt;code&gt;</code> still works, so older activation emails are fine.
+                </li>
+                <li>
+                  The Claude Desktop extension file starts on Node.js 22, 24, 25 and 26, as the 0.7.2 download
+                  already did. Older files started on only one Node.js version.
+                </li>
+              </ul>
+            </div>
+          </article>
+
+          <article className="log-entry">
+            <span className="log-date">2026-12-24</span>
+            <div className="log-body">
               <span className="log-tag">v0.7.2</span>
               <h2>Try a handoff before you set anything up</h2>
               <p>
