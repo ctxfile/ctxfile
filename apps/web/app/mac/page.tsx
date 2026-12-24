@@ -11,7 +11,7 @@ import "../home.css";
 export const metadata: Metadata = {
   title: "ctxfile for Mac | One conversation across AI agents",
   description:
-    "Switch between ChatGPT and Gemini, tag assistants for a second opinion and keep the same project context. Explore the open-source Mac preview.",
+    "Switch between ChatGPT and Gemini, tag assistants for a second opinion and keep the same project context. Explore the Mac preview.",
 };
 
 export default function MacPreview() {
@@ -22,7 +22,7 @@ export default function MacPreview() {
       <main className="home mac-workspace">
         <div className="wrap introduction">
           <div className="intro-copy">
-            <div className="intro-label">Open source · {release ? "Mac app" : "Mac preview"}</div>
+            <div className="intro-label">{release ? "Mac app" : "Mac preview"}</div>
             <h1>ctxfile for Mac</h1>
             <p>
               Pick a lead, bring in a second agent and switch roles mid-task. Your thread stays in one native Mac workspace, using the clients you sign in to.
