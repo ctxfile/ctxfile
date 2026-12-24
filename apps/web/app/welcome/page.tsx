@@ -30,8 +30,9 @@ export default function Welcome() {
             <p>You need Node.js 20 or newer.</p>
             <CopyCommand command="npm install -g ctxfile@latest" />
             <h2>2. Activate Pro</h2>
+            <CopyCommand command="ctxfile activate" label="Copy activate command" />
             <p>
-              Copy the <code>ctxfile activate</code> command from your email and run it. It saves your code, then
+              Paste the code from your email when it asks. The code stays hidden while ctxfile saves it, then
               downloads and installs Pro.
             </p>
             <h2>3. Check that it worked</h2>

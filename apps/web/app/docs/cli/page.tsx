@@ -257,13 +257,14 @@ ctxfile tasks target list | rm <id> | test <id>`}</code>
 
       <h2>ctxfile activate</h2>
       <pre>
-        <code>{`ctxfile activate <key> [--no-install]
+        <code>{`ctxfile activate [<key>] [--no-install]
 ctxfile pro install|status`}</code>
       </pre>
       <p>
-        <code>activate</code> stores the activation code from your Pro email under <code>~/.ctxfile/</code>, then
-        downloads Pro and installs it into <code>~/.ctxfile/pro</code>. The download is refused unless ctxfile
-        signed it. <code>--no-install</code> only stores the code. <code>pro install</code> updates or repairs
+        <code>activate</code> asks for the activation code from your Pro email without showing it, stores it
+        under <code>~/.ctxfile/</code>, then downloads Pro and installs it into <code>~/.ctxfile/pro</code>. The download is refused unless ctxfile
+        signed it. <code>--no-install</code> only stores the code. In a script, pipe the code in; passing it as{" "}
+        <code>&lt;key&gt;</code> also works but leaves it in your shell history. <code>pro install</code> updates or repairs
         Pro, and <code>pro status</code> shows the installed version. See{" "}
         <Link href="/docs/pro#install">Install Pro</Link>.
       </p>

@@ -80,10 +80,11 @@ export default function Pro() {
       </p>
       <pre>
         <code>{`npm install -g ctxfile@latest
-ctxfile activate <code from your email>`}</code>
+ctxfile activate`}</code>
       </pre>
       <p>
-        <code>activate</code> stores the code, downloads Pro, checks that ctxfile signed it, and installs it with
+        Paste the code when <code>activate</code> asks for it. It stays hidden and out of your shell history.
+        The command then stores the code, downloads Pro, checks that ctxfile signed it, and installs it with
         npm into <code>~/.ctxfile/pro</code>. Restart your AI tools and the Pro tools appear.{" "}
         <code>ctxfile pro install</code> fetches the latest version later, and <code>ctxfile pro status</code>{" "}
         shows what you have.

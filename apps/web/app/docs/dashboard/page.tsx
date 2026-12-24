@@ -169,7 +169,7 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
       <h2>License activation</h2>
       <p>
         Paste a Pro key into Settings → License to store it, then run <code>ctxfile pro install</code> in a
-        terminal to download Pro; <code>ctxfile activate &lt;key&gt;</code> does both. After a restart the tier,
+        terminal to download Pro; <code>ctxfile activate</code> does both. After a restart the tier,
         expiry, and per-feature flags appear here. See{" "}
         <Link href="/docs/pro">Pro</Link>.
       </p>

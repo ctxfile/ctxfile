@@ -237,7 +237,7 @@ export function Settings({ state, onServerGone }: SettingsProps) {
             </button>
           </div>
           <p className="license-note">
-            Keys verify locally with Ed25519. You can also run <code className="inline-code">ctxfile activate &lt;key&gt;</code>.
+            Keys verify locally with Ed25519. You can also run <code className="inline-code">ctxfile activate</code> and paste the key when asked.
           </p>
           {result !== null && (
             <div className={`banner ${result.ok ? "banner-ok" : "banner-err"}`} role="status">
