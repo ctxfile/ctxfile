@@ -1,33 +1,42 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import { CONNECT_COMMAND, DEMO_COMMAND, SAVE_PROMPT, RESUME_PROMPT } from "@/lib/handoff";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Quickstart",
-  description: "Connect Claude Code, Codex or Cursor, save a session and resume it in a different coding tool.",
+  description:
+    "Connect Claude Code and Codex to the same local project, save a decision and verify the next agent can resume the thread.",
 };
 
 export default function Quickstart() {
   return (
-    <>
-      <h1>Quickstart</h1>
-      <p className="lede">Choose where you want to work. Keep a project thread across editors with the free MCP server, or use the Mac preview to switch leads inside a single conversation.</p>
+    <Guide
+      group="Getting started"
+      title="Your first agent handoff"
+      topic="agents"
+      summary={
+        <>
+          Start a task in Claude Code and pick it up in Codex. The free MCP server gives both agents a shared project thread. You can also switch leads inside one conversation in the Mac preview.
+        </>
+      }
+    >
       <div className="callout">
         <p><strong>Using ctxfile for Mac?</strong> Start with the <Link href="/docs/mac">Mac setup guide</Link>, check <Link href="/docs/providers">provider sign-in</Link> and try a <Link href="/docs/lead">two-agent handoff</Link>. The Mac app includes its own server.</p>
       </div>
-      <h2>Connect two editors with the published CLI</h2>
+      <h2>Connect Claude Code and Codex</h2>
       <p>Use Node.js 20+ on macOS or Linux and 22+ on Windows. Run these once from the same project directory with Claude Code and Codex CLI installed. These commands work with ctxfile 0.6.0 and later. No ctxfile account is required.</p>
       <pre><code>{`claude mcp add ctxfile -- npx -y ctxfile --root .
 codex mcp add ctxfile -- npx -y ctxfile --root .`}</code></pre>
       <p>Use the same folder when you restart both clients. Jump to <a href="#resume">Save and resume</a> or see <Link href="/docs/clients#manual">other client instructions</Link>. Each client controls how its model receives the context.</p>
-      <h2>Try a sample handoff with 0.7.2+</h2>
+      <h2>Try a sample handoff</h2>
       <pre><code>{DEMO_COMMAND}</code></pre>
       <p>
         Available from 0.7.2. The demo uses simulated clients and an in-memory database.
         Look for the checkout decision and the missing timeout test in the second client’s response.
         The demo leaves your project and client settings alone.
       </p>
-      <h2>Guided setup with 0.7.0+</h2>
+      <h2>Guided setup (0.7.0+)</h2>
       <p>Skip this if you already connected your tools. Run this in your project. Replace <code>codex</code> with <code>cursor</code> if needed.</p>
       <pre><code>{CONNECT_COMMAND} claude-code codex</code></pre>
       <p>
@@ -47,7 +56,7 @@ codex mcp add ctxfile -- npx -y ctxfile --root .`}</code></pre>
       </p>
 
       <h2>What your agent sees</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -153,6 +162,6 @@ codex mcp add ctxfile -- npx -y ctxfile --root .`}</code></pre>
           clients.
         </li>
       </ul>
-    </>
+    </Guide>
   );
 }

@@ -798,7 +798,7 @@ function StepCode({ code }: { code: string }) {
 
   return (
     <div className="cs-code">
-      <pre>
+      <pre tabIndex={0}>
         <code>{highlight(code, guessLang(code))}</code>
       </pre>
       <button className="cs-copy" onClick={copy} data-copied={copied} aria-label="Copy snippet">

@@ -1,3 +1,4 @@
+import { PageIntro } from "@/components/PageIntro";
 import type { Metadata } from "next";
 import { SiteNav } from "@/components/SiteNav";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -13,11 +14,9 @@ export default function Changelog() {
       <SiteNav />
 
       <main className="wrap">
-        <div className="pricing-head">
-          <p className="eyebrow">Changelog</p>
-          <h1>Releases and previews</h1>
-          <p>The Mac app, core server and relay have separate versions. Check your installed version before trying preview features.</p>
-        </div>
+        <PageIntro label="Changelog" title="Releases and previews" topic="clock">
+          Follow changes to the Mac workspace, MCP server and relay. Each ships independently, so check your version before trying a new workflow.
+        </PageIntro>
 
         <div className="log-list">
           <article className="log-entry">

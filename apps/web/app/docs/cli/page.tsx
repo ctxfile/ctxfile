@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -9,10 +10,16 @@ export const metadata: Metadata = {
 
 export default function Cli() {
   return (
-    <>
-      <h1>CLI reference</h1>
-      <p className="lede">Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, and the demo 0.7.2 or later. The Mac app bundles its own copy.</p>
-
+    <Guide
+      group="Reference"
+      title="CLI reference"
+      topic="terminal"
+      summary={
+        <>
+          Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, and the demo 0.7.2 or later. The Mac app bundles its own copy.
+        </>
+      }
+    >
       <h2>ctxfile (default: the MCP server)</h2>
       <pre>
         <code>ctxfile [--root &lt;dir&gt;] [--config &lt;path&gt;]</code>
@@ -57,7 +64,7 @@ ctxfile resume            # re-enable`}</code>
       <pre>
         <code>ctxfile serve [--port &lt;n&gt;] [--host &lt;h&gt;] [--root &lt;dir&gt;] [--config &lt;path&gt;]</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -96,7 +103,7 @@ ctxfile resume            # re-enable`}</code>
       <pre>
         <code>ctxfile ui [--port &lt;n&gt;] [--no-open] [--root &lt;dir&gt;] [--config &lt;path&gt;]</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -129,7 +136,7 @@ ctxfile resume            # re-enable`}</code>
       <pre>
         <code>ctxfile export [--profile repo-safe|full|custom] [--stdout] [--root &lt;dir&gt;] [--config &lt;path&gt;]</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -269,7 +276,7 @@ ctxfile pro install|status`}</code>
       </p>
 
       <h2>Global flags</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -304,7 +311,7 @@ ctxfile pro install|status`}</code>
       </div>
 
       <h2>Environment variables</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -342,6 +349,6 @@ ctxfile pro install|status`}</code>
         Errors print a single <code>ctxfile: ...</code> line to stderr and exit non-zero. The default command
         runs until the client closes stdio.
       </p>
-    </>
+    </Guide>
   );
 }

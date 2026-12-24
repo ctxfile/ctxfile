@@ -1,18 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Dashboard",
   description:
-    "The ctxfile ui local dashboard: live snapshot runs, context explorer, git, sessions, memory, cross-agent tasks, playbooks, consult, settings, and how its security works.",
+    "Run ctxfile ui to review snapshots, sessions, tasks and memories before sharing context with another agent.",
 };
 
 export default function Dashboard() {
   return (
-    <>
-      <h1>Dashboard</h1>
-      <p className="lede">Run <code>ctxfile ui</code> from your project to inspect local snapshots, threads and memory in a browser. The dashboard is also available from a Mac project. Use Workspace in the Mac app to ask an agent to act.</p>
-
+    <Guide
+      group="Getting started"
+      title="Explore the dashboard"
+      topic="panel"
+      summary={
+        <>
+          Run <code>ctxfile ui</code> from your project to inspect local snapshots, threads and memory in a browser. The dashboard is also available from a Mac project. Use Workspace in the Mac app to ask an agent to act.
+        </>
+      }
+    >
       <h2>Starting it</h2>
       <pre>
         <code>{`ctxfile ui                # opens your browser
@@ -26,7 +33,7 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
       </p>
 
       <h2>Views</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -125,7 +132,7 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
       </div>
 
       <h2>Keyboard</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -189,6 +196,6 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
         <li>The sidebar collapses to an icon rail and becomes a drawer on narrow screens.</li>
         <li>Dark and light themes; the toggle lives in the top bar and persists.</li>
       </ul>
-    </>
+    </Guide>
   );
 }

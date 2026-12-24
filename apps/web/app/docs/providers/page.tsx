@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import { ClientMark } from "@/components/ClientMarks";
 import Link from "next/link";
@@ -36,12 +37,17 @@ const providers = [
 
 export default function Providers() {
   return (
-    <>
-      <h1>Provider sign-in</h1>
-      <p className="lede">
-        Direct and Lead use installed clients by default. Sign in with a provider account that includes access
-        to that client. An existing web chat session alone won’t connect it.
-      </p>
+    <Guide
+      group="Mac preview"
+      title="Sign in to your agents"
+      topic="check"
+      summary={
+        <>
+          Direct and Lead use installed clients by default. Sign in with a provider account that includes access
+          to that client. An existing web chat session alone won’t connect it.
+        </>
+      }
+    >
       <p>
         In the <Link href="/mac">Mac preview</Link>, open <strong>Connections</strong>. Use{" "}
         <strong>Get client</strong> if needed, then <strong>Sign in</strong> and finish in the provider’s own
@@ -154,6 +160,6 @@ export default function Providers() {
       <p>
         Need a remote connection for a browser? See <Link href="/docs/webchat">web chat setup</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

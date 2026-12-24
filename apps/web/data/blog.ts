@@ -1,5 +1,9 @@
+import type { Topic } from "@/components/PageIntro";
+
 export interface BlogPost {
   slug: string;
+  topic: Topic;
+  updated: string;
   title: string;
   /** Standfirst. Rendered as the lede above the body, and the default meta description. */
   excerpt: string;
@@ -16,9 +20,6 @@ export interface BlogPost {
   /** ISO date. Drives both the visible byline and the Article schema. */
   date: string;
   readTime: string;
-  /** SEO overrides. Fall back to `title` / `excerpt` when omitted. */
-  metaTitle?: string;
-  metaDescription?: string;
   /** Target query for this post. Editorial reference only, never rendered. */
   primaryKeyword?: string;
   /**
@@ -31,7 +32,7 @@ export interface BlogPost {
 
 /**
  * Every claim in these posts is checked against the shipped source, not the
- * roadmap. The six MCP tools are the ones `packages/core/src/server.ts`
+ * roadmap. The original six MCP tools are among the ones `packages/core/src/server.ts`
  * actually registers; the relay's extra `search`/`fetch` pair is the ChatGPT
  * connector contract in `packages/relay/src/mcp.ts`; the vault ranking is the
  * tier order in `connectors/vault.ts`. The honest boundaries (reduced
@@ -42,12 +43,14 @@ export interface BlogPost {
 export const blogPosts: BlogPost[] = [
   {
     slug: "switching-leads-chatgpt-gemini",
+    topic: "agents",
+    updated: "2026-12-24",
     title: "Can Gemini pick up where ChatGPT left off?",
-    excerpt: "We changed leads halfway through a release plan. The second prompt left out the release name, the checkpoint and every original number. Here’s what came back.",
+    excerpt: "ChatGPT led the first turn. Gemini led the second. We left the release name, numbers and checkpoint out of the follow-up to see what survived the switch.",
     date: "2026-12-21",
     category: "Field test",
     readTime: "2 min read",
-    body: `The easiest way to fake continuity is to repeat every important detail in the follow-up. We left them out. We also asked the first assistant to invent a name so that a correct calculation alone couldn’t pass the test.
+    body: `If we repeated the plan in our second prompt, we’d be testing how well Gemini reads. We wanted to test the handoff. So we asked the first assistant to invent a two-word checkpoint that the next lead could only know from the thread.
 
 ## First turn, ChatGPT leads
 
@@ -79,12 +82,10 @@ Try the [two-turn exercise](/docs/lead), check [provider sign-in](/docs/provider
   },
   {
     slug: "export-chatgpt-memory-to-every-ai-agent",
-    title: "Export your ChatGPT memory and give it to every AI agent",
-    metaTitle: "Export ChatGPT Memory (and Grok, Claude) to Every AI Agent",
-    metaDescription:
-      "How to export what ChatGPT, Grok or Claude remembers about you and move that memory between AI assistants: one prompt, a strict schema, approval before any rule takes effect, and every MCP agent reading it through ctxfile. Free and open source.",
-    excerpt:
-      "Every chat assistant you use builds up a picture of you: your rules, your preferences, your projects. None of them share it. Here is how to export that memory with one prompt, review it, and hand it to Claude Code, Cursor, Codex and every other agent you use.",
+    topic: "export",
+    updated: "2026-12-24",
+    title: "Bring your ChatGPT memory to other agents",
+    excerpt: "Choose which preferences Claude Code, Cursor and Codex should share. Review them locally before they shape another session.",
     category: "Memory",
     date: "2026-09-25",
     readTime: "8 min read",
@@ -111,11 +112,9 @@ Try the [two-turn exercise](/docs/lead), check [provider sign-in](/docs/provider
         a: "No. Memory import is part of the free, Apache-2.0 ctxfile core: the ingest_memory tool, the review queue, the CLI and the dashboard view. Pro's encrypted remember and recall memory is a separate feature.",
       },
     ],
-    body: `If you have used ChatGPT for a year, it knows things about you that took a year to teach. You don't like emoji. You want the critical answer, not the encouraging one. You are building a fintech backend and a side project, and it knows which is which.
+    body: `Your preference for short answers might belong in every chat. A rule about which database to use probably belongs in just one repository. Exporting both as a single instruction risks carrying a project decision into unrelated work.
 
-Then you open Claude Code, or Cursor, or a fresh Grok chat, and you start from zero. Every assistant builds its own picture of you, and none of them share it. The knowledge is real and it is yours, but it lives inside one product.
-
-This post covers how to get it out, check it, and give it to every agent you use.
+We’ll use ctxfile to separate those two kinds of memory and check what the next agent receives.
 
 ## What "memory" actually is here
 
@@ -217,12 +216,10 @@ Memory import is part of the free, open-source core. The [memory docs](/docs/mem
   },
   {
     slug: "ai-playbooks-reusable-prompts-from-agent-sessions",
-    title: "AI playbooks: turn your best agent sessions into reusable prompts",
-    metaTitle: "AI Playbooks: Turn Your Best Agent Sessions into Reusable Prompts",
-    metaDescription:
-      "What an AI playbook is, why prompt libraries go stale, and how ctxfile distills reusable prompts from your own Claude Code, Cursor and ChatGPT sessions, encrypted locally and served to every agent as MCP prompts. Scales from one developer to a company.",
-    excerpt:
-      "Every good session with an AI agent leaves a method behind, and almost all of it evaporates when the tab closes. A playbook is that method, captured as a reusable prompt. Here is why they matter now, how ctxfile distills them from your own sessions, and how the idea scales from one developer to a whole company.",
+    topic: "list",
+    updated: "2026-12-24",
+    title: "Turn a good agent session into a playbook",
+    excerpt: "Keep the steps that solved a problem. Strip out the project details and give another agent a method it can reuse.",
     category: "Playbooks",
     date: "2026-09-13",
     readTime: "9 min read",
@@ -249,11 +246,9 @@ Memory import is part of the free, open-source core. The [memory docs](/docs/mem
         a: "Yes. Playbooks compose session capture, the encrypted store and multi-provider consult, which are ctxfile Pro. The core context engine, threads, connectors and dashboard are free and Apache-2.0.",
       },
     ],
-    body: `Think about the last time an AI agent session went really well. You checked things in the right order, you remembered the trap that bit you last quarter, you found the framing that made the model stop hedging. Then you closed the tab.
+    body: `Imagine a release check that caught a broken migration. The useful part was the order of operations. Your agent checked the rollback path before it ran the happy path. Would the next agent know to do that?
 
-Where is that method now? In a scrollback nobody will read again, in a chat history one vendor owns, or in your head, degrading. Next week a teammate hits the same task and starts from a blank prompt. So do you, honestly.
-
-That gap between what a session proved and what the next session gets to reuse is the problem playbooks solve.
+A playbook captures that method in a prompt you can review, edit and run again. Here’s how ctxfile Pro builds one from saved work.
 
 ## What a playbook is
 
@@ -355,12 +350,10 @@ The result appears in the dashboard and in every connected client's prompt list.
   },
   {
     slug: "claude-code-memory-across-sessions",
-    title: "How to give Claude Code memory across sessions",
-    metaTitle: "Claude Code memory across sessions: what persists, what doesn't, and how to fix it",
-    metaDescription:
-      "Claude Code forgets your project between sessions. Here is exactly what survives (CLAUDE.md, auto-memory), what does not (plan, decisions, git state), and how a local context file gives every session the same starting point.",
-    excerpt:
-      "Every new Claude Code session starts from the files on disk and whatever you wrote in CLAUDE.md. The plan, the decisions, and where you stopped are gone. Here is what actually persists, what does not, and a local fix that works with Cursor and Codex too.",
+    topic: "thread",
+    updated: "2026-12-24",
+    title: "Give Claude Code memory across sessions",
+    excerpt: "Keep track of a decision, the files you touched and the next step, even when you return to the project in a different tool.",
     category: "Claude Code",
     date: "2026-09-13",
     readTime: "7 min read",
@@ -379,9 +372,9 @@ The result appears in the dashboard and in every connected client's prompt list.
         a: "Use a local MCP server both tools can read. ctxfile snapshots the plan, ranked key files, git state and session digests into one object; Claude Code, Cursor, Codex and any other MCP client load the same one, so the memory is not locked inside a single tool.",
       },
     ],
-    body: `You close the terminal on Friday with a plan half executed. On Monday, Claude Code opens fresh, reads your repository, and asks what you would like to work on. The plan, the three decisions you made on Thursday, the file you were in the middle of, the test that was failing: none of it is there.
+    body: `On Friday you rule out a database migration and sketch a smaller fix. On Monday the code is still there, but a fresh session proposes the migration again. The missing piece is the reason you ruled it out.
 
-This is not a bug. It is how the tool is built, and once you know exactly what persists and what does not, the fix is small.
+That’s the difference between describing a project and recording where the work stopped. Let’s make that decision available to your next agent.
 
 ## What Claude Code actually remembers
 
@@ -471,12 +464,10 @@ This reduces the reconstruction work at the start of every session. It does not 
   },
   {
     slug: "share-context-between-claude-code-and-cursor",
-    title: "How to Share Context Between Claude Code and Cursor",
-    metaTitle: "How to Share Context Between Claude Code and Cursor (2026)",
-    excerpt:
-      "You explain the project to Claude Code in the terminal, then open Cursor and explain it again. Neither tool can read the other's memory. Here is why, what the common workarounds get wrong, and how to give both of them one shared context layer.",
-    metaDescription:
-      "Claude Code and Cursor keep separate context and cannot read each other. Here is how to connect both to one local, shared context layer so your plan, files and git state travel between them.",
+    topic: "switch",
+    updated: "2026-12-24",
+    title: "Share context between Claude Code and Cursor",
+    excerpt: "Connect both tools to one project, save a decision in the terminal and check that your editor can pick it up.",
     primaryKeyword: "share context between Claude Code and Cursor",
     faq: [
       {
@@ -495,9 +486,9 @@ This reduces the reconstruction work at the start of every session. It does not 
     category: "Workflows",
     date: "2026-07-26",
     readTime: "8 min read",
-    body: `You spend an hour with Claude Code in the terminal. It learns the architecture, the constraint you are working around, the three files that actually matter. Then you switch to Cursor for some inline editing, and it knows none of it. So you explain the project again.
+    body: `Claude Code has helped you trace a timeout to a single retry loop. You open Cursor to make the edit. How do you get the investigation into the editor without pasting a terminal transcript?
 
-This is not a bug in either tool. It is a structural gap, and it has a clean fix.
+We’ll give each client access to the same local MCP server and test the handoff with a detail that doesn’t appear in the source code.
 
 ## Why neither tool can see the other
 
@@ -562,7 +553,7 @@ claude mcp add ctxfile -- ctxfile --root .
 }
 ~~~
 
-That is the whole setup. Both tools now have six tools available to them: \`get_context\`, \`save_session\`, \`continue_thread\`, \`list_threads\`, \`ingest_context\` and \`ingest_memory\`.
+Both clients can now use the six original context tools, \`get_context\`, \`save_session\`, \`continue_thread\`, \`list_threads\`, \`ingest_context\` and \`ingest_memory\`. Core 0.7.0 also introduced three [task tools](/docs/tasks) for work that needs another agent’s approval and response.
 
 ## The test that proves it works
 
@@ -622,12 +613,10 @@ The [client setup docs](/docs/clients) cover Codex CLI, Gemini CLI, OpenCode, Ai
 
   {
     slug: "claude-code-compact-vs-clear",
-    title: "Claude Code /compact vs /clear, and How to Stop Losing Context Between Sessions",
-    metaTitle: "Claude Code /compact vs /clear: A Practical Guide (2026)",
-    excerpt:
-      "Both commands manage the context window and they are not interchangeable. Here is what each one actually does, when to reach for which, and the gap neither of them closes.",
-    metaDescription:
-      "What /compact and /clear really do in Claude Code, when to use each, and how to keep your working state across sessions and across tools once the window resets.",
+    topic: "terminal",
+    updated: "2026-12-24",
+    title: "When to use /compact or /clear in Claude Code",
+    excerpt: "Decide what to keep when a session gets long, and save what a different agent will need before you reset.",
     primaryKeyword: "Claude Code /compact vs /clear",
     faq: [
       {
@@ -646,7 +635,9 @@ The [client setup docs](/docs/clients) cover Codex CLI, Gemini CLI, OpenCode, Ai
     category: "Claude Code",
     date: "2026-07-26",
     readTime: "7 min read",
-    body: `Long Claude Code sessions degrade. Answers get vaguer, the model forgets a decision you made an hour ago, and it starts re-reading files it already read. The two commands people reach for are \`/compact\` and \`/clear\`. They do very different things, and using the wrong one costs you either money or your working state.
+    body: `You’ve spent an hour debugging. The transcript is full of noisy logs, the fix is still ahead of you and there’s one failed approach you never want to repeat. Should you summarize the conversation or start fresh?
+
+Before you choose, decide whether that failed approach matters only for the next reply or for whoever takes over tomorrow.
 
 ## What is in the context window
 
@@ -754,12 +745,10 @@ Zero network calls by default, no account, Apache-2.0. See the [threads and hand
 
   {
     slug: "switch-cursor-to-claude-code-without-losing-context",
-    title: "How to Switch from Cursor to Claude Code Without Losing Your Context",
-    metaTitle: "Switch from Cursor to Claude Code Without Losing Context (2026)",
-    excerpt:
-      "The hard part of the migration is not learning the new tool. It is that everything Cursor knows about your project stays in Cursor. Here is what does not transfer, and how to carry it across.",
-    metaDescription:
-      "Moving from Cursor to Claude Code? Your rules, decisions and working state do not transfer automatically. Here is exactly what is lost and how to carry your context across.",
+    topic: "chat",
+    updated: "2026-12-24",
+    title: "Move a task from Cursor to Claude Code",
+    excerpt: "Carry the project rules, open questions and unfinished work into Claude Code while keeping Cursor available for edits.",
     primaryKeyword: "switch from Cursor to Claude Code",
     faq: [
       {
@@ -778,9 +767,9 @@ Zero network calls by default, no account, Apache-2.0. See the [threads and hand
     category: "Workflows",
     date: "2026-07-26",
     readTime: "7 min read",
-    body: `Plenty of guides cover installing Claude Code and learning its commands. That part takes an afternoon. The part that actually stings is that months of accumulated project understanding live inside Cursor, and none of it comes with you.
+    body: `The repository follows you into a new editor. The reason you changed one file and deliberately left its neighbor alone may live only in a Cursor chat. That’s the part worth capturing before you switch.
 
-This post is about that second part.
+Here’s how to move a single task first, so you can check the handoff before changing your everyday workflow.
 
 ## What does not transfer
 
@@ -890,12 +879,10 @@ Register both tools, then type **Continue** in whichever one you opened second. 
 
   {
     slug: "connect-obsidian-vault-to-ai-agents",
-    title: "Connect Your Obsidian Vault to Claude Code, Cursor, and Any AI Agent",
-    metaTitle: "Connect Your Obsidian Vault to Claude Code and Cursor (Locally)",
-    excerpt:
-      "Your vault holds the reasoning behind your project. Your coding agent cannot see any of it. Here is how to give agents read-only access to the notes that matter right now, without uploading your vault anywhere.",
-    metaDescription:
-      "Give Claude Code, Cursor and any MCP agent read-only access to your Obsidian vault. Local, no sync, no upload: ranked note selection that puts the right notes in context.",
+    topic: "settings",
+    updated: "2026-12-24",
+    title: "Connect Obsidian notes to your coding agents",
+    excerpt: "Give agents the notes behind your decisions. See how ctxfile ranks candidates locally and what your model provider may receive.",
     primaryKeyword: "connect Obsidian to AI agent",
     faq: [
       {
@@ -914,9 +901,9 @@ Register both tools, then type **Continue** in whichever one you opened second. 
     category: "Connectors",
     date: "2026-07-26",
     readTime: "8 min read",
-    body: `You keep a vault. The architecture decision from March is in there, with the reasoning. So is the meeting note explaining why the API is shaped the way it is, and the running list of things that broke.
+    body: `Your code tells an agent how an API works. A meeting note in Obsidian explains why one endpoint has to keep supporting an old client. Without that note, a sensible cleanup could break a customer’s integration.
 
-Your coding agent cannot see any of it. So you re-explain, from memory, badly.
+We’ll connect a vault as a read-only source and inspect which notes make it into the project snapshot.
 
 ## The obvious approach does not work
 
@@ -1016,12 +1003,10 @@ Free, Apache-2.0, local. Then ask your agent something only your notes know, and
 
   {
     slug: "build-local-first-mcp-server-typescript",
-    title: "How to Build a Local-First MCP Server in TypeScript",
-    metaTitle: "How to Build a Local-First MCP Server in TypeScript",
-    excerpt:
-      "Most MCP tutorials build a server that calls a remote API. This one builds a server that never leaves the machine, and covers the design rules that keep it that way.",
-    metaDescription:
-      "Build an MCP server in TypeScript that makes zero network calls: stdio transport, Zod-validated tools, secret redaction and deny-paths. With a working example you can run.",
+    topic: "panel",
+    updated: "2026-12-24",
+    title: "Build a local-first MCP server in TypeScript",
+    excerpt: "Start with a small stdio server. Then add the boundaries that let agents read project data safely.",
     primaryKeyword: "build local-first MCP server TypeScript",
     faq: [
       {
@@ -1040,9 +1025,9 @@ Free, Apache-2.0, local. Then ask your agent something only your notes know, and
     category: "Engineering",
     date: "2026-07-26",
     readTime: "10 min read",
-    body: `The Model Context Protocol is an open standard for connecting AI clients to data and tools. Most tutorials demonstrate it by wrapping a remote API — fetch the weather, query a SaaS product.
+    body: `An agent needs to know which files changed in your project. Git already has the answer on your machine. A small MCP server can expose that answer to several clients without running a hosted service.
 
-Local-first servers are a different and, for a lot of use cases, better shape. The data is already on the machine. There is no reason to send it anywhere, and several reasons not to. This post builds one and covers the design rules that keep it honest.
+We’ll start with the transport, then look at how to limit what the server reads and what each agent receives.
 
 ## The model in one paragraph
 
@@ -1179,7 +1164,7 @@ You need HTTP when the client is not on the machine — a browser-based chat pro
 
 ## A worked example
 
-[ctxfile](https://github.com/ctxfile/ctxfile) is an Apache-2.0 local-first MCP server built on these rules, and the source is public if you want to see them applied at more than tutorial scale. It snapshots a project's working state — plan, ranked key files, git state, session digests — and serves it to any MCP client through six tools: \`get_context\`, \`save_session\`, \`continue_thread\`, \`list_threads\`, \`ingest_context\` and \`ingest_memory\`.
+[ctxfile](https://github.com/ctxfile/ctxfile) is an Apache-2.0 local-first MCP server built on these rules, and the source is public if you want to see them applied at more than tutorial scale. It snapshots a project's working state — plan, ranked key files, git state, session digests — and serves it to any MCP client. The original six context tools are \`get_context\`, \`save_session\`, \`continue_thread\`, \`list_threads\`, \`ingest_context\` and \`ingest_memory\`. Core 0.7.0 also introduced three [task tools](/docs/tasks) for work that needs another agent’s approval and response.
 
 Things worth reading in it: the redaction pass and deny-path handling, the token-budgeted file selection (choosing which files matter is most of the difficulty), and the export path, which produces a repo-safe context file containing a manifest of key files rather than their contents.
 

@@ -1,6 +1,6 @@
 # ctxfile
 
-> ctxfile is an Apache-2.0 MCP server for sharing project context, decisions and next steps between clients. The local server makes no network calls by default. Connected agents can send results to model providers. The separate open-source Mac workspace is in local preview. Check the Mac page for release status.
+> Switch agents. Keep the thread. ctxfile lets agents share project decisions, tasks and next steps through an Apache-2.0 MCP server. In the Mac preview you can choose a lead, invite assistants and switch leads between turns. The local server makes no network calls by default. Connected agents can send results to model providers. The separate open-source Mac workspace is in local preview. Check the Mac page for release status.
 
 Use manual MCP setup with ctxfile 0.6.0 or later. Use `npx -y ctxfile@latest demo` (0.7.2+) to try a simulated handoff and `ctxfile connect` (0.7.0+) for guided setup. The MCP Registry identifier is `dev.ctxfile/ctxfile`. Pro is a separate paid extension.
 

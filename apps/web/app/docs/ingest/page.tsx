@@ -1,10 +1,11 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Agent-assisted sessions",
   description:
-    "The ingest_context tool: any harness pushes its own session digest into ctxfile. The prompt is the adapter — works on every agent tool ever made, free core.",
+    "Use ingest_context to save an agent’s summary, decisions and open questions to a project thread, then verify the next client can retrieve them.",
 };
 
 const GENERIC_SNIPPET = `Review this entire session from the beginning. Then call the ctxfile
@@ -41,12 +42,18 @@ lists and retry once.`;
 
 export default function IngestDocs() {
   return (
-    <>
-      <h1>Agent-assisted sessions</h1>
-      <p className="lede">Bring work from a tool without a session connector into an MCP thread. Ask the original agent to summarize its work, then review what it saves and check that the next client can retrieve it.</p>
-
+    <Guide
+      group="Guides"
+      title="Save an agent session"
+      topic="chat"
+      summary={
+        <>
+          Bring work from a tool without a session connector into an MCP thread. Ask the original agent to summarize its work, then review what it saves and check that the next client can retrieve it.
+        </>
+      }
+    >
       <h2>The fallback ladder</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -215,6 +222,6 @@ ctxfile ingest import      # paste door: stdin or --file`}</pre>
         </li>
         <li>Not hosted anything: ingest is a local MCP tool, same trust boundary as the rest of ctxfile.</li>
       </ul>
-    </>
+    </Guide>
   );
 }

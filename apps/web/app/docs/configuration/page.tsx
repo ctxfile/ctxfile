@@ -1,17 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Configuration",
-  description: "Every field of .ctxfile.json, defaults, and environment variables.",
+  description:
+    "Choose what agents see with .ctxfile.json. Check connector defaults, cache settings and environment variables.",
 };
 
 export default function Configuration() {
   return (
-    <>
-      <h1>Configuration</h1>
-      <p className="lede">The MCP server works without a config file. To select files, add connectors or change caching, put <code>.ctxfile.json</code> in the project root. Configure Mac provider logins and model choices separately in Connections.</p>
-
+    <Guide
+      group="Reference"
+      title="Configure a project"
+      topic="settings"
+      summary={
+        <>
+          The MCP server works without a config file. To select files, add connectors or change caching, put <code>.ctxfile.json</code> in the project root. Configure Mac provider logins and model choices separately in Connections.
+        </>
+      }
+    >
       <h2>Full example</h2>
       <pre>
         <code>{`{
@@ -74,7 +82,7 @@ export default function Configuration() {
       </pre>
 
       <h2>Fields</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -226,7 +234,7 @@ export default function Configuration() {
       </div>
 
       <h2>Environment variables</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -271,6 +279,6 @@ ctxfile --version`}</code>
         Every command and flag, including <code>export --profile/--stdout</code> and <code>ui --port</code>, is
         documented on the <Link href="/docs/cli">CLI reference</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

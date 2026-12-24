@@ -1,18 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "What does ctxfile Pro add? Sessions, memory, consult, playbooks",
   description:
-    "What you get with ctxfile Pro: automatic session sync from Claude Code, Cursor, Codex and five more tools, encrypted cross-session memory, multi-model consult, playbooks, and an offline license.",
+    "Add session connectors, encrypted memory, multi-model consult, playbooks and voice to the free local workspace.",
 };
 
 export default function Pro() {
   return (
-    <>
-      <h1>Pro</h1>
-      <p className="lede">Pro is a separate extension for session connectors, encrypted memory, consult, playbooks and voice. The local MCP server, project threads and Mac workspace do not require Pro. Provider access and API charges are separate.</p>
-
+    <Guide
+      group="Pro & Sync"
+      title="Get started with Pro"
+      topic="spark"
+      summary={
+        <>
+          Pro is a separate extension for session connectors, encrypted memory, consult, playbooks and voice. The local MCP server, project threads and Mac workspace do not require Pro. Provider access and API charges are separate.
+        </>
+      }
+    >
       <h2>What Pro adds</h2>
       <h3>Session connectors</h3>
       <p>
@@ -22,9 +29,8 @@ export default function Pro() {
         reads a copy; see <Link href="/docs/connectors">Connectors</Link> for exactly what each one reads.
       </p>
       <p>
-        Pro sells the <em>invisible</em> version of this. The universal fallback, agent-assisted ingest via
-        the <code>ingest_context</code> tool, is <Link href="/docs/ingest">free core</Link> and covers any
-        harness with one pasted prompt.
+        You can also ask a compatible agent to save a summary with <code>ingest_context</code>. This{" "}
+        <Link href="/docs/ingest">manual workflow</Link> is available in the free server.
       </p>
       <h3>Encrypted memory</h3>
       <p>
@@ -104,6 +110,6 @@ ctxfile activate <code from your email>`}</code>
         Polar&apos;s customer portal; your data stays on your machine because it never left. See{" "}
         <Link href="/pricing">Pricing</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

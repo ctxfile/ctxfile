@@ -23,7 +23,6 @@ import { Tasks } from "./views/Tasks";
 
 type Theme = "dark" | "light";
 
-const isTheme = (v: string): v is Theme => v === "dark" || v === "light";
 const isBool = (v: string): v is "true" | "false" => v === "true" || v === "false";
 
 function applyTheme(theme: Theme): void {
@@ -63,7 +62,9 @@ function Shell({ demo }: { demo: boolean }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [theme, setTheme] = useLocalStorage<Theme>("cb-theme", "dark", isTheme);
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset["theme"] === "light" ? "light" : "dark"
+  );
   const [collapsedStored, setCollapsedStored] = useLocalStorage<"true" | "false">("cb-sidebar", "false", isBool);
   const collapsed = collapsedStored === "true";
   const [contextPath, setContextPath] = useState<string | null>(null);
@@ -123,7 +124,16 @@ function Shell({ demo }: { demo: boolean }) {
 
   const { run, trigger: runSnapshot } = useSnapshotRun({ onDone: loadState, onServerGone: reportServerGone });
 
-  const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), [setTheme]);
+  const toggleTheme = useCallback(() => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    // The site and demo share this preference. Only persist a deliberate choice.
+    try {
+      localStorage.setItem("cb-theme", next);
+    } catch {
+      // Storage is unavailable. The selected palette still applies to this session.
+    }
+  }, [theme]);
   const toggleCollapsed = useCallback(() => setCollapsedStored((c) => (c === "true" ? "false" : "true")), [setCollapsedStored]);
 
   const features = state?.license.features ?? {
@@ -225,11 +235,10 @@ function Shell({ demo }: { demo: boolean }) {
     <div className={`app${collapsed ? " sidebar-collapsed" : ""}${demo ? " is-demo" : ""}`}>
       <div className="app-glow" aria-hidden="true" />
       {demo && (
-        <a className="demo-banner" href="https://ctxfile.dev/docs" target="_top">
+        <a className="demo-banner" href="/docs" target="_top">
           <span className="led led-running" aria-hidden="true" />
           <span>
-            <strong>Demo data.</strong> This is the real <code>ctxfile ui</code> answering from fixtures. Run a snapshot, browse
-            context, try consult. Install in 30 seconds for your own project.
+            <strong>ctxfile demo</strong> · Explore a sample project and see what your next agent can read. <code>Connect your agents →</code>
           </span>
           <Icon name="external" size={13} />
         </a>

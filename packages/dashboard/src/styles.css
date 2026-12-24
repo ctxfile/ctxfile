@@ -5186,6 +5186,29 @@ mark {
 
 /* ---------- public demo ---------- */
 
+:root[data-demo="true"] {
+  --bg: #090c12;
+  --bg-2: #10141d;
+  --text: #fafafa;
+  --text-2: #b7beca;
+  --text-3: #99a4b4;
+  --accent: #ff692f;
+  --surface-solid: #191e29;
+  --bg-glow-a: #ff692f10;
+  --bg-glow-b: #465f8c20;
+  --bg-glow-c: transparent;
+}
+
+:root[data-demo="true"][data-theme="light"] {
+  --bg: #f9fafb;
+  --bg-2: #edf0f6;
+  --text: #111621;
+  --text-2: #444f62;
+  --text-3: #536075;
+  --accent: #c4430b;
+  --surface-solid: #fff;
+}
+
 .app.is-demo {
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -5198,9 +5221,9 @@ mark {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 16px;
-  background: linear-gradient(90deg, var(--accent-soft), transparent 40%, transparent 60%, var(--sync-soft));
+  background: linear-gradient(90deg, var(--accent-soft), var(--surface-2), var(--accent-soft));
   border-bottom: 1px solid var(--line-accent);
   color: var(--text-2);
   font-size: var(--fs-xs);

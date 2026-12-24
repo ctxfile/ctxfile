@@ -34,6 +34,7 @@ const COLUMNS = [
       { href: "https://github.com/ctxfile/ctxfile", label: "GitHub", external: true },
       { href: "https://www.npmjs.com/package/ctxfile", label: "npm", external: true },
       { href: "/convention", label: "The .ctxfile convention" },
+      { href: "/blog", label: "Field tests and guides" },
       { href: "/docs/pro", label: "Offline licensing" },
     ],
   },
@@ -50,7 +51,7 @@ export function SiteFooter() {
               ctxfile
             </p>
             <p className="foot-claims">
-              Keep your project threads on your computer. Sharing a request with a model sends it the context you select.
+              Switch agents. Keep the thread. Project context starts on your computer. You choose what to share.
             </p>
           </div>
           {COLUMNS.map((col) => (

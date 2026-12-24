@@ -1,18 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Threads & handoff",
   description:
-    "Threads are durable work identities that outlive any one provider's chat history: save_session, continue_thread, list_threads, and the enforced handoff package.",
+    "Save decisions and next steps to an MCP thread. Resume it in another client or follow it in the Mac workspace.",
 };
 
 export default function ThreadsDocs() {
   return (
-    <>
-      <h1>Threads &amp; handoff</h1>
-      <p className="lede">An MCP thread holds the decisions, files and next steps you save under a shared name. To use one in a Mac conversation, open Shared context, follow the thread and choose whether to save new replies back to it.</p>
-
+    <Guide
+      group="Guides"
+      title="Share a project thread"
+      topic="switch"
+      summary={
+        <>
+          An MCP thread holds the decisions, files and next steps you save under a shared name. To use one in a Mac conversation, open Shared context, follow the thread and choose whether to save new replies back to it.
+        </>
+      }
+    >
       <h2>The model</h2>
       <pre>{`thread   { id, title, status, tags, created_at, last_active }
 session  { ..., thread_id, continues_from }   // an ingested digest`}</pre>
@@ -58,7 +65,7 @@ session  { ..., thread_id, continues_from }   // an ingested digest`}</pre>
         sets <code>handoff: true</code>, validation enforces everything a cold takeover needs, and rejects
         anything less with per-section errors the agent self-corrects from:
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -128,6 +135,6 @@ ctxfile ingest rm <id>     # delete one record`}</pre>
         one-tap versions of the two verbs. See the <Link href="/docs/mcp">MCP surface</Link> for the full tool
         contracts.
       </p>
-    </>
+    </Guide>
   );
 }

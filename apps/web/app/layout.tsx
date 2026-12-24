@@ -2,6 +2,7 @@ import { Analytics } from "@/components/Analytics";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./brand.css";
 
 const archivo = localFont({
   src: "../fonts/archivo-var-latin.woff2",
@@ -53,7 +54,7 @@ const JSON_LD = JSON.stringify([
     applicationCategory: "DeveloperApplication",
     operatingSystem: "macOS, Linux, Windows",
     description:
-      "Local MCP server for sharing threads, project files, decisions and next steps across coding agents.",
+      "Switch agents and keep the thread. Share decisions and next steps through the local MCP server or delegate work in the Mac preview.",
     url: "https://ctxfile.dev",
     downloadUrl: "https://www.npmjs.com/package/ctxfile",
     softwareHelp: "https://ctxfile.dev/docs",
@@ -61,7 +62,6 @@ const JSON_LD = JSON.stringify([
     offers: [
       { "@type": "Offer", name: "Free", price: "0", priceCurrency: "USD" },
       { "@type": "Offer", name: "Pro", price: "12", priceCurrency: "USD", description: "per month" },
-      { "@type": "Offer", name: "Sync", price: "6", priceCurrency: "USD", description: "per month" },
     ],
   },
   {

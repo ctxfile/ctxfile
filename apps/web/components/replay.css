@@ -1,13 +1,12 @@
 .lead-replay {
-  --panel: #142038;
-  --edge: #344563;
-  --dim: #bfcee4;
-  --lit: #81dec7;
-  --other: #a6bcff;
-  color-scheme: dark;
-  color: #f5f8ff;
+  container-type: inline-size;
+  --edge: var(--line-strong);
+  --dim: var(--text-2);
+  --lit: var(--sun);
+  --other: var(--info);
+  color: var(--text);
   padding: 0 clamp(16px, 2.3vw, 30px) 24px;
-  background: linear-gradient(145deg, #1a2b47, transparent 68%), var(--panel);
+  background: linear-gradient(128deg, var(--surface-solid-2), transparent 67%), var(--bg-2);
   border: 1px solid var(--edge);
   border-radius: 22px;
   isolation: isolate;
@@ -85,7 +84,7 @@
   color: var(--other);
 }
 .lead-replay .replay-step p {
-  color: #e3ecfa;
+  color: var(--text-2);
   animation: replay-change 260ms var(--ease);
   font-size: 16px;
   line-height: 1.4;
@@ -98,21 +97,24 @@
 }
 .replay-batches > div {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
   gap: clamp(3px, 0.48vw, 7px);
 }
 .replay-batches i {
+  width: 100%;
+  min-width: 0;
   aspect-ratio: 1;
   border-radius: 50%;
   background: var(--lit);
-  box-shadow: 0 0 12px #81dec736;
+  box-shadow: 0 0 12px var(--accent-soft);
   transition:
     background 0.32s,
     box-shadow 0.32s,
     transform 0.32s;
 }
 .replay-batches i[data-extra="true"] {
-  background: #344563;
+  background: var(--line-strong);
   box-shadow: none;
   transform: scale(0.85);
 }
@@ -129,7 +131,7 @@
 }
 .replay-count strong {
   font-size: 18px;
-  color: white;
+  color: var(--text);
 }
 .replay-check {
   margin-top: 13px;
@@ -138,7 +140,7 @@
 }
 .replay-check strong {
   font: 500 14px var(--font-mono);
-  color: #f1f6ff;
+  color: var(--text);
 }
 .lead-replay button {
   width: 100%;
@@ -146,8 +148,8 @@
   min-height: 48px;
   padding: 8px;
   border-radius: 11px;
-  background: #edf3ff;
-  color: #142038;
+  background: var(--text);
+  color: var(--bg);
   font-weight: 650;
   margin-top: 20px;
   transition:
@@ -155,7 +157,7 @@
     transform var(--dur);
 }
 .lead-replay button:hover {
-  background: #cddcff;
+  background: var(--text-2);
   transform: translateY(-2px);
 }
 @keyframes replay-change {
@@ -168,7 +170,7 @@
     opacity: 1;
   }
 }
-@media (max-width: 540px) {
+@container (max-width: 410px) {
   .replay-roles {
     gap: 10px;
   }
@@ -199,5 +201,18 @@
   }
   .lead-replay .replay-step p {
     min-height: 2.8em;
+  }
+}
+
+@container (max-width: 285px) {
+  .replay-roles > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .lead-replay button {
+    font-size: 14px;
   }
 }

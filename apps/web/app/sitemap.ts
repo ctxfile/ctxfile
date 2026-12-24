@@ -51,7 +51,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // is a sitemap that silently goes stale.
   const posts: MetadataRoute.Sitemap = getSortedPosts().map((post) => ({
     url: `${BASE}/blog/${post.slug}`,
-    lastModified: new Date(post.date),
+    lastModified: new Date(post.updated),
     changeFrequency: "monthly",
     priority: 0.8,
   }));

@@ -1,3 +1,4 @@
+import { PageIntro } from "@/components/PageIntro";
 import { CheckoutLink } from "@/components/CheckoutLink";
 import type { Metadata } from "next";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -26,21 +27,12 @@ const ENTERPRISE_MAILTO =
 export default function Pricing() {
   return (
     <>
-      <div className="atmosphere" aria-hidden="true" />
       <SiteNav />
 
       <main className="wrap">
-        <div className="pricing-head">
-          <p className="eyebrow enter" style={{ animationDelay: "0ms" }}>
-            Pricing
-          </p>
-          <h1 className="enter" style={{ animationDelay: "70ms" }}>
-            Local handoffs are free.
-          </h1>
-          <p className="enter" style={{ animationDelay: "140ms" }}>
-            The open-source MCP server and <a href="/mac">Mac preview</a> work without a ctxfile subscription. Your model plans, API usage and optional ctxfile services are billed separately.
-          </p>
-        </div>
+        <PageIntro label="Pricing" title="Local handoffs are free." topic="spark">
+          Connect your agents through the open-source MCP server or the <a href="/mac">Mac preview</a>. Model subscriptions, API usage and optional ctxfile services are billed separately.
+        </PageIntro>
 
         <SpotlightGrid className="tier-grid">
           <div className="tier spot">
