@@ -94,6 +94,16 @@ it("indexes the preview, agent guides, and live test report", () => {
   }
 });
 
+it("does not call the Mac app open source while its repository is private", async () => {
+  const { default: MacPreview, metadata } = await import("../app/mac/page");
+  render(<MacPreview />);
+  const main = screen.getByRole("main");
+  expect(within(main).getByText("Mac preview", { exact: true })).toBeTruthy();
+  expect(main.textContent).not.toMatch(/open[- ]source/i);
+  expect(metadata.description).toContain("Mac preview");
+  expect(metadata.description).not.toMatch(/open[- ]source/i);
+});
+
 it("keeps an unpublished installer off the homepage and links a configured release to its exact tag", () => {
   try {
     vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", "");

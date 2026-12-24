@@ -33,7 +33,7 @@
 
 [Try the interactive example](https://ctxfile.dev/#handoff) · [Connect your tools](https://ctxfile.dev/#install) · [Privacy](https://ctxfile.dev/docs/privacy)
 
-**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate open-source SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app needs no Pro license. Check the Mac page for installer availability.
+**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app needs no Pro license. Check the Mac page for installer availability.
 
 ## Quickstart
 
