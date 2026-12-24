@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -9,12 +10,17 @@ export const metadata: Metadata = {
 
 export default function WebChatbotsPage() {
   return (
-    <>
-      <h1>Share context with a web chat</h1>
-      <p className="lede">
-        A browser sign-in gives you a chat session. It doesn’t connect that site to your Mac’s files, other
-        conversations or ctxfile database.
-      </p>
+    <Guide
+      group="Guides"
+      title="Share context with a web chat"
+      topic="chat"
+      summary={
+        <>
+          A browser sign-in gives you a chat session. It doesn’t connect that site to your Mac’s files, other
+          conversations or ctxfile database.
+        </>
+      }
+    >
       <p>
         For automatic context between signed-in agents on one Mac, use the{" "}
         <Link href="/docs/providers">Mac client connections</Link>. The Web chats section keeps separate
@@ -109,6 +115,6 @@ export default function WebChatbotsPage() {
         submit a <Link href="/docs/memory">memory import</Link>. An assistant generally needs an active
         session to pick up work. A connector alone does not run it in the background.
       </p>
-    </>
+    </Guide>
   );
 }

@@ -1,18 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Cloud agents & export",
   description:
-    "How agents that don't run on your machine get your context: ctxfile export, redaction profiles, the pre-commit hook, and CI recipes.",
+    "Share a reviewed project snapshot with a cloud agent. Choose a redaction profile and update exports with Git hooks or CI.",
 };
 
 export default function ExportDocs() {
   return (
-    <>
-      <h1>Cloud agents &amp; export</h1>
-      <p className="lede">Use a reviewed snapshot when a hosted agent cannot connect to your MCP server. The exported file captures one point in time. Export again to include later changes.</p>
-
+    <Guide
+      group="Guides"
+      title="Export to a cloud agent"
+      topic="export"
+      summary={
+        <>
+          Use a reviewed snapshot when a hosted agent cannot connect to your MCP server. The exported file captures one point in time. Export again to include later changes.
+        </>
+      }
+    >
       <h2>Quick start</h2>
       <pre>
         <code>{`ctxfile export            # writes .ctxfile/context.json + context.md
@@ -29,7 +36,7 @@ git add .ctxfile && git commit -m "chore: ship agent context"`}</code>
         The leak risk is not your code (the repo already carries that); it is everything else the snapshot
         knows: session digests, Notion pages, private plans. Profiles control exactly what leaves:
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -111,6 +118,6 @@ ctxfile export --stdout > /tmp/context.json   # hand to anything`}</code>
         <Link href="/docs/configuration">configuration</Link> but no listener ships yet. Roadmap-wise, the
         always-on multi-machine answer is the self-hosted Team hub. See <Link href="/pricing">Pricing</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

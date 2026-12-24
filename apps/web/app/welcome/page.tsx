@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCommand } from "@/components/CopyCommand";
+import { PageIntro } from "@/components/PageIntro";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
 
@@ -15,15 +16,12 @@ export const metadata: Metadata = {
 export default function Welcome() {
   return (
     <>
-      <div className="atmosphere" aria-hidden="true" />
       <SiteNav />
 
       <main className="wrap">
-        <div className="pricing-head">
-          <p className="eyebrow">ctxfile Pro</p>
-          <h1>Thanks for subscribing</h1>
-          <p>Your activation code is on its way by email from licenses@send.ctxfile.dev. Set Pro up once on each machine.</p>
-        </div>
+        <PageIntro label="ctxfile Pro" title="Thanks for subscribing" topic="check">
+          Your activation code is on its way by email from licenses@send.ctxfile.dev. Set Pro up once on each machine.
+        </PageIntro>
         <div className="docs-shell" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
           <article className="prose">
             <h2>1. Install ctxfile</h2>

@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -9,12 +10,17 @@ export const metadata: Metadata = {
 
 export default function LeadGuide() {
   return (
-    <>
-      <h1>Switch leads mid-task</h1>
-      <p className="lede">
-        The thread belongs to your workspace. The lead is the agent responsible for the current answer. Change
-        it between turns without opening a new chat.
-      </p>
+    <Guide
+      group="Mac preview"
+      title="Switch leads mid-task"
+      topic="agents"
+      summary={
+        <>
+          The thread belongs to your workspace. The lead is the agent responsible for the current answer. Change
+          it between turns without opening a new chat.
+        </>
+      }
+    >
       <p>
         Use the <Link href="/docs/mac">Mac preview</Link> with two{" "}
         <Link href="/docs/providers">signed-in clients</Link>. The prompts below use a fictional release. They
@@ -61,7 +67,7 @@ new total and batch sizes.`}</code>
       <pre>
         <code>@Claude @Gemini review the batch plan. Where might it fail?</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -111,6 +117,6 @@ new total and batch sizes.`}</code>
         still choose whether to act. For a durable assignment that waits for another client, use{" "}
         <Link href="/docs/tasks">MCP tasks</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

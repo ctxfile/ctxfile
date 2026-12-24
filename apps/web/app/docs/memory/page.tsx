@@ -1,10 +1,11 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Memory import",
   description:
-    "Move what ChatGPT, Grok, Claude, or any assistant already knows about you into ctxfile, at global or project scope, reviewed before any agent sees it. Free core.",
+    "Export preferences from an assistant, review sensitive instructions and choose which projects and agents should use them.",
 };
 
 // Verbatim output of memoryImportPrompt({ scope: "global", mode: "mcp" }) in packages/core/src/memory.ts.
@@ -41,10 +42,16 @@ const PASTE_TAIL = `Output the whole export as ONE \`\`\`json code block contain
 
 export default function MemoryDocs() {
   return (
-    <>
-      <h1>Memory import</h1>
-      <p className="lede">Import reusable preferences from an assistant, choose whether they belong to one project or all your work, and approve sensitive instructions locally. A memory import does not synchronize the assistant’s entire history.</p>
-
+    <Guide
+      group="Guides"
+      title="Import agent memory"
+      topic="thread"
+      summary={
+        <>
+          Import reusable preferences from an assistant, choose whether they belong to one project or all your work, and approve sensitive instructions locally. A memory import does not synchronize the assistant’s entire history.
+        </>
+      }
+    >
       <h2>How it works</h2>
       <ol>
         <li>
@@ -68,7 +75,7 @@ export default function MemoryDocs() {
       </ol>
 
       <h2>Two scopes</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -254,6 +261,6 @@ ctxfile memory export [--format md|json] [--scope global|project|all]`}</pre>
         </li>
         <li>Not a scraper: ctxfile never reads another product&apos;s storage. The assistant exports what it knows.</li>
       </ul>
-    </>
+    </Guide>
   );
 }

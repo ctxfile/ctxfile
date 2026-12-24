@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ClientSetup } from "../../../components/ClientSetup";
@@ -5,14 +6,21 @@ import { ClientSetup } from "../../../components/ClientSetup";
 export const metadata: Metadata = {
   title: "How to add ctxfile to Claude Code, Cursor, Codex, and other MCP clients",
   description:
-    "One command (ctxfile connect) or copy-paste setup for Claude Code, Cursor, VS Code, Windsurf, Codex CLI, OpenCode, Gemini CLI, Claude Desktop, and any stdio MCP client, with one-click install links where a client supports them.",
+    "Connect Claude Code, Cursor, Codex and other MCP clients to one project with guided setup or manual configuration.",
 };
 
 export default function Clients() {
   return (
-    <>
-      <h1>Client setup</h1>
-      <p className="lede">Register ctxfile in each editor that should share project context. For the Mac app’s chat agents, use <Link href="/docs/providers">provider sign-in</Link> instead.</p>
+    <Guide
+      group="Getting started"
+      title="Connect your MCP clients"
+      topic="switch"
+      summary={
+        <>
+          Register ctxfile in each editor that should share project context. For the Mac app’s chat agents, use <Link href="/docs/providers">provider sign-in</Link> instead.
+        </>
+      }
+    >
       <p>
         Requires Node.js 20+ on macOS and Linux, and <strong>Node.js 22+ on Windows</strong> (a native dependency
         ships no Node 20 Windows prebuild). The connect command requires ctxfile 0.7.0 or later.
@@ -20,8 +28,8 @@ export default function Clients() {
 
       <h2>Manual setup for 0.6.0 and later</h2>
       <ClientSetup />
+      <h2>Choose which tools to connect</h2>
       <div className="agent-setup">
-        <h2>Choose which tools to connect</h2>
         <p>
           <strong>Requires 0.7.0 or later.</strong> <code>ctxfile connect</code> lists the MCP clients on your machine and registers ctxfile in the ones you
           pick. It drives a client&apos;s own <code>mcp add</code> command where there is one, and otherwise merges
@@ -40,7 +48,7 @@ ctxfile connect --print cursor   # just show the config and one-click link`}</pr
         <pre>{`Set up ctxfile for me by following https://ctxfile.dev/setup.md`}</pre>
       </div>
 
-      <h2>Pro reads the other side too</h2>
+      <h2>Use session history with Pro</h2>
       <p>
         Registering the server gets every client the same tools. Pro&apos;s session connectors additionally read
         each agent&apos;s own session history (Claude Code, Cursor, Codex, OpenCode, Gemini, Aider, OpenClaw,
@@ -102,6 +110,6 @@ npm root -g       # e.g. /Users/you/.nvm/versions/node/v24.11.0/lib/node_modules
         <code>node</code> on the client&apos;s <code>PATH</code>. Restarting the client from a terminal that has
         your <code>PATH</code> loaded also works, but the absolute-path config survives restarts.
       </p>
-    </>
+    </Guide>
   );
 }

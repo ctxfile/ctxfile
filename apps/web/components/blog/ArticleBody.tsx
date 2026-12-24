@@ -1,3 +1,4 @@
+import { Reading, slugifyHeading } from "../Reading";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 import { LeadReplay } from "../LeadReplay";
@@ -188,14 +189,6 @@ function parseBlocks(markdown: string): Block[] {
   return blocks;
 }
 
-/** Stable slug for heading anchors, so posts are deep-linkable. */
-function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
 function renderInline(nodes: InlineNode[]): ReactNode {
   return nodes.map((node, i) => {
     switch (node.kind) {
@@ -219,9 +212,9 @@ function renderInline(nodes: InlineNode[]): ReactNode {
   });
 }
 
-export function ArticleBody({ markdown }: { markdown: string }) {
+export function ArticleBody({ markdown, children }: { markdown: string; children: ReactNode }) {
   return (
-    <>
+    <Reading>
       {parseBlocks(markdown).map((block, i) => {
         switch (block.kind) {
           case "heading": {
@@ -272,6 +265,7 @@ export function ArticleBody({ markdown }: { markdown: string }) {
             return <p key={i}>{renderInline(block.nodes)}</p>;
         }
       })}
-    </>
+      {children}
+    </Reading>
   );
 }

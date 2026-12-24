@@ -153,3 +153,47 @@ it("shows a new Pro subscriber how to set up, and keeps the page out of search",
   expect(metadata.robots).toEqual({ index: false });
   expect(sitemap().map((entry) => entry.url)).not.toContain("https://ctxfile.dev/welcome");
 });
+
+it("switches the illustrated lead locally without starting a session or losing the pause setting", () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  render(<Home />);
+  const scene = screen.getByRole("group", { name: "Choose a lead in the animation" });
+  const controls = within(scene);
+  expect(controls.getByRole("button", { pressed: true }).getAttribute("aria-label")).toBe("ChatGPT leads");
+  fireEvent.click(controls.getByRole("button", { name: "Pause animation" }));
+  for (const name of ["Claude", "Gemini", "Grok", "ChatGPT"]) {
+    const agent = controls.getByRole("button", { name: name + " leads" });
+    fireEvent.click(agent);
+    expect(controls.getByRole("button", { pressed: true })).toBe(agent);
+    expect(scene.dataset.paused).toBe("true");
+  }
+  fireEvent.click(controls.getByRole("button", { name: "Play animation" }));
+  expect(scene.dataset.paused).toBe("false");
+  expect(request).not.toHaveBeenCalled();
+  const replay = screen.getByRole("link", { name: "See a handoff" });
+  expect(replay.getAttribute("href")).toBe("#replay");
+  expect(document.querySelector("#replay .lead-replay")).toBeTruthy();
+});
+
+it("stops offscreen motion, resumes in view and cleans up the observer", () => {
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  let visibility: (visible: boolean) => void;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(onChange: (entries: Pick<IntersectionObserverEntry, "isIntersecting">[]) => void) {
+      visibility = (visible) => onChange([{ isIntersecting: visible }]);
+    }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  const view = render(<Home />);
+  const scene = screen.getByRole("group", { name: "Choose a lead in the animation" });
+  expect(observe).toHaveBeenCalledWith(scene);
+  visibility!(false);
+  expect(scene.hasAttribute("data-offscreen")).toBe(true);
+  visibility!(true);
+  expect(scene.hasAttribute("data-offscreen")).toBe(false);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
+});

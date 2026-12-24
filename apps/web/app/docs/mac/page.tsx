@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import { macRelease } from "@/lib/mac-release";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -11,12 +12,17 @@ export const metadata: Metadata = {
 export default function MacGuide() {
   const release = macRelease();
   return (
-    <>
-      <h1>Set up ctxfile for Mac</h1>
-      <p className="lede">
-        Keep one conversation while you change agents. The app manages the thread and starts the provider
-        clients you choose.
-      </p>
+    <Guide
+      group="Mac preview"
+      title="Set up ctxfile for Mac"
+      topic="panel"
+      summary={
+        <>
+          Keep one conversation while you change agents. The app manages the thread and starts the provider
+          clients you choose.
+        </>
+      }
+    >
       {release ? (
         <div className="callout">
           <p>
@@ -154,6 +160,6 @@ export default function MacGuide() {
         <strong>More → Draft pull request</strong> to check the GitHub CLI account, repository, branch and
         commit. Review the title and description before confirming. The app does not push commits.
       </p>
-    </>
+    </Guide>
   );
 }

@@ -178,7 +178,7 @@ export function CodeWindow({ code, lang = "text", title, lineNumbers = false, cl
           {copied ? "copied" : "copy"}
         </button>
       </div>
-      <pre className="code-body">{highlight(code, lang, lineNumbers)}</pre>
+      <pre className="code-body" tabIndex={0}>{highlight(code, lang, lineNumbers)}</pre>
     </div>
   );
 }

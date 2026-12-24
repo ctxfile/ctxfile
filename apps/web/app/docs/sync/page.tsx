@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -8,9 +9,16 @@ export const metadata: Metadata = {
 
 export default function SyncDocs() {
   return (
-    <>
-      <h1>Sync &amp; roaming</h1>
-      <p className="lede">Sync moves saved project records between devices through an encrypted vault. Switching leads in a Mac workspace works without Sync. Private web chats and local Mac history stay separate.</p>
+    <Guide
+      group="Pro & Sync"
+      title="Sync across devices"
+      topic="switch"
+      summary={
+        <>
+          Sync moves saved project records between devices through an encrypted vault. Switching leads in a Mac workspace works without Sync. Private web chats and local Mac history stay separate.
+        </>
+      }
+    >
       <div className="callout">
         <p>
           Hosted Sync at <code>sync.ctxfile.dev</code> is not open to new accounts yet:{" "}
@@ -44,7 +52,7 @@ export default function SyncDocs() {
         serving of hosted chat apps is impossible, and we will not pretend otherwise. So: two modes, chosen per
         vault.
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -218,6 +226,6 @@ ctxfile-relay keyring status   # which key each stored wrap depends on`}</pre>
         <li>Everything served carries provenance labels; ingested content stays quarantined as untrusted data.</li>
         <li>Your machine remains the source of truth; the vault is a replica, not a home.</li>
       </ul>
-    </>
+    </Guide>
   );
 }

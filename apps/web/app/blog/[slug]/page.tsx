@@ -1,3 +1,4 @@
+import { PageIntro } from "@/components/PageIntro";
 import { ArticleBody } from "@/components/blog/ArticleBody";
 import { PostEngagement } from "@/components/blog/PostEngagement";
 import { CopyBlocks } from "@/components/CopyBlocks";
@@ -16,17 +17,13 @@ export function generateStaticParams(): { slug: string }[] {
   return blogPosts.map((post) => ({ slug: post.slug }));
 }
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}): Promise<Metadata> {
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const post = getPostBySlug(slug);
   if (!post) return {};
 
-  const title = post.metaTitle ?? post.title;
-  const description = post.metaDescription ?? post.excerpt;
+  const title = post.title;
+  const description = post.excerpt;
   const path = `/blog/${slug}`;
 
   return {
@@ -45,7 +42,7 @@ export async function generateMetadata({
       url: path,
       siteName: "ctxfile",
       publishedTime: new Date(post.date).toISOString(),
-      modifiedTime: new Date(post.date).toISOString(),
+      modifiedTime: new Date(post.updated).toISOString(),
     },
     twitter: { card: "summary_large_image", title, description },
   };
@@ -65,16 +62,14 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
   const articleJsonLd = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    headline: post.metaTitle ?? post.title,
-    description: post.metaDescription ?? post.excerpt,
+    headline: post.title,
+    description: post.excerpt,
     url,
     inLanguage: "en",
     articleSection: post.category,
     ...(post.primaryKeyword ? { keywords: post.primaryKeyword } : {}),
-    // Nothing has been revised since publication, so dateModified mirrors
-    // datePublished. Bump it when a post is genuinely edited.
     datePublished: iso,
-    dateModified: iso,
+    dateModified: new Date(post.updated).toISOString(),
     author: { "@type": "Organization", name: "ctxfile", url: SITE_URL },
     publisher: {
       "@type": "Organization",
@@ -112,61 +107,68 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: toJsonLd(faqJsonLd !== null ? [articleJsonLd, breadcrumbJsonLd, faqJsonLd] : [articleJsonLd, breadcrumbJsonLd]),
+          __html: toJsonLd(
+            faqJsonLd !== null
+              ? [articleJsonLd, breadcrumbJsonLd, faqJsonLd]
+              : [articleJsonLd, breadcrumbJsonLd],
+          ),
         }}
       />
-      <div className="atmosphere" aria-hidden="true" />
       <SiteNav />
-
-      <div className="wrap post-shell">
-        <article className="prose post-article">
-          <nav className="post-crumbs" aria-label="Breadcrumb">
-            <Link href="/blog">Blog</Link>
-            <span aria-hidden="true">/</span>
-            <span>{post.category}</span>
-          </nav>
-
-          <h1>{post.title}</h1>
-
-          <p className="post-meta">
-            <time dateTime={post.date}>{formatPostDate(post.date)}</time>
-            <span>{post.readTime}</span>
-          </p>
-
-          <p className="lede">{post.excerpt}</p>
-
-          <ArticleBody markdown={post.body} />
-
-          <aside className="post-cta" aria-label="Try ctxfile">
-            <p>
-              <strong>See it before you install it.</strong> The live demo runs the real dashboard over a sample
-              project, snapshot runs and all.
-            </p>
-            <div className="post-cta-actions">
-              <a className="btn-ghost" href="/demo/">
-                Open the live demo →
-              </a>
-              <Link className="nav-cta" href="/docs">
-                Quickstart
-              </Link>
+      <main className="wrap post-page">
+        <article className="post-article">
+          <PageIntro
+            label={
+              <>
+                <Link href="/blog">Blog</Link>
+                <span>/</span>
+                {post.category}
+              </>
+            }
+            topic={post.topic}
+            title={post.title}
+          >
+            {post.excerpt}
+            <div className="post-meta">
+              <time dateTime={post.date}>{formatPostDate(post.date)}</time>
+              <span>
+                Updated <time dateTime={post.updated}>{formatPostDate(post.updated)}</time>
+              </span>
+              <span>{post.readTime}</span>
             </div>
-          </aside>
+          </PageIntro>
+          <ArticleBody markdown={post.body}>
+            <aside className="post-cta" aria-label="Try ctxfile">
+              <p>
+                <strong>Try a project handoff.</strong> Explore a sample project in the browser or connect two
+                agents to a project on your machine.
+              </p>
+              <div className="post-cta-actions">
+                <a className="btn-ghost" href="/demo/">
+                  Open the live demo →
+                </a>
+                <Link className="nav-cta" href="/docs">
+                  Quickstart
+                </Link>
+              </div>
+            </aside>
 
-          <hr className="post-rule" />
-          <PostEngagement slug={post.slug} />
+            <hr className="post-rule" />
+            <PostEngagement slug={post.slug} />
 
-          <aside className="post-related">
-            <h2>Keep reading</h2>
-            <ul>
-              {related.map((r) => (
-                <li key={r.slug}>
-                  <Link href={`/blog/${r.slug}`}>{r.title}</Link>
-                </li>
-              ))}
-            </ul>
-          </aside>
+            <aside className="post-related">
+              <h2>Keep reading</h2>
+              <ul>
+                {related.map((r) => (
+                  <li key={r.slug}>
+                    <Link href={`/blog/${r.slug}`}>{r.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          </ArticleBody>
         </article>
-      </div>
+      </main>
 
       <CopyBlocks />
       <SiteFooter />

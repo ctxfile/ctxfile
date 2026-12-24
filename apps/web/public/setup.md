@@ -1,4 +1,6 @@
-# Set up ctxfile (instructions for an AI agent)
+# Set up ctxfile for an agent handoff
+
+Connect the chosen clients to the same project so one agent can save a thread and the next can resume it.
 
 Use these instructions for the local MCP server. For ctxfile for Mac, use https://ctxfile.dev/docs/mac and https://ctxfile.dev/docs/providers. The Mac app includes its own server. Leave provider sign-in to the user. Do not request passwords, cookies or tokens.
 

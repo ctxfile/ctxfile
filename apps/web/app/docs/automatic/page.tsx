@@ -1,25 +1,32 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Make it automatic",
   description:
-    "The Behavior Layer: install the ctxfile skill once and your agents checkpoint context on their own. Announced every time, paused any time, reviewable always.",
+    "Install the ctxfile skill to help compatible agents check project context and save checkpoints. Learn how to pause it and verify a handoff.",
 };
 
 export default function AutomaticDocs() {
   return (
-    <>
-      <h1>Make it automatic</h1>
-      <p className="lede">Install a skill to tell a compatible agent when to check for context and save a checkpoint. The agent decides when to call each tool. For a reliable handoff, confirm the saved thread before switching clients.</p>
-
+    <Guide
+      group="Getting started"
+      title="Automate checkpoints"
+      topic="check"
+      summary={
+        <>
+          Install a skill to tell a compatible agent when to check for context and save a checkpoint. The agent decides when to call each tool. For a reliable handoff, confirm the saved thread before switching clients.
+        </>
+      }
+    >
       <h2>Install</h2>
       <pre>{`ctxfile init`}</pre>
       <p>
         <code>init</code> asks for consent first (auto-capture is an explicit choice, never a default you
         discover later), then detects your harnesses and installs the behavior file where each one looks:
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -203,6 +210,6 @@ export default function AutomaticDocs() {
 ctxfile threads          # it's there
 ctxfile pause            # and now it isn't captured, until:
 ctxfile resume`}</pre>
-    </>
+    </Guide>
   );
 }

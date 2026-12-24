@@ -1,3 +1,4 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -9,9 +10,16 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <>
-      <h1>Privacy</h1>
-      <p className="lede">By default, the local MCP server reads your project and answers a local client over stdio without calling the network. The client you connect may send tool results to its model provider.</p>
+    <Guide
+      group="Trust"
+      title="Protect project data"
+      topic="shield"
+      summary={
+        <>
+          By default, the local MCP server reads your project and answers a local client over stdio without calling the network. The client you connect may send tool results to its model provider.
+        </>
+      }
+    >
       <h2>Mac conversations</h2>
       <p>The Mac app checks installed clients for status. A client may contact its provider. Direct and Lead use your selected clients or enabled APIs. A team request can share your prompt, project brief, recent messages, pinned decisions and selected sources with the lead and assistants. They can also receive one another’s replies. Review the recipients and context before sending.</p>
       <p>Threads start in session-only mode. Encrypted local history is optional. API keys use Keychain. Saving answers to a shared MCP thread creates a separate project record. Clearing workspace history won’t delete that record, a synchronized copy or any provider-held data.</p>
@@ -19,7 +27,7 @@ export default function Privacy() {
       <p>Web chats are isolated browser sessions. Opening a website or Mac app sends no thread. Opening an existing web chat in your browser uses its conversation URL. Uploads inside web chats go directly to that service. Check each provider’s retention settings.</p>
       <h2>Network connections</h2>
       <p>Optional <Link href="/docs/sync">Sync</Link> transfers encrypted records to your chosen relay. Standard vaults allow remote access to decrypted results with authorization. Strict vaults require decryption on your device. The following settings enable other network activity.</p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -98,7 +106,7 @@ export default function Privacy() {
       <p>The static site can send interaction counts, such as a demo click and its short label, to <code>ping.ctxfile.dev</code>. A site build can also enable Plausible. Site counters are independent of the optional CLI telemetry below. The handoff replays use fixed examples and make no AI requests.</p>
       <h2>Exports</h2>
       <p>
-        For sharing files, <code>ctxfile export</code> defaults to the <strong>repo-safe</strong> profile ships plan, git state, and a key-file
+        For sharing files, <code>ctxfile export</code> defaults to the <strong>repo-safe</strong> profile. It includes the plan, Git state and a key-file
         manifest, and excludes file bodies, Notion pages, and session digests entirely. The <code>full</code>{" "}
         profile requires an explicit flag and prints a loud warning. Every profile re-runs secret redaction on
         every exported text field, and your absolute local path never appears in an export (directory basename
@@ -140,7 +148,7 @@ export default function Privacy() {
         coarse OS platform name, and, since 0.7.0, four whole numbers counted from your local store across all
         projects on this machine:
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -190,6 +198,6 @@ export default function Privacy() {
         starts. Nothing about your projects is part of that request. See{" "}
         <Link href="/docs/pro">Pro</Link>.
       </p>
-    </>
+    </Guide>
   );
 }

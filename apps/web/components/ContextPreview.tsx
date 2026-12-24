@@ -102,7 +102,7 @@ export function ContextPreview() {
           {copied ? "copied" : "copy"}
         </button>
       </div>
-      <pre className="payload-json" key={scope}>
+      <pre className="payload-json" key={scope} tabIndex={0}>
         {highlight(PAYLOADS[scope], "json", true)}
       </pre>
     </div>
