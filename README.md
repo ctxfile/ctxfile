@@ -129,7 +129,7 @@ The full model, including what Pro and Sync add and what they can never see, is 
 
 ## Open core, honestly
 
-Everything in this repo is Apache-2.0 and works standalone, forever. The paid [Pro](https://ctxfile.dev/pricing) add-on (a separate, closed package) adds session connectors that read your recent sessions from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, encrypted cross-session memory, multi-provider [consult](https://ctxfile.dev/docs/pro) (Anthropic, **OpenRouter** for hundreds of models on one key, any OpenAI-compatible endpoint, or local Ollama), AI-distilled prompt [Playbooks](https://ctxfile.dev/docs/playbooks), and local voice capture. Licensing is an Ed25519-signed key verified **offline**. No phone-home, ever. Pro funds the open-source work.
+Everything in this repo is Apache-2.0 and works standalone, forever. The paid [Pro](https://ctxfile.dev/pricing) add-on (a separate, closed package) adds session connectors that read your recent sessions from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, encrypted cross-session memory, multi-provider [consult](https://ctxfile.dev/docs/pro) (Anthropic, **OpenRouter** for hundreds of models on one key, any OpenAI-compatible endpoint, or local Ollama), AI-distilled prompt [Playbooks](https://ctxfile.dev/docs/playbooks), and local voice capture. The license is an Ed25519-signed key verified on your machine; Pro contacts our license server only to renew it and to download Pro, and never sends your code or context. Pro funds the open-source work.
 
 ## Contributing
 

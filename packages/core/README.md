@@ -66,7 +66,7 @@ The `ContextObject`:
 
 Files are selected by rank (plan docs → README → manifests → entry points → recently modified), `.gitignore`-aware, capped per-file, and greedily fitted to a token budget.
 
-With an active [Pro](https://ctxfile.dev/pricing) license the server also registers `remember` / `recall` / `forget` (AES-256-GCM encrypted cross-session memory, key in the OS keychain), `consult` (ask several providers the same question over live context: Anthropic, OpenRouter, any OpenAI-compatible endpoint, or local Ollama), `distill_playbook` / `list_playbooks` / `get_playbook` / `rm_playbook` (reusable prompts an AI distills from your own saved sessions, stored encrypted), and `transcribe_voice` (local whisper.cpp) — each gated on its licensed feature, and the snapshot gains `sessions`: redacted digests of your recent sessions from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, so an agent in one tool picks up where an agent in another left off. Licensing is an Ed25519-signed key verified offline (`ctxfile activate <key>`); no phone-home, ever.
+With an active [Pro](https://ctxfile.dev/pricing) license the server also registers `remember` / `recall` / `forget` (AES-256-GCM encrypted cross-session memory, key in the OS keychain), `consult` (ask several providers the same question over live context: Anthropic, OpenRouter, any OpenAI-compatible endpoint, or local Ollama), `distill_playbook` / `list_playbooks` / `get_playbook` / `rm_playbook` (reusable prompts an AI distills from your own saved sessions, stored encrypted), and `transcribe_voice` (local whisper.cpp) — each gated on its licensed feature, and the snapshot gains `sessions`: redacted digests of your recent sessions from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, so an agent in one tool picks up where an agent in another left off. Set it up with `ctxfile activate <key>`, which downloads Pro. The license is an Ed25519-signed key verified on your machine; Pro contacts our license server only to renew it and to download Pro, and never sends your code or context.
 
 On any *other* harness (or when a parser breaks), the free fallback is `ingest_context`: paste a short prompt, the agent digests its own session and pushes it in — strict schema, redacted, provenance-stamped `reported_by: agent`, reviewable via `ctxfile ingest list` / `rm <id>`. Parsers win on conflicts. The prompt is the adapter, so every MCP-speaking harness is supported, including ones that don't exist yet.
 
@@ -139,7 +139,8 @@ ctxfile tasks [show|post|approve|reject|cancel|approve-effect|deny-effect|freeze
                                            # cross-agent tasks: review and approve what agents left
 ctxfile vault create|join|status|delete    # encrypted Sync vault on a relay (passphrase via env)
 ctxfile sync                               # push/pull sessions + threads through the vault
-ctxfile activate <license-key>             # store + verify a Pro license (offline)
+ctxfile activate <key> [--no-install]      # store your Pro activation code, then download and install Pro
+ctxfile pro install|status                 # update or repair Pro; show the installed version
 ctxfile --version | --help
 ```
 

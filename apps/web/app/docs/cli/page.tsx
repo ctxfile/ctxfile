@@ -247,12 +247,15 @@ ctxfile tasks target list | rm <id> | test <id>`}</code>
 
       <h2>ctxfile activate</h2>
       <pre>
-        <code>ctxfile activate &lt;license-key&gt;</code>
+        <code>{`ctxfile activate <key> [--no-install]
+ctxfile pro install|status`}</code>
       </pre>
       <p>
-        Stores a Pro license key under <code>~/.ctxfile/</code>. The Ed25519 signature is verified locally when
-        the server starts; there is no activation server and no network call. See{" "}
-        <Link href="/docs/pro">Pro</Link>.
+        <code>activate</code> stores the activation code from your Pro email under <code>~/.ctxfile/</code>, then
+        downloads Pro and installs it into <code>~/.ctxfile/pro</code>. The download is refused unless ctxfile
+        signed it. <code>--no-install</code> only stores the code. <code>pro install</code> updates or repairs
+        Pro, and <code>pro status</code> shows the installed version. See{" "}
+        <Link href="/docs/pro#install">Install Pro</Link>.
       </p>
 
       <h2>Global flags</h2>

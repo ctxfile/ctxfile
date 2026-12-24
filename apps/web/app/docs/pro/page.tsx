@@ -77,15 +77,29 @@ export default function Pro() {
         <Link href="/docs/mcp">MCP surface</Link>.
       </p>
 
-      <h2>Offline licensing</h2>
+      <h2 id="install">Install Pro</h2>
       <p>
-        Your license is an Ed25519-signed key. Activation verifies the signature locally against a public key
-        embedded in the binary. <strong>No phone-home, no activation server, no license check traffic, ever</strong>.
-        If a license expires, a 14-day grace period keeps Pro features working while you renew.
+        After checkout you get an email with your activation code. On each machine (Node.js 20 or newer):
       </p>
       <pre>
-        <code>ctxfile activate &lt;key&gt;</code>
+        <code>{`npm install -g ctxfile@latest
+ctxfile activate <code from your email>`}</code>
       </pre>
+      <p>
+        <code>activate</code> stores the code, downloads Pro, checks that ctxfile signed it, and installs it with
+        npm into <code>~/.ctxfile/pro</code>. Restart your AI tools and the Pro tools appear.{" "}
+        <code>ctxfile pro install</code> fetches the latest version later, and <code>ctxfile pro status</code>{" "}
+        shows what you have.
+      </p>
+
+      <h2>Licensing</h2>
+      <p>
+        Your license is an Ed25519-signed key, verified locally against a public key embedded in Pro. While your
+        subscription is active, Pro renews it by sending your activation code to our license server when it
+        starts. That and downloading Pro are the only times it contacts us, and{" "}
+        <strong>your code, files, and context are never sent</strong>. Offline, Pro keeps working on the last
+        license, with a 14-day grace period after it expires.
+      </p>
 
       <h2>Purchase and billing</h2>
       <p>

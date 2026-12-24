@@ -21,6 +21,29 @@ export default function Changelog() {
 
         <div className="log-list">
           <article className="log-entry">
+            <span className="log-date">2026-12-23</span>
+            <div className="log-body">
+              <span className="log-tag">v0.7.1</span>
+              <h2>Pro installs itself</h2>
+              <p>
+                <code>ctxfile activate</code> with the code from your Pro email now downloads and installs Pro, so
+                one command sets it up on a new machine.
+              </p>
+              <ul>
+                <li>
+                  <code>ctxfile pro install</code> updates or repairs Pro, and <code>ctxfile pro status</code>{" "}
+                  shows the installed version. Nothing is installed unless ctxfile signed it.
+                </li>
+                <li>
+                  Docs corrected: Pro does contact our license server, to renew a subscription&apos;s license and
+                  to download Pro. Earlier pages said it never did. It sends your activation code, never your code
+                  or context.
+                </li>
+              </ul>
+            </div>
+          </article>
+
+          <article className="log-entry">
             <span className="log-date">2026-10-18</span>
             <div className="log-body">
               <span className="log-tag">v0.7.0 · relay 0.5.0</span>

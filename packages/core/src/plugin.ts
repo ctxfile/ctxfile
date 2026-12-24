@@ -1,8 +1,10 @@
 // Seam through which the commercial Pro package plugs into the core server.
 // Core never depends on Pro at build time; only a type-erased dynamic import.
+import { pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ResolvedConfig } from "./config.js";
 import type { Connector } from "./connectors/types.js";
+import { installedProEntry } from "./pro-install.js";
 
 export interface ProUiFeatures {
   sessions: boolean;
@@ -69,17 +71,25 @@ export interface ProModule {
 
 const PRO_PACKAGE = "@ctxfile/pro";
 
-export async function loadProModule(): Promise<ProModule | null> {
+/** The package next to core first (dev links, a shared npm prefix), then the copy `ctxfile pro install` made. */
+async function importPro(homedir: string | undefined): Promise<{ createProModule?: () => ProModule | Promise<ProModule> } | null> {
   try {
-    const mod = (await import(PRO_PACKAGE)) as { createProModule?: () => ProModule };
-    if (typeof mod.createProModule !== "function") return null;
-    return mod.createProModule();
+    return (await import(PRO_PACKAGE)) as { createProModule?: () => ProModule };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") {
-      // Pro simply isn't installed — expected for free-tier users, stay silent.
-      return null;
-    }
+    if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") throw error;
+  }
+  const entry = installedProEntry(homedir);
+  // Neither: Pro simply isn't installed — expected for free-tier users, stay silent.
+  return entry === null ? null : ((await import(pathToFileURL(entry).href)) as { createProModule?: () => ProModule });
+}
+
+export async function loadProModule(homedir?: string): Promise<ProModule | null> {
+  try {
+    const mod = await importPro(homedir);
+    if (typeof mod?.createProModule !== "function") return null;
+    return await mod.createProModule();
+  } catch (error) {
     // Pro IS installed but failed to load (broken native dep, syntax error,
     // corrupt install). Surface it so the user isn't silently downgraded.
     console.error(
