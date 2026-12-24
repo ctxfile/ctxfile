@@ -1,3 +1,4 @@
+import { TopicArt } from "@/components/PageIntro";
 import { macRelease } from "@/lib/mac-release";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -17,15 +18,14 @@ export default function MacPreview() {
   const release = macRelease();
   return (
     <>
-      <div className="atmosphere" aria-hidden="true" />
       <SiteNav />
-      <main className="home">
+      <main className="home mac-workspace">
         <div className="wrap introduction">
           <div className="intro-copy">
+            <div className="intro-label">Open source · {release ? "Mac app" : "Mac preview"}</div>
             <h1>ctxfile for Mac</h1>
             <p>
-              A native, open-source Mac app for working with multiple AI agents in one conversation. Use your
-              signed-in clients and switch leads without rewriting the brief.
+              Pick a lead, bring in a second agent and switch roles mid-task. Your thread stays in one native Mac workspace, using the clients you sign in to.
             </p>
             <ul className="client-row" aria-label="Provider connections">
               {providers.map((name) => (
@@ -55,7 +55,7 @@ export default function MacPreview() {
               No ctxfile Pro license required.
             </p>
           </div>
-          <div>
+          <div className="mac-window">
             <LeadReplay />
             <Link className="replay-source" href="/blog/switching-leads-chatgpt-gemini">
               How we tested the switch
@@ -65,6 +65,7 @@ export default function MacPreview() {
         <section className="hairline mac-detail" id="install-mac">
           <div className="wrap split">
             <div>
+              <TopicArt topic="panel" />
               <h2>{release ? "Install on your Mac" : "How installation will work"}</h2>
               <p>
                 {release

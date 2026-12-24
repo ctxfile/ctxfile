@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
   "name": "dev.ctxfile/ctxfile",
   "description": "Save and resume coding sessions across Claude Code, Codex and Cursor with a local MCP server.",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "websiteUrl": "https://ctxfile.dev",
   "repository": {
     "url": "https://github.com/ctxfile/ctxfile",
@@ -13,7 +13,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "ctxfile",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "transport": {
         "type": "stdio"
       },

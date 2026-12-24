@@ -1,16 +1,24 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Playbooks",
   description:
-    "Reusable prompts, distilled by an AI from your own sessions: ctxfile studies what you actually did, writes the prompt that does it again, and serves it to every connected agent.",
+    "Use ctxfile Pro to turn a successful session into a reusable prompt. Review it, then give another agent the same steps.",
 };
 
 export default function PlaybooksPage() {
   return (
-    <>
-      <h1>Turn past work into a playbook</h1>
-      <p className="lede">With Pro, distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.</p>
+    <Guide
+      group="Pro & Sync"
+      title="Turn sessions into playbooks"
+      topic="list"
+      summary={
+        <>
+          With Pro, distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.
+        </>
+      }
+    >
       <p>
         This is a <a href="/docs/pro">Pro</a> feature: it composes session capture, the encrypted store, and
         multi-provider consult.
@@ -51,32 +59,34 @@ export default function PlaybooksPage() {
       </p>
 
       <h2>The tools</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Tool</th>
-            <th>What it does</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><code>distill_playbook</code></td>
-            <td>Analyze a thread (or the most recent sessions) and store candidate playbooks</td>
-          </tr>
-          <tr>
-            <td><code>list_playbooks</code></td>
-            <td>Titles, ids, and provenance</td>
-          </tr>
-          <tr>
-            <td><code>get_playbook</code></td>
-            <td>One playbook&apos;s full prompt</td>
-          </tr>
-          <tr>
-            <td><code>rm_playbook</code></td>
-            <td>Delete an entry permanently</td>
-          </tr>
-        </tbody>
-      </table>
+      <div className="table-scroll" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>What it does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>distill_playbook</code></td>
+              <td>Analyze a thread (or the most recent sessions) and store candidate playbooks</td>
+            </tr>
+            <tr>
+              <td><code>list_playbooks</code></td>
+              <td>Titles, ids, and provenance</td>
+            </tr>
+            <tr>
+              <td><code>get_playbook</code></td>
+              <td>One playbook&apos;s full prompt</td>
+            </tr>
+            <tr>
+              <td><code>rm_playbook</code></td>
+              <td>Delete an entry permanently</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <h2>Honest edges</h2>
       <ul>
@@ -94,6 +104,6 @@ export default function PlaybooksPage() {
           you want the prompts.
         </li>
       </ul>
-    </>
+    </Guide>
   );
 }

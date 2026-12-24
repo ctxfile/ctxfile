@@ -21,6 +21,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "jsdom": "^26.1.0",
+    "sharp": "^0.34.5",
     "vitest": "^3.2.7"
   }
 }

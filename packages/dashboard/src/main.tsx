@@ -14,6 +14,15 @@ const DEMO = import.meta.env.MODE === "demo";
 
 async function boot(): Promise<void> {
   let requestedView: string | null = null;
+  // Set the palette before waiting for the demo fixtures.
+  const fallback = DEMO && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  try {
+    const saved = localStorage.getItem("cb-theme");
+    document.documentElement.dataset["theme"] = saved === "light" || saved === "dark" ? saved : fallback;
+  } catch {
+    document.documentElement.dataset["theme"] = fallback;
+  }
+
   if (DEMO) {
     const { installMockServer } = await import("./demo/mockServer");
     installMockServer();
@@ -25,10 +34,9 @@ async function boot(): Promise<void> {
     document.documentElement.dataset["demo"] = "true";
   }
 
-  // Capture the #token fragment and apply the persisted theme before first paint.
+  // Capture the #token fragment before rendering.
   captureToken();
   if (requestedView !== null) window.history.replaceState(null, "", `#${requestedView}`);
-  document.documentElement.dataset["theme"] = localStorage.getItem("cb-theme") === "light" ? "light" : "dark";
 
   const container = document.getElementById("root");
   if (container === null) throw new Error("missing #root element");

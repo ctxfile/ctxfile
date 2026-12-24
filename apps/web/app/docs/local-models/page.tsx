@@ -1,17 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import { CopyCommand } from "@/components/CopyCommand";
 
 export const metadata: Metadata = {
   title: "Local models",
   description:
-    "Run ctxfile with models on your own machine via Ollama: local summaries, local consult, and a fully local agent with OpenCode. Nothing leaves your computer.",
+    "Use Ollama for local summaries and consults. Connect a local coding agent and check which parts of your workflow contact a provider.",
 };
 
 export default function LocalModelsPage() {
   return (
-    <>
-      <h1>Use local models</h1>
-      <p className="lede">For a Mac workspace comparison, add an installed model and a local Ollama endpoint in <a href="/docs/providers#api">Connections</a>. For project summaries and external MCP clients, follow the steps below.</p>
+    <Guide
+      group="Guides"
+      title="Run a local model"
+      topic="terminal"
+      summary={
+        <>
+          For a Mac workspace comparison, add an installed model and a local Ollama endpoint in <a href="/docs/providers#api">Connections</a>. For project summaries and external MCP clients, follow the steps below.
+        </>
+      }
+    >
       <p>
         ctxfile pairs with models running on your own machine through{" "}
         <a href="https://ollama.com" rel="noopener">Ollama</a>. There are two directions, and knowing which
@@ -126,6 +134,6 @@ export default function LocalModelsPage() {
           details. Step up to 12B and beyond when accuracy matters more than speed.
         </li>
       </ul>
-    </>
+    </Guide>
   );
 }

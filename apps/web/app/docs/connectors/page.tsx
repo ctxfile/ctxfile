@@ -1,17 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Connectors",
-  description: "What each connector reads, when it runs, and how it degrades.",
+  description:
+    "See which files, Git changes and optional sources feed a project snapshot and what an agent receives if a connector fails.",
 };
 
 export default function Connectors() {
   return (
-    <>
-      <h1>Connectors</h1>
-      <p className="lede">Connectors gather the files, Git changes and optional sources that make up a project snapshot. A failed source can leave gaps. Inspect the snapshot before sharing it. In the Mac app, Connections controls which clients can answer a request.</p>
-
+    <Guide
+      group="Reference"
+      title="Choose context sources"
+      topic="agents"
+      summary={
+        <>
+          Connectors gather the files, Git changes and optional sources that make up a project snapshot. A failed source can leave gaps. Inspect the snapshot before sharing it. In the Mac app, Connections controls which clients can answer a request.
+        </>
+      }
+    >
       <h2>file</h2>
       <p>
         Walks the project from your configured root, <code>.gitignore</code>-aware, honoring your{" "}
@@ -54,7 +62,7 @@ export default function Connectors() {
         tool&apos;s data, scope a global store down to <em>this</em> project, and cap each digest by filling a
         token budget from the newest turns backwards.
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -141,6 +149,6 @@ export default function Connectors() {
         <code>skipped</code> means an opt-in wasn&apos;t enabled; <code>error</code> means the connector failed
         and the snapshot proceeded without it.
       </p>
-    </>
+    </Guide>
   );
 }

@@ -1,3 +1,4 @@
+import { PageIntro } from "@/components/PageIntro";
 import type { Metadata } from "next";
 import { SiteNav } from "@/components/SiteNav";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -8,7 +9,7 @@ import { Icon } from "@/components/Icons";
 export const metadata: Metadata = {
   title: "Design system: ctxfile",
   description:
-    "The glass instrument system shared by the ctxfile dashboard and this site: tokens, type, surfaces, signals, and components, rendered live.",
+    "Explore the colors, type, interface patterns and status indicators used across the ctxfile site.",
 };
 
 interface Token {
@@ -19,32 +20,32 @@ interface Token {
 }
 
 const CANVAS_TOKENS: Token[] = [
-  { varName: "--bg", dark: "#09090b", light: "#f6f5f1", role: "Canvas: the page itself" },
+  { varName: "--bg", dark: "#090c12", light: "#f9fafb", role: "Canvas: the page itself" },
   { varName: "--surface-1", dark: "white 4.5%", light: "white 68%", role: "Default panel" },
   { varName: "--surface-2", dark: "white 7.5%", light: "white 90%", role: "Raised panel, hover" },
-  { varName: "--surface-solid", dark: "#131316", light: "#ffffff", role: "Opaque: code windows, demos" },
-  { varName: "--glass", dark: "rgba(16,16,20,.72)", light: "rgba(250,249,245,.78)", role: "Floating chrome, blurred" },
+  { varName: "--surface-solid", dark: "#191e29", light: "#ffffff", role: "Opaque: code windows, demos" },
+  { varName: "--glass", dark: "#0b0e15ed", light: "#fafbfeed", role: "Floating chrome, blurred" },
   { varName: "--line", dark: "white 8%", light: "ink 9%", role: "Hairline borders" },
   { varName: "--line-strong", dark: "white 16%", light: "ink 18%", role: "Emphasised borders, hover" },
   { varName: "--well", dark: "black 35%", light: "ink 5%", role: "Recessed tracks and inputs" },
 ];
 
 const INK_TOKENS: Token[] = [
-  { varName: "--text", dark: "#f2f1ed", light: "#17171a", role: "Primary text" },
-  { varName: "--text-2", dark: "#a5a49d", light: "#5b5a55", role: "Secondary text, body copy" },
-  { varName: "--text-3", dark: "#6f6e68", light: "#8a8983", role: "Labels, meta, eyebrows" },
+  { varName: "--text", dark: "#fafafa", light: "#111621", role: "Primary text" },
+  { varName: "--text-2", dark: "#b7beca", light: "#444f62", role: "Secondary text, body copy" },
+  { varName: "--text-3", dark: "#99a4b4", light: "#536075", role: "Labels, meta, eyebrows" },
   { varName: "--code-text", dark: "#e6e4dc", light: "#23232a", role: "Code and data" },
 ];
 
 const SIGNAL_TOKENS: Token[] = [
-  { varName: "--accent", dark: "#ff5714", light: "#e04a00", role: "Primary actions, active state" },
-  { varName: "--ok", dark: "#3fd77e", light: "#12813f", role: "Success, connector ok" },
-  { varName: "--warn", dark: "#ffb02e", light: "#94660a", role: "Skipped, stale, expiring" },
+  { varName: "--accent", dark: "#ff692f", light: "#c4430b", role: "Primary actions, active state" },
+  { varName: "--ok", dark: "#3fd77e", light: "#0f7137", role: "Success, connector ok" },
+  { varName: "--warn", dark: "#ffb02e", light: "#805600", role: "Skipped, stale, expiring" },
   { varName: "--err", dark: "#ff5c50", light: "#bf2f24", role: "Errors, destructive" },
   { varName: "--info", dark: "#7aa2ff", light: "#2f5fd1", role: "Neutral information" },
   { varName: "--redact", dark: "#b892ff", light: "#6a3ecb", role: "Redaction counts" },
   { varName: "--pro", dark: "#e3b25a", light: "#8a6210", role: "Pro tier" },
-  { varName: "--sync", dark: "#4ec4e6", light: "#0d7fa6", role: "Sync tier, vault" },
+  { varName: "--sync", dark: "#4ec4e6", light: "#076887", role: "Sync tier, vault" },
 ];
 
 const SAMPLE = `{
@@ -78,33 +79,19 @@ function Swatches({ tokens }: { tokens: Token[] }) {
 export default function Design() {
   return (
     <>
-      <div className="atmosphere" aria-hidden="true" />
       <SiteNav />
 
       <main className="wrap">
-        <div className="pricing-head">
-          <p className="eyebrow">Design system</p>
-          <h1>Glass, signal, and ink.</h1>
-          <p>
-            The dashboard and this site share one material system. A deep canvas carries soft colour fields;
-            translucent surfaces stack on it; floating chrome blurs what sits behind; small LED-grade signals
-            report status; three steps of ink carry the words. This page <em>is</em> the system, rendered live
-            from the CSS custom properties. Flip the theme switch and watch every token move together.
-          </p>
-          <p className="design-note">
-            Tokens live in <code className="inline-code">packages/ui-kit/src/tokens.css</code> and are mirrored
-            in this site&apos;s stylesheet. Components never hard-code a colour.
-          </p>
-        </div>
+        <PageIntro label="Design system" title="The look of ctxfile" topic="settings">
+          Explore the colors, type and controls that guide you through a handoff. Switch themes to see how each element adapts.
+        </PageIntro>
 
         <section>
           <div className="section-head">
             <p className="eyebrow">Canvas &amp; surfaces</p>
             <h2>Layers, back to front</h2>
             <p>
-              Surfaces are translucent, so the canvas glow shows through every panel and no two cards on a
-              page are ever quite the same colour. A one-pixel inner highlight on the top edge is the only
-              hint of physicality.
+              Translucent layers separate controls from the page. Code and data sit on a solid surface for readability in either theme. Each swatch lists the dark value first, followed by the light value.
             </p>
           </div>
           <div className="surface-stack">
@@ -130,8 +117,7 @@ export default function Design() {
             <p className="eyebrow">Signals</p>
             <h2>Small, vivid, never a wall</h2>
             <p>
-              Orange acts. Green, amber, and red report. Violet marks redactions, gold marks Pro, cyan marks
-              Sync. Signals appear as glowing dots and tinted chips, never as large blocks of colour.
+              Orange marks actions and active connections. Green, amber and red indicate status. Violet marks redactions, gold identifies Pro and cyan identifies Sync.
             </p>
           </div>
           <div className="component-specimens">
@@ -219,7 +205,7 @@ export default function Design() {
           <div className="section-head">
             <p className="eyebrow">Components</p>
             <h2>Live specimens</h2>
-            <p>Built with the same CSS classes the real pages use. Not illustrations of components, the components.</p>
+            <p>Try the same controls you’ll find in the guides and workspace previews.</p>
           </div>
           <div className="component-specimens">
             <div className="component-specimen">

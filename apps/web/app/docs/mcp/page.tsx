@@ -1,18 +1,25 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "MCP surface",
   description:
-    "Every tool, resource, and prompt ctxfile exposes over MCP: get_context, save_session, continue_thread, list_threads, ingest_context, ingest_memory, post_task, list_tasks, update_task, the context:// resources, the prompts, and the Pro tools.",
+    "Explore the tools, resources and prompts available to MCP clients, from get_context and save_session to task approvals.",
 };
 
 export default function McpSurface() {
   return (
-    <>
-      <h1>MCP surface</h1>
-      <p className="lede">Core 0.6.0 exposes six tools over stdio. Core 0.7.0 adds three task tools. To see what your installed copy supports, use <code>npx @modelcontextprotocol/inspector ctxfile</code>. Pro adds licensed tools and the local Streamable HTTP server.</p>
-
+    <Guide
+      group="Reference"
+      title="MCP tools and transports"
+      topic="list"
+      summary={
+        <>
+          Core 0.6.0 exposes six tools over stdio. Core 0.7.0 adds three task tools. To see what your installed copy supports, use <code>npx @modelcontextprotocol/inspector ctxfile</code>. Pro adds licensed tools and the local Streamable HTTP server.
+        </>
+      }
+    >
       <p>The Mac app can connect another client to this server. See <Link href="/docs/mac#follow">Shared context</Link> for how an MCP thread relates to the workspace conversation.</p>
       <h2>Core tools</h2>
       <h3>get_context</h3>
@@ -125,7 +132,7 @@ update_task({ task_id, action, session_id?, reason?, result?, effect? })
       </p>
 
       <h2>Resources</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -231,7 +238,7 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
         Registered only when a valid license is active, and each group only when its feature is licensed. Without
         a license the core surface above is all a client sees.
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -291,6 +298,6 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
         <Link href="/docs/webchat">Web chatbots</Link>). Comfortably under every client&apos;s tool cap
         (Cursor&apos;s is 40), and small enough that schema tokens stay cheap.
       </p>
-    </>
+    </Guide>
   );
 }

@@ -1,10 +1,11 @@
+import { Guide } from "@/components/Reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Tasks & handoff between agents",
   description:
-    "One agent leaves a task on a thread, another picks it up, and you approve on your own device: post_task, list_tasks, update_task, signed approvals, a per-effect yes for anything that sends or spends, and push wake-ups.",
+    "Post a task on a shared thread, review the request locally and check the next agent’s progress with the MCP task tools.",
 };
 
 // Output of renderTaskForAgent() in packages/core/src/tasks.ts for the
@@ -68,10 +69,16 @@ export function verifyCtxfileWebhook(secret, headers, rawBody) {
 
 export default function TasksDocs() {
   return (
-    <>
-      <h1>Tasks &amp; handoff between agents</h1>
-      <p className="lede">With core 0.7.0 or later, post a request for another agent to pick up after approval. The receiving client needs an active session. For an immediate second opinion, invite an assistant in <Link href="/docs/lead">Mac Lead mode</Link>.</p>
-
+    <Guide
+      group="Guides"
+      title="Delegate a task"
+      topic="list"
+      summary={
+        <>
+          With core 0.7.0 or later, post a request for another agent to pick up after approval. The receiving client needs an active session. For an immediate second opinion, invite an assistant in <Link href="/docs/lead">Mac Lead mode</Link>.
+        </>
+      }
+    >
       <h2>An example: Grok hands lead emails to ChatGPT</h2>
       <p>
         You researched twelve leads with Grok and want ChatGPT, which has your Gmail connected, to write and
@@ -122,7 +129,7 @@ export default function TasksDocs() {
         <code>{`post_task({ thread, title, instructions, assignee,
             input_artifacts?, capabilities?, expires_in_days? })`}</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -219,7 +226,7 @@ to see it, then ask the user before starting.`}</pre>
       <pre>
         <code>{`update_task({ task_id, action, session_id?, reason?, result?, effect? })`}</code>
       </pre>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -306,7 +313,7 @@ to see it, then ask the user before starting.`}</pre>
       </p>
 
       <h2>Capabilities</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -347,7 +354,7 @@ to see it, then ask the user before starting.`}</pre>
         Each state maps to an <a href="https://a2a-protocol.org">A2A</a> task state, so a future A2A interface
         is a change of format, not of data. ctxfile does not speak A2A today.
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -487,7 +494,7 @@ to see it, then ask the user before starting.`}</pre>
         </li>
       </ul>
       <p>Here is the line between what ctxfile enforces and what it relies on:</p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -532,7 +539,7 @@ to see it, then ask the user before starting.`}</pre>
       <pre>{CLAIMED_TASK}</pre>
 
       <h2>Limits and kill switches</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -633,7 +640,7 @@ ctxfile tasks status                       # on or off, and counts`}</code>
         Every surface can pull: the inbox line and <code>list_tasks</code> work wherever the ctxfile tools do.
         Push wakes an agent the moment a task is approved for it, on surfaces that accept an outside trigger.
       </p>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -735,7 +742,7 @@ ctxfile tasks target rm <id>`}</code>
       </p>
 
       <h3>Events and payload</h3>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -825,7 +832,7 @@ ctxfile tasks target rm <id>`}</code>
       </p>
 
       <h2>Free and Sync</h2>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
@@ -850,6 +857,6 @@ ctxfile tasks target rm <id>`}</code>
           </tbody>
         </table>
       </div>
-    </>
+    </Guide>
   );
 }
