@@ -50,10 +50,9 @@ export default function BlogIndex() {
       <main className="wrap blog-index">
         <header className="blog-index-head">
           <p className="eyebrow">Blog</p>
-          <h1>Making context travel.</h1>
+          <h1>Working across AI agents</h1>
           <p className="blog-index-sub">
-            Practical guides on moving your working state between AI agents, connecting the tools you
-            already use, and building local-first MCP servers.
+            Field tests and practical guides to switching leads, connecting coding tools and keeping project context on your own machine.
           </p>
         </header>
 

@@ -46,6 +46,7 @@ import { installedProVersion, installPro, readActivatedCredential } from "./pro-
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
+import { runDemo, type DemoCall } from "./cli-demo.js";
 import { CONNECT_USAGE, runConnect } from "./cli-connect.js";
 import { generateToken } from "./ui/security.js";
 import { createUiServer, DEFAULT_UI_PORT, listenOnAvailablePort } from "./ui/server.js";
@@ -54,6 +55,7 @@ import { VERSION } from "./version.js";
 const USAGE = `ctxfile v${VERSION} — local-first MCP context server (stdio)
 
 Usage: ctxfile [options]
+       ctxfile demo          Try a sample handoff with two simulated clients
        ctxfile connect [<client>...|--all|--print <client>] [options]
        ctxfile init [--yes|--no-auto|--uninstall|--print <harness>] [options]
        ctxfile pause | resume
@@ -830,8 +832,34 @@ function runIngest(argv: string[]): void {
   }
 }
 
+async function demoCall({ config, ingest, clientName, tool, args }: DemoCall): Promise<string> {
+  const [{ Client }, { InMemoryTransport }, { CallToolResultSchema }] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/inMemory.js"),
+    import("@modelcontextprotocol/sdk/types.js"),
+  ]);
+  const server = createServer(config, { ingest, cache: null, connectors: [], summarizer: null });
+  const client = new Client({ name: clientName, version: VERSION });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(remote);
+    await client.connect(local);
+    const result = CallToolResultSchema.parse(await client.callTool({ name: tool, arguments: args }));
+    const block = result.content[0];
+    if (result.isError || block?.type !== "text") throw new Error("Could not run the sample handoff.");
+    return block.text;
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
+  if (argv[0] === "demo") {
+    if (argv.length !== 1) throw new Error("Run 'ctxfile demo' without options.");
+    await runDemo(demoCall);
+    return;
+  }
   if (argv[0] === "activate") {
     await activate(argv.slice(1));
     return;

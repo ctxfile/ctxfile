@@ -1,0 +1,203 @@
+.lead-replay {
+  --panel: #142038;
+  --edge: #344563;
+  --dim: #bfcee4;
+  --lit: #81dec7;
+  --other: #a6bcff;
+  color-scheme: dark;
+  color: #f5f8ff;
+  padding: 0 clamp(16px, 2.3vw, 30px) 24px;
+  background: linear-gradient(145deg, #1a2b47, transparent 68%), var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  isolation: isolate;
+  box-shadow:
+    inset 0 1px 0 #ffffff19,
+    0 22px 60px -22px #09122588;
+  font-size: 15px;
+  position: relative;
+}
+.lead-replay figcaption,
+.lead-replay figcaption span,
+.replay-roles,
+.replay-count,
+.replay-check,
+.lead-replay button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.lead-replay figcaption,
+.replay-count,
+.replay-check {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.lead-replay figcaption {
+  border-bottom: 1px solid var(--edge);
+  padding-block: 17px;
+}
+.lead-replay figcaption span:first-child {
+  font-weight: 650;
+}
+.lead-replay figcaption span:last-child,
+.replay-roles small {
+  font-size: 13px;
+  color: var(--dim);
+}
+.replay-roles {
+  margin: 24px auto;
+  justify-content: space-between;
+  gap: clamp(10px, 2.2vw, 36px);
+}
+.replay-roles > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 12px;
+}
+.replay-roles > div .client-mark {
+  grid-row: span 2;
+  background: white;
+  width: 48px;
+  height: 48px;
+  padding: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--edge);
+}
+.replay-roles strong {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.replay-roles > svg {
+  color: var(--lit);
+  width: 100px;
+  flex: 1;
+  max-width: 124px;
+  min-width: 22px;
+  transition:
+    transform 0.48s var(--ease),
+    color 0.32s;
+}
+.lead-replay[data-switched="true"] .replay-roles > svg {
+  transform: rotateY(180deg);
+  color: var(--other);
+}
+.lead-replay .replay-step p {
+  color: #e3ecfa;
+  animation: replay-change 260ms var(--ease);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.replay-batches {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2.8%;
+  margin-block: 18px;
+}
+.replay-batches > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: clamp(3px, 0.48vw, 7px);
+}
+.replay-batches i {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--lit);
+  box-shadow: 0 0 12px #81dec736;
+  transition:
+    background 0.32s,
+    box-shadow 0.32s,
+    transform 0.32s;
+}
+.replay-batches i[data-extra="true"] {
+  background: #344563;
+  box-shadow: none;
+  transform: scale(0.85);
+}
+[data-switched="true"] .replay-batches i[data-extra="true"] {
+  background: var(--other);
+  box-shadow: 0 0 14px #7797ff88;
+  transform: scale(1);
+}
+.replay-count,
+.replay-check {
+  color: var(--dim);
+  font-size: 14px;
+  gap: 3px 10px;
+}
+.replay-count strong {
+  font-size: 18px;
+  color: white;
+}
+.replay-check {
+  margin-top: 13px;
+  padding-top: 13px;
+  border-top: 1px solid var(--edge);
+}
+.replay-check strong {
+  font: 500 14px var(--font-mono);
+  color: #f1f6ff;
+}
+.lead-replay button {
+  width: 100%;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px;
+  border-radius: 11px;
+  background: #edf3ff;
+  color: #142038;
+  font-weight: 650;
+  margin-top: 20px;
+  transition:
+    background var(--dur),
+    transform var(--dur);
+}
+.lead-replay button:hover {
+  background: #cddcff;
+  transform: translateY(-2px);
+}
+@keyframes replay-change {
+  from {
+    transform: translateY(3px);
+    opacity: 0.8;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+@media (max-width: 540px) {
+  .replay-roles {
+    gap: 10px;
+  }
+  .replay-roles > div {
+    column-gap: 6px;
+  }
+  .replay-roles > div .client-mark {
+    width: 32px;
+    height: 32px;
+    padding: 4px;
+  }
+  .replay-roles strong {
+    font-size: 15px;
+  }
+  .replay-roles small {
+    font-size: 12px;
+  }
+  .replay-roles > svg {
+    max-width: 60px;
+  }
+  .lead-replay figcaption,
+  .lead-replay figcaption span:last-child,
+  .replay-count {
+    font-size: 13px;
+  }
+  .replay-count strong {
+    font-size: 16px;
+  }
+  .lead-replay .replay-step p {
+    min-height: 2.8em;
+  }
+}

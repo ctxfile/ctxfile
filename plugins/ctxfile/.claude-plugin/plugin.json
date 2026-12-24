@@ -1,6 +1,6 @@
 {
   "name": "ctxfile",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Local-first MCP server: project context, cross-tool threads and handoffs, memory, and tasks between agents. Runs on your machine; no network calls unless you configure them.",
   "author": {
     "name": "ctxfile",

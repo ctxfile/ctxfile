@@ -118,6 +118,35 @@ describe("telemetry ping", () => {
     expect(readFileSync(stateFilePath, "utf8")).toContain(id1);
   });
 
+  it("keeps the weekly limit and install ID when a ping is rejected", async () => {
+    const config = configWith({ enabled: true });
+    const ids: string[] = [];
+    const fetchImpl: FetchLike = async (_url, init) => {
+      ids.push((JSON.parse(String(init?.body)) as { installId: string }).installId);
+      return new Response(null, { status: ids.length === 1 ? 503 : 204 });
+    };
+    const ping = (day: number) => sendPingIfDue(config, {
+      stateFilePath, fetchImpl, now: new Date(Date.UTC(2026, 1, day)),
+    });
+    expect(await ping(1)).toBe(false);
+    expect(await ping(2)).toBe(false);
+    expect(ids).toHaveLength(1);
+    expect(await ping(8)).toBe(true);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toEqual(ids[1]);
+  });
+
+  it("skips sending if the weekly limit cannot be recorded", async () => {
+    let calls = 0;
+    const config = configWith({ enabled: true });
+    const sent = await sendPingIfDue(config, {
+      stateFilePath: dir,
+      fetchImpl: async () => { calls += 1; return new Response("{}"); },
+    });
+    expect(sent).toBe(false);
+    expect(calls).toBe(0);
+  });
+
   it("swallows network failures", async () => {
     const fetchImpl: FetchLike = async () => {
       throw new Error("offline");

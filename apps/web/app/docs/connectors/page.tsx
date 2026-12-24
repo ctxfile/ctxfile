@@ -10,10 +10,7 @@ export default function Connectors() {
   return (
     <>
       <h1>Connectors</h1>
-      <p className="lede">
-        A snapshot is assembled by independent connectors. Each one is separately failable: a broken connector
-        degrades to an <code>error</code> entry in <code>meta.connectors</code>. It never crashes the snapshot.
-      </p>
+      <p className="lede">Connectors gather the files, Git changes and optional sources that make up a project snapshot. A failed source can leave gaps. Inspect the snapshot before sharing it. In the Mac app, Connections controls which clients can answer a request.</p>
 
       <h2>file</h2>
       <p>

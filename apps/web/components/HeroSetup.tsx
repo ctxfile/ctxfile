@@ -1,147 +1,101 @@
 "use client";
 
-import { track } from "@/lib/analytics";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
+import CLIENTS from "@/lib/clients.json";
+import { CONNECT_COMMAND, RESUME_PROMPT, SAVE_PROMPT } from "@/lib/handoff";
+import { CopyCommand } from "./CopyCommand";
+import { Icon } from "./Icons";
 
-/**
- * The hero's primary call to action: the one step that actually connects
- * ctxfile to an agent. Installing the package alone does nothing — ctxfile is
- * an MCP server, so the client registration IS the activation step. Uses
- * `npx -y ctxfile` so no prior global install is required.
- *
- * Claude Desktop is the one tab that is not a command: it is the only install
- * here that never touches a terminal, which makes it the entry point for
- * everyone who isn't a developer. Browser chatbots deliberately are NOT tabs —
- * they cannot launch a local process and reach ctxfile through Sync instead, so
- * a copy button would promise something it cannot deliver.
- */
-
-interface HeroClient {
-  id: string;
-  name: string;
-  /** Shell command, or a JSON config snippet when `json` is true. */
-  code?: string;
-  json?: boolean;
-  /** Clients that install by downloading a bundle instead of running a command. */
-  download?: { href: string; label: string };
-  hint?: ReactNode;
-}
-
-/**
- * Intentionally unversioned and pointing at `latest`: the packed artifact keeps
- * a stable filename so this link never needs editing at release time.
- */
-const MCPB_URL = "https://github.com/ctxfile/ctxfile/releases/latest/download/ctxfile-macos-arm64.mcpb";
-
-const CLIENTS: HeroClient[] = [
-  { id: "claude-code", name: "Claude Code", code: "claude mcp add ctxfile -- npx -y ctxfile" },
-  { id: "codex", name: "Codex CLI", code: "codex mcp add ctxfile -- npx -y ctxfile" },
-  {
-    id: "cursor",
-    name: "Cursor",
-    code: '{ "mcpServers": { "ctxfile": { "command": "npx", "args": ["-y", "ctxfile"] } } }',
-    json: true,
-    hint: "Add to .cursor/mcp.json in your project",
-  },
-  {
-    id: "claude-desktop",
-    name: "Claude Desktop",
-    download: { href: MCPB_URL, label: "ctxfile-macos-arm64.mcpb" },
-    hint: (
-      <>
-        No terminal: drag it into Settings → Extensions. macOS (Apple Silicon);{" "}
-        <Link href="/docs/clients?tab=claude-desktop">Windows and Intel Macs →</Link>
-      </>
-    ),
-  },
-];
+type Client = (typeof CLIENTS)[number];
 
 export function HeroSetup() {
-  const [active, setActive] = useState<HeroClient>(CLIENTS[0]!);
-  const [copied, setCopied] = useState(false);
+  const [from, setFrom] = useState<Client>(CLIENTS[0]);
+  const [to, setTo] = useState<Client>(CLIENTS[1]);
+  const pair = from.id + " " + to.id;
 
-  async function copy(): Promise<void> {
-    if (!active.code) return;
-    // Copying the setup command is the closest thing the site has to an
-    // install: pageviews say someone read the pitch, this says they meant to
-    // act on it. Recorded before the clipboard call so a blocked clipboard
-    // (insecure context, denied permission) still counts the intent.
-    track("Setup command copied", { client: active.name });
-    try {
-      await navigator.clipboard.writeText(active.code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Clipboard unavailable (permissions/insecure context). The text stays selectable.
+  function picker(first: boolean) {
+    const selected = first ? from : to;
+    const other = first ? to : from;
+    function select(id: string) {
+      const choice = CLIENTS.find((client) => client.id === id);
+      if (!choice) return;
+      if (choice === other) (first ? setTo : setFrom)(selected);
+      (first ? setFrom : setTo)(choice);
     }
+    return (
+      <label>
+        {first ? "Start in" : "Continue in"}
+        <select value={selected.id} onChange={(e) => select(e.target.value)}>
+          {CLIENTS.map((client) => (
+            <option key={client.id} value={client.id}>
+              {client.name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
   }
 
   return (
-    <div className="hero-setup">
-      <div className="hero-setup-tabs" role="tablist" aria-label="Choose your agent">
-        {CLIENTS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="tab"
-            aria-selected={c.id === active.id}
-            className="hero-setup-tab"
-            data-active={c.id === active.id}
-            onClick={() => {
-              setActive(c);
-              setCopied(false);
-            }}
-          >
-            {c.name}
-          </button>
-        ))}
-      </div>
-
-      {active.download ? (
-        <a
-          className="install install-download"
-          href={active.download.href}
-          rel="noopener"
-          onClick={() => track("Extension downloaded", { client: active.name })}
-        >
-          {/* Plain U+2193: the heavier download glyphs are not in IBM Plex Mono
-              and fall back to tofu. */}
-          <span className="install-prompt" aria-hidden="true">
-            ↓
-          </span>
-          <code className="install-cmd">{active.download.label}</code>
-          <span className="install-copy">download</span>
-        </a>
-      ) : (
-        <div className="install">
-          {!active.json && (
-            <span className="install-prompt" aria-hidden="true">
-              $
-            </span>
-          )}
-          <code className={active.json ? "install-cmd install-cmd-wrap" : "install-cmd"}>{active.code}</code>
-          <button
-            className="install-copy"
-            onClick={copy}
-            data-copied={copied}
-            aria-label={`Copy setup command for ${active.name}`}
-          >
-            {copied ? "copied" : "copy"}
-          </button>
+    <section id="install" className="hairline">
+      <div className="wrap start-grid">
+        <div>
+          <h2>Connect two coding tools</h2>
+          <p>Pick two tools you already use on this computer. Open the same project folder in both.</p>
+          <div className="client-pair">
+            {picker(true)}
+            <Icon name="exchange" size={20} />
+            {picker(false)}
+          </div>
+          <p className="compat">For ctxfile 0.6.0, register each client manually.</p>
+          <div className="manual-links">
+            {[from, to].map((client) => (
+              <Link key={client.id} href={"/docs/clients?tab=" + client.id + "#manual"}>
+                Set up {client.name}
+              </Link>
+            ))}
+          </div>
+          <p className="compat">
+            Node.js 20+ on macOS and Linux, 22+ on Windows.{" "}
+            <Link href="/docs/clients">Other clients and manual setup</Link>
+          </p>
         </div>
-      )}
-
-      {active.hint ? <p className="hero-setup-hint">{active.hint}</p> : null}
-
-      <p className="hero-setup-alt">
-        Nothing to install yet?{" "}
-        <a href="/demo/" className="hero-demo-link" onClick={() => track("Demo opened", { from: "hero" })}>
-          Open the live demo →
-        </a>{" "}
-        Using ChatGPT, Claude, or Grok in the browser? Those reach your context through{" "}
-        <Link href="/docs/webchat">Sync →</Link>
-      </p>
-    </div>
+        <ol key={pair} className="start-steps">
+          <li>
+            <h3>Guided setup requires ctxfile 0.7.0+</h3>
+            <p>
+              Check <code>npx -y ctxfile@latest --version</code> first. If eligible, run this once in your
+              project to update both clients’ settings. Add <code>--dry-run</code> to preview first.
+            </p>
+            <CopyCommand
+              label="Copy setup command"
+              command={CONNECT_COMMAND + " " + pair}
+              event={{ name: "Setup command copied", props: { pair } }}
+            />
+          </li>
+          <li>
+            <h3>Save from {from.name}</h3>
+            <p>Restart both tools. After working on a change, ask {from.name} to save it.</p>
+            <CopyCommand
+              label={"Copy save prompt for " + from.name}
+              command={SAVE_PROMPT}
+              prompt
+              event={{ name: "Prompt copied", props: { step: "save" } }}
+            />
+          </li>
+          <li>
+            <h3>Resume in {to.name}</h3>
+            <p>Open a fresh chat. Check that the decision and next step match.</p>
+            <CopyCommand
+              label={"Copy resume prompt for " + to.name}
+              command={RESUME_PROMPT}
+              prompt
+              event={{ name: "Prompt copied", props: { step: "resume" } }}
+            />
+          </li>
+        </ol>
+      </div>
+    </section>
   );
 }

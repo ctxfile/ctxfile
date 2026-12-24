@@ -81,7 +81,7 @@ const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 /** Only the marketing site may report events; the browser enforces this via CORS. */
 const EVENT_ORIGINS = new Set(["https://ctxfile.dev", "https://www.ctxfile.dev"]);
 /** Event names are a closed set so the store cannot be filled with junk. */
-const EVENT_NAMES = new Set(["setup-copied", "extension-downloaded", "demo-opened", "pricing-cta", "post-read", "post-cta"]);
+const EVENT_NAMES = new Set(["demo-copied", "prompt-copied", "setup-copied", "extension-downloaded", "demo-opened", "pricing-cta", "post-read", "post-cta"]);
 
 function readString(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
@@ -199,6 +199,9 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
   let cursor: string | undefined;
   let known = 0;
   let weekly = 0;
+  let returningWeeklyInstalls = 0;
+  let installsWithRepeatCrossVendorThreads = 0;
+  let installsWithRepeatHandoffResumes = 0;
   // Gate signals across weekly-active installs that report usage.
   let reporting = 0;
   let withCrossVendorThread = 0;
@@ -212,11 +215,14 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
       known += 1;
       if (Date.parse(meta.l) < cutoff) continue;
       weekly += 1;
+      if (meta.f < meta.l) returningWeeklyInstalls += 1;
       byVersion[meta.version] = (byVersion[meta.version] ?? 0) + 1;
       byOs[meta.os] = (byOs[meta.os] ?? 0) + 1;
       if (meta.u && meta.u.length === USAGE_KEYS.length) {
         reporting += 1;
         if ((meta.u[0] ?? 0) > 0) withCrossVendorThread += 1;
+        if ((meta.u[0] ?? 0) >= 2) installsWithRepeatCrossVendorThreads += 1;
+        if ((meta.u[2] ?? 0) >= 2) installsWithRepeatHandoffResumes += 1;
         meta.u.forEach((n, i) => {
           usageTotals[i] = (usageTotals[i] ?? 0) + n;
         });
@@ -229,14 +235,17 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
   const gate = {
     reportingInstalls: reporting,
     installsWithCrossVendorThread: withCrossVendorThread,
+    installsWithRepeatCrossVendorThreads,
+    installsWithRepeatHandoffResumes,
     totals: Object.fromEntries(USAGE_KEYS.map((key, i) => [key, usageTotals[i] ?? 0])),
   };
-  return Response.json({ weeklyActiveInstalls: weekly, knownInstalls: known, byVersion, byOs, gate, siteEvents: events });
+  return Response.json({ weeklyActiveInstalls: weekly, returningWeeklyInstalls, knownInstalls: known, byVersion, byOs, gate, supportedEvents: [...EVENT_NAMES], siteEvents: events });
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
+    if (pathname === "/healthz" && request.method === "GET") return Response.json({ events: [...EVENT_NAMES] });
     if (pathname === "/v1/ping" && request.method === "POST") return handlePing(request, env);
     if (pathname === "/v1/event" && request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("origin")) });

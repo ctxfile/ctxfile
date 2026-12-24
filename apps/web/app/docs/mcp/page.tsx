@@ -11,22 +11,9 @@ export default function McpSurface() {
   return (
     <>
       <h1>MCP surface</h1>
-      <p className="lede">
-        ctxfile speaks MCP (spec 2025-11-25) over stdio and, with Pro&apos;s <code>ctxfile serve</code>, over
-        Streamable HTTP. The free core exposes exactly nine tools: one read, two thread verbs, one list, one
-        bulk-ingest door, one memory-import door, and three task tools, plus three resources and five prompts.
-        An active Pro license adds more tools on the stdio surface, gated per licensed feature. Everything below is inspectable live with{" "}
-        <code>npx @modelcontextprotocol/inspector ctxfile</code>.
-      </p>
+      <p className="lede">Core 0.6.0 exposes six tools over stdio. Core 0.7.0 adds three task tools. To see what your installed copy supports, use <code>npx @modelcontextprotocol/inspector ctxfile</code>. Pro adds licensed tools and the local Streamable HTTP server.</p>
 
-      <div className="callout">
-        <p>
-          Tool descriptions are the UI for models: each one is written as an instruction (when to use it, what
-          a complete call contains), so any agent on any harness can be pointed at ctxfile cold and know what
-          to do. That is the design rule for this surface, and why it stays at nine tools.
-        </p>
-      </div>
-
+      <p>The Mac app can connect another client to this server. See <Link href="/docs/mac#follow">Shared context</Link> for how an MCP thread relates to the workspace conversation.</p>
       <h2>Core tools</h2>
       <h3>get_context</h3>
       <pre>

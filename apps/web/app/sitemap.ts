@@ -8,6 +8,10 @@ const BASE = "https://ctxfile.dev";
 // (the release checklist's "docs ship with features" step covers this).
 const ROUTES: { path: string; priority: number }[] = [
   { path: "/", priority: 1 },
+  { path: "/mac", priority: 0.9 },
+  { path: "/docs/mac", priority: 0.9 },
+  { path: "/docs/providers", priority: 0.8 },
+  { path: "/docs/lead", priority: 0.8 },
   { path: "/pricing", priority: 0.9 },
   { path: "/docs", priority: 0.9 },
   { path: "/docs/clients", priority: 0.8 },

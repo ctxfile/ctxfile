@@ -65,6 +65,14 @@ export async function sendPingIfDue(
     return false;
   }
 
+  // Reserve the week before starting I/O. Concurrent starts, timeouts and
+  // rejected requests must not cause a fresh ping on every restart.
+  try {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(filePath, JSON.stringify({ ...state, lastPingAt: now.toISOString() }), { mode: 0o600 });
+  } catch {
+    return false;
+  }
   const fetchImpl = opts.fetchImpl ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
   let usage: GateCounts | null = null;
   try {
@@ -73,21 +81,14 @@ export async function sendPingIfDue(
     usage = null;
   }
   try {
-    await fetchImpl(config.telemetry.endpoint, {
+    const response = await fetchImpl(config.telemetry.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ installId: state.installId, version: VERSION, os: process.platform, ...(usage ? { usage } : {}) }),
       signal: AbortSignal.timeout(5_000),
     });
+    return response.ok;
   } catch {
-    return false; // network problems are not our user's problem
+    return false;
   }
-
-  try {
-    mkdirSync(path.dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify({ ...state, lastPingAt: now.toISOString() }));
-  } catch {
-    // state write failure: worst case we ping again next start
-  }
-  return true;
 }

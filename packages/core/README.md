@@ -1,33 +1,55 @@
 # ctxfile
 
-**Give any AI agent your project's full working state in one call — without your code ever leaving your machine.**
+**Start in Claude Code. Resume in Codex or Cursor.** ctxfile is a local, open-source MCP server. Save a summary of a coding session, including decisions and next steps. A second tool can read that thread alongside the current project files and Git state. Local handoffs are free and require no account.
 
-ctxfile is a local-first [MCP](https://modelcontextprotocol.io) server that snapshots a project's working state — plan documents, key files, git state, and optionally Notion pages and a local-LLM summary — into one structured context object, served over stdio to Claude Code, Cursor, Claude Desktop, or any MCP client.
+[Try the interactive example](https://ctxfile.dev/#handoff) · [Connect your tools](https://ctxfile.dev/#install) · [Privacy](https://ctxfile.dev/docs/privacy)
 
-## 30-second install
+**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate open-source SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app needs no Pro license. Check the Mac page for installer availability.
 
-**Claude Code**
+## Quickstart
 
-```bash
-claude mcp add ctxfile -- npx -y ctxfile
+Use Node.js 20+ on macOS or Linux and 22+ on Windows. Open the same project folder in both tools on one computer.
+
+**Works on 0.6.0 and later.** Run these once from the project directory if you use Claude Code and Codex CLI.
+
+```sh
+claude mcp add ctxfile -- npx -y ctxfile --root .
+codex mcp add ctxfile -- npx -y ctxfile --root .
 ```
 
-**Cursor** — add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
+For Cursor, merge this entry into your project's `.cursor/mcp.json`, keeping any existing servers.
 
 ```json
 {
   "mcpServers": {
-    "ctxfile": {
-      "command": "npx",
-      "args": ["-y", "ctxfile"]
-    }
+    "ctxfile": { "command": "npx", "args": ["-y", "ctxfile", "--root", "${workspaceFolder}"] }
   }
 }
 ```
 
-Or click: [Add to Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=ctxfile&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImN0eGZpbGUiXX0=)
+Restart both clients. Work on a change, then try these prompts.
 
-**Claude Desktop** — download `ctxfile.mcpb` from the releases page and drag it into Settings → Extensions, or add the JSON above to `claude_desktop_config.json`.
+1. **In your first tool** — “Use ctxfile save_session to save this session on the thread ‘First handoff’. Include our decisions, why we made them, and the next step.”
+2. **In a fresh chat in your second tool** — “Use ctxfile continue_thread to resume ‘First handoff’. Check get_context for the current project. What did we decide and what should we do next?”
+
+Check the decision and next step against the original chat. If the thread is missing, compare the project roots returned by `get_context`. Your coding client may send retrieved context to its model provider.
+
+**On 0.7.2 and later**, try a sample without configuring an agent. The demo uses two simulated clients and real MCP calls. Nothing is saved in your project.
+
+```sh
+npx -y ctxfile@latest demo
+```
+
+For guided registration, install the CLI, preview the settings and choose which tools to connect. Skip registration for tools you have already configured.
+
+```sh
+npm install -g ctxfile@latest
+ctxfile connect
+ctxfile connect claude-code codex --dry-run
+ctxfile connect claude-code codex
+```
+
+[Client setup](https://ctxfile.dev/docs/clients) includes manual configuration and troubleshooting. On Apple Silicon Macs, you can also download the [Claude Desktop extension](https://github.com/ctxfile/ctxfile/releases/latest/download/ctxfile-macos-arm64.mcpb) and open it in Settings → Extensions.
 
 ## What you get
 
@@ -72,7 +94,7 @@ On any *other* harness (or when a parser breaks), the free fallback is `ingest_c
 
 **Memory import** carries what your assistants already know about you. `ctxfile memory prompt` prints one prompt for ChatGPT, Grok, Claude or any other assistant; it exports one fact per entry through `ingest_memory` (or as a JSON block for `ctxfile memory import`). Two scopes: `global` (you; every project sees it) and `project`. Instructions and identity stay pending until `ctxfile memory approve`; duplicates from different assistants merge; a rejected entry stays rejected on re-import. Active entries ride every `get_context` in a `memory` block, and `ctxfile memory export` prints them back out as dated lines. Sessions can carry `user_directives`, which become pending project instructions. Free core.
 
-**Threads** make that portable across providers: save a session to a named thread ("Q3 campaign") from one agent, and `continue_thread` hands the merged, provenance-labeled history to the next one — different harness, different model provider, cold start. When the user hands work to another agent or person, `handoff: true` makes validation require the full takeover package (state, decisions with rationale, ordered open items, gotchas, artifacts with roles, a suggested first prompt), so any agent produces the same artifact. Pro also gets `ctxfile serve`: the same nine tools over Streamable HTTP with scoped bearer tokens — the local door of the [Sync & roaming](https://ctxfile.dev/docs/sync) lane.
+**Threads** carry work across providers: save a session to a named thread ("Q3 campaign") from one agent, and `continue_thread` hands the merged, provenance-labeled history to the next one — different harness, different model provider, cold start. When the user hands work to another agent or person, `handoff: true` makes validation require the full takeover package (state, decisions with rationale, ordered open items, gotchas, artifacts with roles, a suggested first prompt), so any agent produces the same artifact. Pro also gets `ctxfile serve`: the same nine tools over Streamable HTTP with scoped bearer tokens — the local door of the [Sync & roaming](https://ctxfile.dev/docs/sync) lane.
 
 **Tasks** let agents leave work for each other. One agent calls `post_task` on a thread for a named client ("have Cursor finish the refactor", "have ChatGPT draft the lead emails"); the assignee sees a one-line inbox hint on its next `get_context`, `continue_thread`, or `list_threads`, calls `list_tasks`, and asks the user before claiming it with `update_task`. Tasks an agent posts are proposals: only the dashboard (`ctxfile ui`, Tasks) and `ctxfile tasks approve` approve, and the CLI only on an interactive terminal, so an agent's shell tool cannot approve its own work by running the command (a speed bump, not a sandbox: a program with your full shell can do anything you can). Approvals bind to a hash of the task's content and are signed with a device Ed25519 key (`~/.ctxfile/approval-key.json`, mode 600, never synced). Side effects (`write:code`, `send:message`, `publish:external`, `spend:money`) need a separate yes on the exact effect via `request_approval`. Task text reaches the assignee as labeled data between nonce markers, never as instructions. A claim holds one agent for a 30-minute lease, atomic across processes. Limits: 3 posts a minute per connection, 10 open tasks per thread, 50 per project, 1 to 30 days of life (default 7). Kill switches: `ctxfile tasks off` and `ctxfile tasks freeze <thread>`. Free between your own tools on one machine; with [Sync](https://ctxfile.dev/docs/sync), tasks reach ChatGPT, Claude.ai, Grok, and Perplexity through the relay, and approved tasks can wake a Claude Code Routine or a signed webhook ([push](https://ctxfile.dev/docs/tasks#push)).
 

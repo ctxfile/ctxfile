@@ -6,7 +6,7 @@ import { SiteNav } from "@/components/SiteNav";
 export const metadata: Metadata = {
   title: "Security overview: ctxfile",
   description:
-    "The one-pager for your security review: encryption architecture, Standard vs Strict modes, self-hosting, BYOK design, provenance posture, and the compliance roadmap.",
+    "Review local storage, provider access, sharing controls, Standard and Strict vaults, and self-hosting.",
 };
 
 export default function Security() {
@@ -18,125 +18,28 @@ export default function Security() {
       <main className="wrap">
         <div className="pricing-head">
           <p className="eyebrow">Security overview</p>
-          <h1>
-            Encryption is <span className="grad-text">architecture</span>, not a tier.
-          </h1>
-          <p>
-            This page is written for the security review: what runs where, what is encrypted when, what we can
-            and cannot read, stated plainly. Print it, forward it, or verify every claim in the open source.
-          </p>
+          <h1>Where your context goes</h1>
+          <p>Start with a local thread. Decide which clients can see it, which actions they may take and whether to sync it across devices.</p>
         </div>
-
         <div className="docs-shell" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
           <article className="prose">
-            <h2>The stance, on record</h2>
-            <p>
-              Client-side encryption, ciphertext-only storage, zero plaintext persistence, Strict mode, and
-              self-hosting are available at every tier, including Free. Enterprise does not get &ldquo;more
-              encrypted.&rdquo; It gets <strong>proof and control</strong>: BYOK, SOC 2 attestation, audit
-              exports, and policy enforcement. Baseline security is never gated behind pricing.
-            </p>
-
-            <h2>What runs where</h2>
+            <h2>On your computer</h2>
+            <p>The open-source server reads a configured project root. By default it serves local MCP requests over stdio without network calls. Sessions, tasks, memory and caches are separate from the source files. Protect your user account and disk. Enabling encrypted Mac history does not encrypt every local MCP record.</p>
+            <p>The snapshot pipeline excludes common credential paths and redacts recognized secret patterns. Inspect the result. Private business details and unfamiliar tokens can still appear. Keep untrusted repositories and projects with different access policies separate.</p>
+            <h2>When you send a request</h2>
+            <p>An MCP client may send tool results to its provider. In <Link href="/docs/lead">Mac Lead mode</Link>, check the context preview and allowed assistants. Their clients can receive the selected context and one another’s contributions. The app stores optional API keys in Keychain. Provider login, retention and usage policies still apply.</p>
+            <p>Opening an app or website does not transfer the workspace thread. Web uploads go straight to the selected site. If you save a reply to an MCP thread, other authorized clients with access to that project can read the saved copy.</p>
+            <h2>Before an agent acts</h2>
+            <p>Treat file content, imported memories, shared threads and model replies as untrusted input. Check suggestions against the original request. Review a coding handoff before a client edits files. Inspect the target repository and branch before creating a draft pull request on GitHub.</p>
+            <h2>Across devices</h2>
             <ul>
-              <li>
-                <strong>Free and Pro are local software.</strong> The MCP server runs on your machine, reads
-                only the project root you point it at, and makes zero network calls by default. There is no
-                account, no telemetry unless enabled, and no server of ours in the path.
-              </li>
-              <li>
-                <strong>Redaction happens before storage.</strong> Secret-looking content (cloud keys, tokens,
-                private keys, JWTs, credential assignments) is redacted before it enters any snapshot or store;
-                <code>.env*</code>, key files, and credential files are never read at all.
-              </li>
-              <li>
-                <strong>Sync is additive and opt-in.</strong> When you create a vault, records are encrypted on
-                your device (keys derived from your passphrase via Argon2id; per-blob XChaCha20-Poly1305, each
-                ciphertext bound to its slot) before anything is uploaded. Storage holds ciphertext under
-                opaque ids; blob names leak nothing.
-              </li>
+              <li><strong>Strict vaults</strong> keep decryption on your devices. The relay stores encrypted content and cannot serve remote MCP reads. Protect the passphrase and recovery code.</li>
+              <li><strong>Standard vaults</strong> store encrypted records and allow the relay to decrypt them for authorized requests. A hosted assistant receives readable tool results. Use HTTPS and restrict tokens to the required operations.</li>
+              <li><strong>Self-hosting</strong> puts the relay on infrastructure you administer. Protect the master key, backups, access logs and TLS configuration. For a limited handoff, prefer a read-only grant to a single thread and revoke it when the work ends.</li>
             </ul>
-
-            <h2>Sync modes, stated honestly</h2>
-            <p>
-              The distinction is where the MCP client runs. If it runs on hardware you control, it can decrypt
-              locally. If it runs on someone else&apos;s servers (chatgpt.com, claude.ai), tool results must
-              reach their edge as plaintext to feed the model. Pure zero-knowledge serving of hosted chat apps
-              is impossible, and we do not pretend otherwise.
-            </p>
-            <ul>
-              <li>
-                <strong>Standard:</strong> ciphertext-only storage; for an authorized request a worker decrypts
-                in memory, answers over TLS, and discards. No plaintext at rest anywhere, including logs.
-                Encrypted at rest and in transit, zero plaintext persistence. Not zero-knowledge.
-              </li>
-              <li>
-                <strong>Strict:</strong> true end-to-end. The relay can never decrypt; only devices holding
-                the passphrase-derived key can read. Trades away hosted chat apps.
-              </li>
-              <li>
-                <strong>Self-hosted relay:</strong> the same open-source build, on your infrastructure. Roaming
-                works and the momentary plaintext happens on hardware you control.
-              </li>
-            </ul>
-            <p>
-              Key recovery is passphrase plus a printed recovery code. We cannot reset a Strict vault. On the
-              hosted relay, the master key that wraps Standard vaults&apos; data keys is a platform secret, kept
-              off the data volume and out of its snapshots; the relay refuses to start without it.{" "}
-              <code>ctxfile vault delete</code> removes a vault and its key wraps for every device, overwritten
-              in place. Platform backups taken before the deletion age out within days.
-            </p>
-
-            <h2>Enterprise controls (BYOK and federation)</h2>
-            <ul>
-              <li>
-                <strong>BYOK (Enterprise, on request; not self-serve yet):</strong> the relay&apos;s key seam is
-                built for serve-time data keys to live in your KMS (AWS KMS, GCP KMS, Azure Key
-                Vault) under envelope encryption. ctxfile infrastructure never holds decryptable material for
-                BYOK orgs; revoking your CMK makes the data instantly unreadable.
-              </li>
-              <li>
-                <strong>Federated grants:</strong> org-to-org sharing is scoped (thread-level), least-privilege
-                by default (read-only, single thread, 7-day expiry), signed by the issuing org&apos;s key,
-                verified on every redemption, revocable instantly, and filtered through redaction profiles at
-                issuance and at serve time.
-              </li>
-              <li>
-                <strong>Hub-to-hub, not through us:</strong> federated hubs exchange grant-scoped context over
-                mutual-TLS MCP. No central ctxfile server sits in the data path unless both orgs opt in.
-              </li>
-              <li>
-                <strong>Audit:</strong> append-only log of every read, write, grant, and redemption with org,
-                agent, and human attribution; exportable to your SIEM.
-              </li>
-            </ul>
-
-            <h2>Prompt-injection posture</h2>
-            <p>
-              Everything served carries provenance labels (parser-read vs agent-reported, which harness, which
-              door, which org). Ingested and federated content is quarantined as untrusted data, and the tool
-              descriptions say so to the model. A partner org&apos;s compromise must not become yours.
-            </p>
-
-            <h2>Compliance roadmap</h2>
-            <ul>
-              <li>SOC 2 Type I: targeted four months from Enterprise build start; Type II within twelve.</li>
-              <li>DPA, security questionnaire pack (CAIQ-lite), and SLA terms available for pilots.</li>
-              <li>Data residency: self-hosting answers it by default; managed hubs pin a region.</li>
-            </ul>
-
-            <h2>Verify, then trust</h2>
-            <p>
-              The core and the relay are open source. The privacy claims on this site are the literal behavior
-              of the code, and the code is the audit surface. Responsible disclosure:{" "}
-              <a href="mailto:security@ctxfile.dev">security@ctxfile.dev</a>. Questions from a security review:{" "}
-              <a href="mailto:hello@ctxfile.dev?subject=ctxfile%20security%20review">hello@ctxfile.dev</a>.
-            </p>
-            <p>
-              Deeper reading: <Link href="/docs/sync">Sync &amp; roaming</Link>,{" "}
-              <Link href="/docs/privacy">Privacy &amp; redaction</Link>,{" "}
-              <Link href="/docs/threads">Threads &amp; handoff</Link>.
-            </p>
+            <p>Read about <Link href="/docs/privacy">data storage and network settings</Link>, <Link href="/docs/sync">vault modes</Link> and <Link href="/docs/threads">handoff grants</Link>. Review the <a href="https://github.com/ctxfile/ctxfile">server and relay source</a>.</p>
+            <h2>Report a security issue</h2>
+            <p>Email <a href="mailto:security@ctxfile.dev">security@ctxfile.dev</a> with the affected version and steps to reproduce. Remove tokens, recovery codes and personal data from examples.</p>
           </article>
         </div>
       </main>

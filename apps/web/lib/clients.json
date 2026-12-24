@@ -1,0 +1,26 @@
+[
+  {
+    "id": "claude-code",
+    "name": "Claude Code"
+  },
+  {
+    "id": "codex",
+    "name": "Codex"
+  },
+  {
+    "id": "cursor",
+    "name": "Cursor"
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini CLI"
+  },
+  {
+    "id": "vscode",
+    "name": "VS Code"
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode"
+  }
+]
