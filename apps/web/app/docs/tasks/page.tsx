@@ -70,14 +70,7 @@ export default function TasksDocs() {
   return (
     <>
       <h1>Tasks &amp; handoff between agents</h1>
-      <p className="lede">
-        A <Link href="/docs/threads">handoff</Link> says where the work stands. A <strong>task</strong> asks
-        another agent to do the next piece. One agent posts a task on a thread for a named client (or for{" "}
-        <code>any</code>), the assignee finds it in its inbox the next time it talks to ctxfile, and you decide
-        whether it runs. Tasks an agent posts are proposals until you approve them on your own device, and
-        anything that sends, publishes, pushes code, or spends money needs its own yes. Free between your own
-        tools on one machine; in chat apps and with push wake-ups, part of <Link href="/docs/sync">Sync</Link>.
-      </p>
+      <p className="lede">With core 0.7.0 or later, post a request for another agent to pick up after approval. The receiving client needs an active session. For an immediate second opinion, invite an assistant in <Link href="/docs/lead">Mac Lead mode</Link>.</p>
 
       <h2>An example: Grok hands lead emails to ChatGPT</h2>
       <p>
@@ -849,9 +842,9 @@ ctxfile tasks target rm <id>`}</code>
               </td>
               <td>
                 Tasks across your devices and in chat apps (ChatGPT, Claude.ai, Grok, Perplexity) through the
-                relay, and push wake-ups for Claude Code Routines and webhooks. Hosted at{" "}
-                <code>sync.ctxfile.dev</code>, or on a relay you run yourself. See{" "}
-                <Link href="/pricing#sync">pricing</Link>.
+                relay, and push wake-ups for Claude Code Routines and webhooks. On a relay you run
+                yourself today; the hosted service is on a{" "}
+                <Link href="/pricing#sync">waitlist</Link>.
               </td>
             </tr>
           </tbody>

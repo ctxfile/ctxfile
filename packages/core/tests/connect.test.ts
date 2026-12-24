@@ -51,6 +51,20 @@ describe("ctxfile connect: JSON configs", () => {
     expect(JSON.parse(readFileSync(`${cursorGlobal()}.ctxfile-backup`, "utf8"))).toEqual(before);
   });
 
+  it("stores private project backups outside the project tree", () => {
+    const file = path.join(root, ".cursor", "mcp.json");
+    mkdirSync(path.dirname(file));
+    const original = JSON.stringify({ other: "private" });
+    writeFileSync(file, original);
+    const result = connectClient(cursor, ctx, { scope: "project" });
+    expect(result.action).toBe("added");
+    expect(existsSync(file + ".ctxfile-backup")).toBe(false);
+    expect(result.detail).not.toContain("private");
+    const backup = result.detail.split("kept at ")[1]?.slice(0, -1);
+    expect(backup).toContain(path.join(home, ".ctxfile", "client-backups"));
+    expect(readFileSync(backup!, "utf8")).toBe(original);
+  });
+
   it("is idempotent, and leaves a different ctxfile entry alone unless forced", () => {
     connectClient(cursor, ctx);
     expect(connectClient(cursor, ctx).action).toBe("already");
@@ -137,11 +151,12 @@ describe("ctxfile connect: clients with their own CLI", () => {
     expect(calls).toEqual([["claude", ["mcp", "add", "--scope", "user", "ctxfile", "--", "ctxfile"]]]);
   });
 
-  it("treats 'already exists' as done, and a missing CLI as a command to run by hand", () => {
+  it("treats 'already exists' as unverified, and a missing CLI as a command to run by hand", () => {
     const exists = connectClient(claudeCode, ctx, {
       run: () => ({ status: 1, stdout: "", stderr: "MCP server ctxfile already exists in user config", missing: false }),
     });
-    expect(exists.action).toBe("already");
+    expect(exists.action).toBe("exists-different");
+    expect(exists.detail).toContain("Verify");
     const missing = connectClient(claudeCode, ctx, { run: () => ({ status: null, stdout: "", stderr: "", missing: true }) });
     expect(missing.action).toBe("printed");
     expect(missing.detail).toContain("claude mcp add --scope user ctxfile -- ctxfile");

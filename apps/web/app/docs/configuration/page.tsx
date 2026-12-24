@@ -10,10 +10,7 @@ export default function Configuration() {
   return (
     <>
       <h1>Configuration</h1>
-      <p className="lede">
-        ctxfile works with zero configuration. To tune it, put a <code>.ctxfile.json</code> at your
-        project root. Every field is optional; unknown fields are rejected.
-      </p>
+      <p className="lede">The MCP server works without a config file. To select files, add connectors or change caching, put <code>.ctxfile.json</code> in the project root. Configure Mac provider logins and model choices separately in Connections.</p>
 
       <h2>Full example</h2>
       <pre>

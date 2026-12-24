@@ -4,7 +4,7 @@
 
 <h1 align="center">ctxfile</h1>
 
-<p align="center"><strong>One context, every agent, all local.</strong></p>
+<p align="center"><strong>Switch agents. Keep the thread.</strong></p>
 
 <p align="center">
   <a href="https://github.com/ctxfile/ctxfile/actions/workflows/ci.yml"><img src="https://github.com/ctxfile/ctxfile/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://ctxfile.dev">Website</a> ·
   <a href="https://ctxfile.dev/docs">Docs</a> ·
-  <a href="#30-second-quickstart">Quickstart</a> ·
+  <a href="#quickstart">Quickstart</a> ·
   <a href="https://ctxfile.dev/docs/clients">Clients</a> ·
   <a href="https://ctxfile.dev/convention">The .ctxfile convention</a> ·
   <a href="https://ctxfile.dev/security">Security</a>
@@ -29,34 +29,24 @@
 
 ---
 
-You work with more than one AI agent. Claude Code in the terminal, Cursor in the editor, a chat tab for thinking. Each one starts cold, because your working state (the plan, the key files, the git state, what you decided an hour ago) lives in your head and in scrollback.
+**Start in Claude Code. Resume in Codex or Cursor.** ctxfile is a local, open-source MCP server. Save a summary of a coding session, including decisions and next steps. A second tool can read that thread alongside the current project files and Git state. Local handoffs are free and require no account.
 
-**ctxfile** is a local-first [MCP](https://modelcontextprotocol.io) server that snapshots your project's working state into one structured context object, and hands it to any MCP agent in a single call. Save a session in one agent, continue it in another. Nothing leaves your machine.
+[Try the interactive example](https://ctxfile.dev/#handoff) · [Connect your tools](https://ctxfile.dev/#install) · [Privacy](https://ctxfile.dev/docs/privacy)
 
-```
-you → ctxfile → the same context, in every agent
-```
+**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate open-source SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app needs no Pro license. Check the Mac page for installer availability.
 
-## 30-second quickstart
+## Quickstart
 
-**Every client on your machine at once**
+Use Node.js 20+ on macOS or Linux and 22+ on Windows. Open the same project folder in both tools on one computer.
 
-```bash
-npm install -g ctxfile
-ctxfile connect          # lists the MCP clients it found
-ctxfile connect --all    # adds ctxfile to each (backups kept, other servers untouched)
-```
+**Works on 0.6.0 and later.** Run these once from the project directory if you use Claude Code and Codex CLI.
 
-Or tell any coding agent: *"Set up ctxfile for me by following https://ctxfile.dev/setup.md"*.
-
-**Claude Code** (as a plugin, or one command)
-
-```bash
-/plugin install ctxfile --marketplace ctxfile/ctxfile
-claude mcp add --scope user ctxfile -- npx -y ctxfile
+```sh
+claude mcp add ctxfile -- npx -y ctxfile --root .
+codex mcp add ctxfile -- npx -y ctxfile --root .
 ```
 
-**Cursor** (`.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` globally)
+For Cursor, merge this entry into your project's `.cursor/mcp.json`, keeping any existing servers.
 
 ```json
 {
@@ -66,17 +56,29 @@ claude mcp add --scope user ctxfile -- npx -y ctxfile
 }
 ```
 
-**Codex CLI**
+Restart both clients. Work on a change, then try these prompts.
 
-```bash
-codex mcp add ctxfile -- npx -y ctxfile --root .
+1. **In your first tool** — “Use ctxfile save_session to save this session on the thread ‘First handoff’. Include our decisions, why we made them, and the next step.”
+2. **In a fresh chat in your second tool** — “Use ctxfile continue_thread to resume ‘First handoff’. Check get_context for the current project. What did we decide and what should we do next?”
+
+Check the decision and next step against the original chat. If the thread is missing, compare the project roots returned by `get_context`. Your coding client may send retrieved context to its model provider.
+
+**On 0.7.2 and later**, try a sample without configuring an agent. The demo uses two simulated clients and real MCP calls. Nothing is saved in your project.
+
+```sh
+npx -y ctxfile@latest demo
 ```
 
-**Claude Desktop** (no terminal needed): download [`ctxfile-macos-arm64.mcpb`](https://github.com/ctxfile/ctxfile/releases/latest/download/ctxfile-macos-arm64.mcpb) and drag it into Settings → Extensions. The bundle carries a compiled native module, so it is macOS (Apple Silicon) only for now; on Windows or an Intel Mac, add the stdio JSON above to `claude_desktop_config.json` instead.
+For guided registration, install the CLI, preview the settings and choose which tools to connect. Skip registration for tools you have already configured.
 
-**Every other client**: ctxfile is a standard stdio server, so `npx -y ctxfile` is the whole command. One-click install links and copy-paste setup for **VS Code, Windsurf, Zed, Cline, Gemini CLI, OpenCode, Warp, Goose, LM Studio, Kiro, JetBrains, Visual Studio, Amp, OpenClaw, Hermes**, and more are on the per-client tabs at [ctxfile.dev/docs/clients](https://ctxfile.dev/docs/clients).
+```sh
+npm install -g ctxfile@latest
+ctxfile connect
+ctxfile connect claude-code codex --dry-run
+ctxfile connect claude-code codex
+```
 
-Then, in your agent: *"load my context"* (or call `get_context`). Requires Node ≥ 20 (≥ 22 on Windows).
+[Client setup](https://ctxfile.dev/docs/clients) includes manual configuration and troubleshooting. On Apple Silicon Macs, you can also download the [Claude Desktop extension](https://github.com/ctxfile/ctxfile/releases/latest/download/ctxfile-macos-arm64.mcpb) and open it in Settings → Extensions.
 
 ## Make it automatic
 
@@ -98,8 +100,8 @@ This is the part we care about most, so it goes first:
 
 - The default path makes **zero network calls**. Files and git only.
 - Secret-looking content (cloud keys, tokens, private keys, JWTs, `password=` assignments) is **redacted before it enters the snapshot**. `.env*`, key files, and credential files are never read at all.
-- Core is **read-only** over your project. It never writes to your repo, your git state, or anything else.
-- **No telemetry by default.** An anonymous weekly install ping exists, and it is opt-in only.
+- Snapshots read your project. Threads live in a local database. Explicit commands such as `connect`, `init`, `export` and `hooks install` can write settings or project files.
+- **No telemetry by default.** The optional weekly ping reports an install ID, version, OS and aggregate usage counts.
 - Network connectors (Notion, local Ollama summarization, Sync) activate only when you explicitly configure them.
 
 The full model, including what Pro and Sync add and what they can never see, is documented at [ctxfile.dev/security](https://ctxfile.dev/security).

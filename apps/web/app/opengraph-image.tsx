@@ -4,9 +4,9 @@ import { ImageResponse } from "next/og";
 export const dynamic = "force-static";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "ctxfile: one context, every agent, all local.";
+export const alt = "ctxfile — Switch agents. Keep the thread.";
 
-const CHIPS = ["Claude Code", "Cursor", "Codex", "Gemini CLI", "any MCP client"];
+const CHIPS = ["ChatGPT", "Gemini", "Claude Code", "Cursor", "MCP clients"];
 
 export default function OpengraphImage() {
   return new ImageResponse(
@@ -19,7 +19,7 @@ export default function OpengraphImage() {
           flexDirection: "column",
           justifyContent: "center",
           padding: "0 96px",
-          backgroundColor: "#09090b",
+          backgroundColor: "#101828",
           backgroundImage:
             "radial-gradient(700px 420px at 12% -10%, rgba(255,87,20,0.28), transparent 65%), radial-gradient(600px 400px at 95% 10%, rgba(78,196,230,0.18), transparent 65%), radial-gradient(700px 500px at 60% 120%, rgba(184,146,255,0.14), transparent 65%)",
           color: "#f2f1ed",
@@ -51,7 +51,8 @@ export default function OpengraphImage() {
         <div
           style={{
             display: "flex",
-            fontSize: 80,
+            flexDirection: "column",
+            fontSize: 88,
             fontWeight: 800,
             letterSpacing: "-3.5px",
             lineHeight: 1.02,
@@ -59,11 +60,12 @@ export default function OpengraphImage() {
             maxWidth: 1000,
           }}
         >
-          Stop re-explaining your project to every AI agent.
+          <span>Switch agents.</span>
+          <span>Keep the thread.</span>
         </div>
 
         <div style={{ display: "flex", fontSize: 28, color: "#a5a49d", marginTop: 26, letterSpacing: "-0.3px" }}>
-          One context file, versioned in your repo. Local-first. Open source.
+          Switch leads on Mac or share project context over MCP.
         </div>
 
         <div style={{ display: "flex", gap: 12, marginTop: 44 }}>
@@ -82,7 +84,7 @@ export default function OpengraphImage() {
                 color: "#d6d5cf",
               }}
             >
-              <div style={{ display: "flex", width: 8, height: 8, borderRadius: 4, backgroundColor: "#2ee27b" }} />
+              <div style={{ display: "flex", width: 8, height: 8, borderRadius: 4, backgroundColor: "#81dec7" }} />
               {c}
             </div>
           ))}

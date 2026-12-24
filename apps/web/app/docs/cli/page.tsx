@@ -4,18 +4,14 @@ import Link from "next/link";
 export const metadata: Metadata = {
   title: "CLI reference",
   description:
-    "Every ctxfile command, flag, and environment variable: server, serve, ui, export, hooks, ingest, memory, threads, tasks, activate.",
+    "Try a sample handoff with ctxfile demo, connect your coding clients and explore the full CLI reference.",
 };
 
 export default function Cli() {
   return (
     <>
       <h1>CLI reference</h1>
-      <p className="lede">
-        One binary. The default command is the MCP server itself; everything else is tooling around it. All
-        diagnostics go to stderr; stdout is reserved for MCP JSON-RPC (default command), listings, or the
-        export payload (<code>export --stdout</code>).
-      </p>
+      <p className="lede">Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, and the demo 0.7.2 or later. The Mac app bundles its own copy.</p>
 
       <h2>ctxfile (default: the MCP server)</h2>
       <pre>
@@ -25,6 +21,20 @@ export default function Cli() {
         Starts the stdio MCP server. Your client (Claude Code, Cursor, Claude Desktop) spawns this process,
         talks JSON-RPC over stdin/stdout, and stops it when done. Nothing listens on the network. See{" "}
         <Link href="/docs/mcp">MCP surface</Link> for what it exposes.
+      </p>
+
+      <h2>ctxfile demo</h2>
+      <p>Run a sample handoff with two simulated MCP clients. Nothing is saved to your project or local history.</p>
+
+      <h2>ctxfile connect</h2>
+      <pre><code>{`ctxfile connect
+ctxfile connect claude-code codex --dry-run
+ctxfile connect claude-code codex
+ctxfile connect --print cursor`}</code></pre>
+      <p>
+        List detected clients, preview registration, connect selected tools or print a snippet.
+        The default is user scope. Use <code>--project</code> where supported. See{" "}
+        <Link href="/docs/clients">client setup</Link> for manual options.
       </p>
 
       <h2>ctxfile init / pause / resume</h2>

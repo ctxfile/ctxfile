@@ -1,15 +1,20 @@
 # ctxfile
 
-> ctxfile is a local-first, open-source MCP server that snapshots a project's working state (plan, key files, git state, session digests) into one structured context object any AI agent can load. Threads give work a durable identity across providers; an encrypted Sync vault carries the same context to web chatbots (Grok, ChatGPT, Claude, Perplexity) via MCP connectors. Free core is Apache-2.0 on npm as `ctxfile`; Pro adds session connectors for 8 coding agents, encrypted memory, multi-provider consult (Anthropic, OpenRouter, OpenAI-compatible, local Ollama), AI-distilled prompt playbooks, and voice. Nothing leaves the machine by default; everything ingested is secret-redacted at write.
+> ctxfile is an Apache-2.0 MCP server for sharing project context, decisions and next steps between clients. The local server makes no network calls by default. Connected agents can send results to model providers. The separate open-source Mac workspace is in local preview. Check the Mac page for release status.
 
-Key facts: install with `npm install -g ctxfile`; works with any MCP client (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Claude Desktop, Windsurf, Zed, Cline, OpenCode, Warp, Goose, LM Studio, Kiro, JetBrains, Visual Studio, Amp, OpenClaw, Hermes), and `ctxfile connect` registers it in the ones on the machine; listed on the MCP Registry as `dev.ctxfile/ctxfile`; the exported artifact follows the versioned `.ctxfile/context.json` convention any tool can read; the Sync relay is open source and self-hostable.
+Use manual MCP setup with ctxfile 0.6.0 or later. Use `npx -y ctxfile@latest demo` (0.7.2+) to try a simulated handoff and `ctxfile connect` (0.7.0+) for guided setup. The MCP Registry identifier is `dev.ctxfile/ctxfile`. Pro is a separate paid extension.
 
 ## Docs
 
-- [Quickstart](https://ctxfile.dev/docs): install, connect a client, first snapshot
+- [Mac preview](https://ctxfile.dev/mac) and [setup](https://ctxfile.dev/docs/mac) for Apple silicon and macOS 14+
+- [Provider sign-in](https://ctxfile.dev/docs/providers) for ChatGPT, Claude, Gemini, Grok and Muse through local clients, with optional API connections
+- [Lead and assistants](https://ctxfile.dev/docs/lead) for delegation, tagging and switching leads in one conversation
+- [Test report](https://ctxfile.dev/blog/switching-leads-chatgpt-gemini) for the two-way handoff between ChatGPT and Gemini
+- [Asynchronous tasks](https://ctxfile.dev/docs/tasks) for approval and pickup by another client, 0.7.0+
+- [Quickstart](https://ctxfile.dev/docs): run a sandboxed demo, connect two coding tools and resume a thread
 - [Client setup](https://ctxfile.dev/docs/clients): `ctxfile connect`, one-click install links, and per-client tabs for 22 clients (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Claude Desktop, Windsurf, Zed, Cline, OpenCode, Warp, Copilot CLI, Goose, LM Studio, Kiro, JetBrains, Visual Studio, Amp, OpenClaw, Hermes, Mistral Vibe, aider)
 - [Agent setup instructions](https://ctxfile.dev/setup.md): step-by-step for an AI agent setting ctxfile up for its user
-- [Web chatbots](https://ctxfile.dev/docs/webchat): connect Grok, ChatGPT, Claude web, Perplexity via MCP connectors; export and paste for Gemini and any prompt box
+- [Web chats](https://ctxfile.dev/docs/webchat) for compatible remote MCP clients and manual exports. Provider chat histories are separate from the Mac workspace.
 - [Local models](https://ctxfile.dev/docs/local-models): Ollama setup, local summaries and consult, a fully local agent with OpenCode, which models support tool calling
 - [Playbooks](https://ctxfile.dev/docs/playbooks): reusable prompts an AI distills from your own sessions (Pro)
 - [Memory import](https://ctxfile.dev/docs/memory): move what ChatGPT, Grok, Claude, or any assistant knows about you into ctxfile (`ingest_memory`), at global or project scope; instructions and identity wait for your approval; free core
@@ -19,11 +24,11 @@ Key facts: install with `npm install -g ctxfile`; works with any MCP client (Cla
 - [Privacy](https://ctxfile.dev/docs/privacy): zero network by default, secret redaction, denied paths
 - [Security overview](https://ctxfile.dev/security): the CISO one-pager
 - [Make it automatic](https://ctxfile.dev/docs/automatic): the Behavior Layer, an installable skill (`ctxfile init`) that teaches an agent when to checkpoint; renders to a portable SKILL.md for Claude Code, OpenCode, OpenClaw, and Hermes, a Cursor rule, and GEMINI.md / AGENTS.md blocks
-- [Pricing](https://ctxfile.dev/pricing): Free (Apache-2.0), Pro $12/mo, Sync $6/mo, Team
+- [Pricing](https://ctxfile.dev/pricing): Free (Apache-2.0), Pro $12/mo; hosted Sync and Team on a waitlist (self-hosting the Sync relay is free)
 
 ## Supported clients (MCP server, `npm install -g ctxfile`)
 
-Fastest: `ctxfile connect` lists the MCP clients on the machine; `ctxfile connect <client>` or `ctxfile connect --all` registers ctxfile in them (merges JSON configs, keeps a backup, drives a client's own `mcp add` command where there is one). An agent asked to set ctxfile up should follow https://ctxfile.dev/setup.md.
+With ctxfile 0.7.0 or later, `ctxfile connect` lists the MCP clients on the machine; `ctxfile connect <client>` or `ctxfile connect --all` registers ctxfile in them (merges JSON configs, keeps a backup, drives a client's own `mcp add` command where there is one). An agent asked to set ctxfile up should follow https://ctxfile.dev/setup.md.
 
 Each entry is the exact registration. Clients that expand `${workspaceFolder}` (Cursor, VS Code, Hermes) or start servers in the project (Codex, Gemini CLI, OpenCode, Zed) serve the open project; desktop apps without either need an absolute `--root`. With no `--root`, ctxfile uses `CLAUDE_PROJECT_DIR` (set by Claude Code), then its working directory.
 
@@ -53,17 +58,12 @@ Each entry is the exact registration. Clients that expand `${workspaceFolder}` (
 
 ## Web chatbots (remote MCP connector to the self-hosted Sync relay)
 
-The relay needs a public HTTPS URL; chatbots connect from their own cloud, not your machine.
-
-- Claude.ai: Settings -> Connectors -> Add custom connector; use the tokened URL `https://your-relay/mcp/t/<token>`
-- ChatGPT: developer mode connectors for all tools (Pro/Team/Enterprise), or the `search`+`fetch` data path
-- Grok: Connectors -> Custom (Business/Enterprise per x.ai docs; some consumer plans have it)
-- Perplexity: custom remote connector (Pro/Max/Enterprise)
-- Gemini web, and any prompt box: `ctxfile export --stdout` and paste the envelope
+Use a Standard vault with authenticated HTTPS and a client that supports the relay’s authentication method. Check the available tools before trying to save a thread. Strict requires local decryption. For a client without remote MCP, review the output of `ctxfile export --stdout` before sharing it.
 
 ## MCP tools exposed
 
-- Free core: `get_context`, `save_session`, `continue_thread`, `list_threads`, `ingest_context`, `ingest_memory`
+- Free core from 0.6.0 includes `get_context`, `save_session`, `continue_thread`, `list_threads`, `ingest_context` and `ingest_memory`.
+- Core 0.7.0 adds `post_task`, `list_tasks` and `update_task`.
 - Pro adds: `remember`, `recall`, `forget`, `consult`, `distill_playbook`, `list_playbooks`, `get_playbook`, `rm_playbook`, `transcribe_voice`
 
 ## Guides

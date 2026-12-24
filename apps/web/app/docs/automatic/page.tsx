@@ -11,12 +11,7 @@ export default function AutomaticDocs() {
   return (
     <>
       <h1>Make it automatic</h1>
-      <p className="lede">
-        MCP gives an agent <em>tools</em>; a skill gives it <em>behavior</em>. Install the ctxfile behavior
-        pack once and any agent, while doing its normal work, knows when to checkpoint context and how to do
-        it well. You stop prompting &ldquo;save this&rdquo;; when you switch providers, the data is simply
-        already there. Prompting remains as a manual override.
-      </p>
+      <p className="lede">Install a skill to tell a compatible agent when to check for context and save a checkpoint. The agent decides when to call each tool. For a reliable handoff, confirm the saved thread before switching clients.</p>
 
       <h2>Install</h2>
       <pre>{`ctxfile init`}</pre>

@@ -11,12 +11,7 @@ export default function ThreadsDocs() {
   return (
     <>
       <h1>Threads &amp; handoff</h1>
-      <p className="lede">
-        A chat history belongs to one provider. A <strong>thread</strong> belongs to you: a durable identity
-        (&ldquo;Q3 campaign&rdquo;, &ldquo;billing bug&rdquo;) that sessions from any client surface attach to,
-        so work started in one tool resumes in another. Threads are free core and fully local; Sync replicates
-        them later without changing the model.
-      </p>
+      <p className="lede">An MCP thread holds the decisions, files and next steps you save under a shared name. To use one in a Mac conversation, open Shared context, follow the thread and choose whether to save new replies back to it.</p>
 
       <h2>The model</h2>
       <pre>{`thread   { id, title, status, tags, created_at, last_active }

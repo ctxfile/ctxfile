@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { ClientSetup } from "../../../components/ClientSetup";
 
@@ -11,35 +12,33 @@ export default function Clients() {
   return (
     <>
       <h1>Client setup</h1>
-      <p className="lede">
-        ctxfile is a standard stdio MCP server, so any MCP client can run it. Pick your client; the same install
-        serves all of them.
-      </p>
+      <p className="lede">Register ctxfile in each editor that should share project context. For the Mac app’s chat agents, use <Link href="/docs/providers">provider sign-in</Link> instead.</p>
       <p>
         Requires Node.js 20+ on macOS and Linux, and <strong>Node.js 22+ on Windows</strong> (a native dependency
-        ships no Node 20 Windows prebuild). Node 22 and 24 are both current LTS lines.
+        ships no Node 20 Windows prebuild). The connect command requires ctxfile 0.7.0 or later.
       </p>
 
+      <h2>Manual setup for 0.6.0 and later</h2>
+      <ClientSetup />
       <div className="agent-setup">
-        <h2>Fastest: one command, or let your agent do it</h2>
+        <h2>Choose which tools to connect</h2>
         <p>
-          <code>ctxfile connect</code> lists the MCP clients on your machine and registers ctxfile in the ones you
+          <strong>Requires 0.7.0 or later.</strong> <code>ctxfile connect</code> lists the MCP clients on your machine and registers ctxfile in the ones you
           pick. It drives a client&apos;s own <code>mcp add</code> command where there is one, and otherwise merges
           into its JSON config: only the <code>ctxfile</code> entry changes, every other server stays, and the old
-          file is kept as <code>&lt;file&gt;.ctxfile-backup</code>.
+          file is backed up. Global backups use <code>&lt;file&gt;.ctxfile-backup</code>. Project backups go in{" "}
+          <code>~/.ctxfile/client-backups</code>. Review project settings for credentials before sharing them.
         </p>
         <pre>{`npm install -g ctxfile
 ctxfile connect              # what is on this machine
-ctxfile connect --all        # connect every client found
+ctxfile connect claude-code codex --dry-run
+ctxfile connect claude-code codex
 ctxfile connect --print cursor   # just show the config and one-click link`}</pre>
         <p>
-          Or paste this into any coding agent (Claude Code, Cursor, Codex, Gemini CLI) and it does the steps for
-          you, asking before it changes anything:
+          To have a coding agent walk through the setup and request approval for changes, send this prompt.
         </p>
         <pre>{`Set up ctxfile for me by following https://ctxfile.dev/setup.md`}</pre>
       </div>
-
-      <ClientSetup />
 
       <h2>Pro reads the other side too</h2>
       <p>

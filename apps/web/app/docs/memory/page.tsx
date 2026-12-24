@@ -43,13 +43,7 @@ export default function MemoryDocs() {
   return (
     <>
       <h1>Memory import</h1>
-      <p className="lede">
-        Your assistants already know things about you: how you like answers written, the rules you set, the
-        projects you run. That knowledge is locked inside each product. <code>ingest_memory</code> lets any of
-        them export it into ctxfile, where every agent in every tool starts with it. You paste one prompt, the
-        assistant exports against a strict schema, and nothing that could steer an agent goes live until you
-        approve it. Free core.
-      </p>
+      <p className="lede">Import reusable preferences from an assistant, choose whether they belong to one project or all your work, and approve sensitive instructions locally. A memory import does not synchronize the assistant’s entire history.</p>
 
       <h2>How it works</h2>
       <ol>

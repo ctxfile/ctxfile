@@ -2,56 +2,29 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "How to use the same project context in ChatGPT, Claude, and Grok",
-  description:
-    "Sync carries your local ctxfile context to the web chat apps and your phone through an encrypted vault: how roaming works across ChatGPT, Claude and Grok, Standard vs Strict encryption stated honestly, and the self-hosted relay.",
+  title: "Sync project threads across devices",
+  description: "Set up an encrypted vault, choose Standard or Strict, and check whether a remote MCP client can access your saved context.",
 };
 
 export default function SyncDocs() {
   return (
     <>
       <h1>Sync &amp; roaming</h1>
-      <p className="lede">
-        ctxfile is <strong>local-first, everywhere you work</strong>. Local-first means your machine is the
-        source of truth, the product is fully functional offline and free, and nothing leaves without explicit
-        intent; that does not change. Sync is the additive layer: an encrypted vault that extends the same
-        context to your phone, the web, and any MCP-capable chat app.
-      </p>
-
+      <p className="lede">Sync moves saved project records between devices through an encrypted vault. Switching leads in a Mac workspace works without Sync. Private web chats and local Mac history stay separate.</p>
       <div className="callout">
         <p>
-          Status: everything on this page is built and tested. Threads and both save doors are free core; the
-          client-side crypto (Argon2id, per-blob XChaCha20-Poly1305, opaque blob ids) and the sync engine
-          (last-write-wins with tombstones) live in the open core; the relay itself ships in the repo as{" "}
-          <code>@ctxfile/relay</code> with a Docker image, so you can run the whole roaming loop on your own
-          machine today. The hosted vault at <code>sync.ctxfile.dev</code> is that same relay, deployed; the
-          OAuth handshake hosted chat apps require is the one remaining deploy-time item.
+          Hosted Sync at <code>sync.ctxfile.dev</code> is not open to new accounts yet:{" "}
+          <Link href="/pricing#sync">join the waitlist</Link>. Everything below works today on a relay you run
+          yourself, free.
         </p>
       </div>
-
-      <h2>The roaming flow</h2>
+      <h2>Share a checkpoint across devices</h2>
       <ol>
-        <li>
-          <strong>Once:</strong> create a Sync vault, set a passphrase, and add{" "}
-          <code>https://sync.ctxfile.dev/mcp</code> as a connector in Claude, ChatGPT, or Grok. The OAuth flow
-          runs in the chat app; the connector is then available in every conversation on that account, phone
-          included.
-        </li>
-        <li>
-          <strong>In ChatGPT on your phone:</strong> &ldquo;Save this session to ctxfile, thread Q3
-          campaign.&rdquo; The agent calls <code>save_session</code>; the relay validates, encrypts, stores,
-          and stamps provenance (<code>harness: chatgpt</code>).
-        </li>
-        <li>
-          <strong>In Claude, minutes or days later:</strong> &ldquo;Pick up my Q3 campaign thread.&rdquo;{" "}
-          <code>continue_thread</code> returns the merged, provenance-tagged history; the first answer already
-          knows the project.
-        </li>
-        <li>
-          <strong>At your desk:</strong> local ctxfile pulls the vault; phone sessions appear in your local
-          snapshot; local sessions push up. One thread, every provider, both directions.
-        </li>
+        <li>Save a named MCP thread on the first machine. In the Mac app, follow the thread and enable saving replies if you want those excerpts included.</li>
+        <li>Create a vault on your chosen relay. Keep the passphrase and recovery code safe. Run <code>ctxfile sync</code> from the project.</li>
+        <li>Join the vault from a second device, sync and check <code>ctxfile threads</code>. Ask the connected agent to resume the saved thread. Sync again to bring its update back.</li>
       </ol>
+      <div className="callout"><p>For a <Link href="/docs/webchat">hosted web assistant</Link>, check that its account and workspace support the authentication method your HTTPS relay offers. Standard vaults can serve remote MCP requests. Strict vaults require local decryption. A provider login alone does not grant access.</p></div>
       <p>
         <Link href="/docs/memory">Imported memory</Link> travels the same way. Global memory (about you) rides
         every vault this machine syncs; project memory rides its project&apos;s vault. A chat surface can export
@@ -59,17 +32,11 @@ export default function SyncDocs() {
         device and the approval syncs back. Handoff grants and federation never see memory.
       </p>
       <p>
-        <Link href="/docs/tasks">Tasks</Link> travel too. Grok can leave a task for ChatGPT on a thread; you
+        <Link href="/docs/tasks">Tasks</Link> require a compatible 0.7.0+ client and relay. Grok can leave a task for ChatGPT on a thread; you
         approve it on your own machine, and ChatGPT finds it in its inbox. Details below, under{" "}
         <a href="#tasks">Tasks through the vault</a>.
       </p>
-      <p>
-        Remote MCP connectors are supported today by Claude (all tiers), ChatGPT (paid tiers, remote servers
-        only, OAuth required), Grok (paid), Perplexity (Pro), and Mistral Le Chat. Nothing in this flow is
-        speculative; it is the standard remote-connector pattern applied to context.
-      </p>
-
-      <h2>Encryption, stated honestly</h2>
+      <h2>Choose a vault mode</h2>
       <p>
         The crux is where the MCP client runs. If it runs on hardware you control (Claude Code on your laptop,
         a self-hosted agent), it can decrypt locally. If it runs on someone else&apos;s servers (chatgpt.com,
@@ -140,8 +107,7 @@ export default function SyncDocs() {
       <p>
         Today, and on the local HTTP door, the relay authenticates each client with a bearer token scoped to{" "}
         <code>read:context write:sessions</code> (plus <code>read:tasks write:tasks</code> for the task tools)
-        for one vault, revocable and visible in the append-only audit view. Hosted Sync adds OAuth 2.1 with dynamic client registration on top of that scope model (ChatGPT
-        rejects anything less); that layer ships with the hosted deployment. The scopes are the same either way:
+        for one vault, revocable and visible in the append-only audit view. Some hosted clients require OAuth and cannot use a bearer token alone. Choose the narrowest scope that works.
         see <Link href="/docs/mcp">MCP surface</Link>.
       </p>
 
@@ -161,7 +127,7 @@ export default function SyncDocs() {
         Same engine, same nine tools, over HTTP. Loopback-only by default; binding beyond loopback requires
         bearer tokens (values live in env vars, never in the config file), and each MCP session is bound to
         the token that opened it. This is the same door the relay is built from. Pricing:{" "}
-        <Link href="/pricing#sync">Sync is $6/month, or $15 bundled with Pro</Link>.
+        <Link href="/pricing#sync">hosted Sync is on a waitlist, and self-hosting is free</Link>.
       </p>
 
       <h2>Run the whole loop yourself, today</h2>

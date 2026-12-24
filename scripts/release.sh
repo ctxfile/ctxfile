@@ -16,8 +16,6 @@ set -euo pipefail
 
 FLY_APP="ctxfile-relay"
 PAGES_PROJECT="ctxfile"
-RELAY_URL="https://ctxfile-relay.fly.dev"
-SITE_URL="https://ctxfile.dev"
 IDENTITY="ctxfile <hello@ctxfile.dev>"
 
 cd "$(git rev-parse --show-toplevel)"
@@ -37,20 +35,7 @@ relay_version="$(json_field packages/relay/package.json .version)"
 
 verify_live() {
   say "Verify live (never assume)"
-  local npm_core npm_relay health
-  npm_core="$(npm view ctxfile version 2>/dev/null || echo '?')"
-  npm_relay="$(npm view @ctxfile/relay version 2>/dev/null || echo '?')"
-  [[ "$npm_core" == "$core_version" ]] && ok "npm ctxfile@$npm_core" || echo "  npm shows ctxfile@$npm_core, expected $core_version"
-  [[ "$npm_relay" == "$relay_version" ]] && ok "npm @ctxfile/relay@$npm_relay" || echo "  npm shows @ctxfile/relay@$npm_relay, expected $relay_version"
-  health="$(curl -fsS "$RELAY_URL/healthz" || echo '{}')"
-  echo "  relay /healthz: $health"
-  [[ "$health" == *"\"version\":\"$relay_version\""* ]] && ok "relay serves $relay_version" || echo "  relay is not on $relay_version yet"
-  [[ "$health" == *'"key_source":"secret"'* ]] && ok "relay master key comes from the Fly secret" || echo "  WARNING: relay key_source is not \"secret\""
-  for page in /docs/tasks /docs/clients /setup.md /security; do
-    local code
-    code="$(curl -s -o /dev/null -w '%{http_code}' "$SITE_URL$page")"
-    [[ "$code" == "200" ]] && ok "$SITE_URL$page 200" || echo "  $SITE_URL$page answered $code"
-  done
+  node scripts/release-check.mjs verify
 }
 
 if [[ "${1:-}" == "--verify" ]]; then
@@ -97,6 +82,7 @@ if [[ "$(npm view "ctxfile@$core_version" version 2>/dev/null || true)" == "$cor
 elif confirm "Publish ctxfile@$core_version to npm?"; then
   (cd packages/core && npm publish --access public)
 fi
+node scripts/release-check.mjs require-core
 if [[ "$(npm view "@ctxfile/relay@$relay_version" version 2>/dev/null || true)" == "$relay_version" ]]; then
   ok "@ctxfile/relay@$relay_version is already on npm"
 elif confirm "Publish @ctxfile/relay@$relay_version to npm?"; then
@@ -104,7 +90,8 @@ elif confirm "Publish @ctxfile/relay@$relay_version to npm?"; then
 fi
 
 say "4. Relay: master key secret, then deploy"
-if flyctl secrets list -a "$FLY_APP" 2>/dev/null | grep -q CTXFILE_RELAY_MASTER_KEY; then
+names="$(flyctl secrets list -a "$FLY_APP")" || die "could not check Fly secrets"
+if grep -qw CTXFILE_RELAY_MASTER_KEY <<<"$names"; then
   ok "CTXFILE_RELAY_MASTER_KEY is set on $FLY_APP"
 else
   echo "  The new relay refuses to start without CTXFILE_RELAY_MASTER_KEY."
@@ -131,7 +118,11 @@ if confirm "Deploy the relay ($relay_version) to Fly?"; then
 fi
 
 say "5. Site and docs"
+if confirm "Deploy the first-party counters to Cloudflare Workers?"; then
+  npm run deploy -w @ctxfile/ping
+fi
 if confirm "Deploy apps/web/out to Cloudflare Pages ($PAGES_PROJECT, main)?"; then
+  RELEASE_TARGETS='{"ping":true}' node scripts/release-check.mjs verify
   npx wrangler pages deploy apps/web/out --project-name "$PAGES_PROJECT" --branch main
 fi
 

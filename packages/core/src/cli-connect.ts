@@ -25,8 +25,8 @@ Options:
   --force         Replace an existing, different "ctxfile" entry
 
 Clients: ${CLIENTS.map((c) => c.id).join(", ")}
-JSON configs are merged (only the "ctxfile" entry changes; the old file is kept as
-<file>.ctxfile-backup). Clients with their own "mcp add" command are driven through it.`;
+JSON configs are merged. Global backups use <file>.ctxfile-backup. Project backups
+go in ~/.ctxfile/client-backups. Other clients use their own "mcp add" command.`;
 
 interface ConnectFlags {
   ids: string[];
@@ -128,11 +128,25 @@ export async function runConnect(argv: string[]): Promise<void> {
     return;
   }
   let failed = 0;
+  let registered = 0;
   for (const spec of specs) {
     const result = connectClient(spec, ctx, { scope: flags.scope, dryRun: flags.dryRun, force: flags.force });
+    if (["added", "ran", "already"].includes(result.action)) registered += 1;
     if (result.action === "failed") failed += 1;
-    process.stdout.write(`${spec.name}: ${MARK[result.action]} (${result.scope})\n  ${result.detail.replace(/\n/g, "\n  ")}\n`);
+    process.stdout.write(`${spec.name}: ${flags.dryRun && result.action === "printed" ? "preview" : MARK[result.action]} (${result.scope})\n  ${result.detail.replace(/\n/g, "\n  ")}\n`);
   }
-  process.stdout.write(`\nLaunch: ${ctx.launch.why}\nRestart each client (or reload its MCP servers) to pick ctxfile up; the dashboard's Connected agents card shows it once it connects.\n`);
+  process.stdout.write(`\nLaunch: ${ctx.launch.why}\n`);
+  if (flags.dryRun) {
+    process.stdout.write("Preview only. Remove --dry-run to connect.\n");
+  } else if (registered !== specs.length) {
+    process.stdout.write("Finish the manual steps or resolve the issues above before trying a handoff.\n");
+  } else {
+    process.stdout.write([
+      "Restart the registered clients in the same project. Try these prompts:",
+      '  1. "Use ctxfile save_session to save our decisions and next step on thread First handoff."',
+      '  2. In a fresh chat: "Use ctxfile continue_thread to resume First handoff. What is next?"',
+      `Run ${ctx.launch.command === "npx" ? "npx -y ctxfile@latest" : "ctxfile"} ui to see which clients connected.\n`,
+    ].join("\n"));
+  }
   if (failed > 0) process.exitCode = 1;
 }

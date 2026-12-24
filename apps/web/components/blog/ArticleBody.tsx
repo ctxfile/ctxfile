@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import { LeadReplay } from "../LeadReplay";
 import { ContextPreview } from "../ContextPreview";
 import { SnapshotDemo } from "../SnapshotDemo";
 import { MemoryImportDemo } from "./MemoryImportDemo";
@@ -45,6 +46,7 @@ const DEMO_LINE = /^::demo:([a-z-]+)::$/;
 
 /** Embedded, interactive product demos a post can place with `::demo:name::`. */
 const DEMOS: Record<string, () => ReactNode> = {
+  "lead-switch": () => <LeadReplay />,
   "playbook-distill": () => <PlaybookDistillDemo />,
   "memory-import": () => <MemoryImportDemo />,
   snapshot: () => (

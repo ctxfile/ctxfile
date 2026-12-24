@@ -1,0 +1,8 @@
+These unmodified product icons identify third-party clients. The artwork and trademarks belong to their respective owners, are separate from ctxfile’s Apache 2.0 code license, and imply no affiliation or endorsement. Check provider usage terms before distribution.
+
+chatgpt.png   https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/favicon-180x180.9e0103ce69.png
+gemini.png   https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png
+grok.png   https://grok.com/images/android-chrome-192x192.png
+muse.svg   https://muse.ai/images/favicon/app-squiggle.svg
+claude.png   https://claude.com/icon.png
+cursor.png   https://cursor.com/marketing-static/icon-192x192-light.png

@@ -43,12 +43,7 @@ export default function IngestDocs() {
   return (
     <>
       <h1>Agent-assisted sessions</h1>
-      <p className="lede">
-        The session parsers reach into each tool&apos;s internal storage, and internals change.{" "}
-        <code>ingest_context</code> inverts the direction: the harness&apos;s own agent formats its session
-        against a published schema and pushes it in. The prompt is the adapter, which means every harness that
-        speaks MCP is supported, including ones that don&apos;t exist yet. Free core.
-      </p>
+      <p className="lede">Bring work from a tool without a session connector into an MCP thread. Ask the original agent to summarize its work, then review what it saves and check that the next client can retrieve it.</p>
 
       <h2>The fallback ladder</h2>
       <div className="table-scroll">

@@ -3,65 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { highlight, type Lang } from "@/components/Code";
 
-/* Simplified brand marks, nominative use only ("works with"). Sized 20x20. */
-
-function ClaudeMark() {
-  const rays = Array.from({ length: 8 }, (_, i) => i * 45);
-  return (
-    <svg viewBox="-8 -8 16 16" width="18" height="18" aria-hidden="true">
-      {rays.map((r) => (
-        <path key={r} d="M0 -6.4 L1.5 -1.5 L0 0 L-1.5 -1.5 Z" fill="#d97757" transform={`rotate(${r})`} />
-      ))}
-    </svg>
-  );
-}
-
-function CursorMark() {
-  return (
-    <svg viewBox="-8 -8 16 16" width="18" height="18" aria-hidden="true" stroke="currentColor" strokeWidth={1.1} fill="none">
-      <path d="M0 -6 L5.2 -3 V3 L0 6 L-5.2 3 V-3 Z" />
-      <path d="M-5.2 -3 L0 0 L5.2 -3 M0 0 V6" />
-    </svg>
-  );
-}
-
-function OpenAIMark() {
-  const arms = Array.from({ length: 6 }, (_, i) => i * 60);
-  return (
-    <svg viewBox="-8 -8 16 16" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={1.2}>
-      {arms.map((r) => (
-        <path key={r} d="M0 -6.2 A 6.2 6.2 0 0 1 5.37 -3.1 L 2.55 -1.47 A 2.95 2.95 0 0 0 0 -2.95 Z" transform={`rotate(${r})`} />
-      ))}
-    </svg>
-  );
-}
-
-function GeminiMark() {
-  return (
-    <svg viewBox="-8 -8 16 16" width="18" height="18" aria-hidden="true">
-      <defs>
-        <linearGradient id="cs-gem" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#4796e3" />
-          <stop offset="1" stopColor="#9177c7" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M0 -6.6 C 0.8 -2.2 2.2 -0.8 6.6 0 C 2.2 0.8 0.8 2.2 0 6.6 C -0.8 2.2 -2.2 0.8 -6.6 0 C -2.2 -0.8 -0.8 -2.2 0 -6.6 Z"
-        fill="url(#cs-gem)"
-      />
-    </svg>
-  );
-}
-
-function GrokMark() {
-  return (
-    <svg viewBox="-8 -8 16 16" width="18" height="18" aria-hidden="true" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" fill="none">
-      <path d="M3.6 -5.6 L-3.6 5.6" />
-      <path d="M-3.6 -5.6 L-0.6 -1.2" />
-      <path d="M3.6 5.6 L0.6 1.2" />
-    </svg>
-  );
-}
+import { ClientMark } from "./ClientMarks";
 
 function OpenCodeMark() {
   return (
@@ -149,7 +91,7 @@ const INSTALL: Step = {
 
 function connectStep(id: string): Step {
   return {
-    title: "Or let ctxfile write it",
+    title: "Or register automatically with ctxfile 0.7.0+",
     body: (
       <>
         Fills in this project&apos;s path, keeps a backup of the old file, and leaves every other server alone.
@@ -188,7 +130,7 @@ const CLIENTS: Client[] = [
   {
     id: "claude-code",
     name: "Claude Code",
-    mark: <ClaudeMark />,
+    mark: <ClientMark name="Claude" />,
     steps: [
       INSTALL,
       {
@@ -221,7 +163,7 @@ const CLIENTS: Client[] = [
   {
     id: "cursor",
     name: "Cursor",
-    mark: <CursorMark />,
+    mark: <ClientMark name="Cursor" />,
     steps: [
       INSTALL,
       { title: "Add it in one click", links: [{ label: "Add to Cursor", href: CURSOR_LINK }] },
@@ -272,7 +214,7 @@ const CLIENTS: Client[] = [
   {
     id: "codex",
     name: "Codex CLI",
-    mark: <OpenAIMark />,
+    mark: <ClientMark name="ChatGPT" />,
     steps: [
       INSTALL,
       {
@@ -291,7 +233,7 @@ const CLIENTS: Client[] = [
   {
     id: "gemini",
     name: "Gemini CLI",
-    mark: <GeminiMark />,
+    mark: <ClientMark name="Gemini" />,
     steps: [
       INSTALL,
       {
@@ -319,7 +261,7 @@ const CLIENTS: Client[] = [
   {
     id: "claude-desktop",
     name: "Claude Desktop",
-    mark: <ClaudeMark />,
+    mark: <ClientMark name="Claude" />,
     needsRoot: true,
     steps: [
       {
@@ -724,7 +666,7 @@ const CLIENTS: Client[] = [
   {
     id: "web",
     name: "ChatGPT / Claude.ai / Grok",
-    mark: <GrokMark />,
+    mark: <ClientMark name="Grok" />,
     steps: [
       {
         title: "Web and hosted apps connect through Sync",
@@ -770,7 +712,7 @@ export function ClientSetup() {
   const effectiveRoot = typedRoot || PLACEHOLDER_ROOT;
 
   return (
-    <div className="cs">
+    <div className="cs" id="manual">
       <div className="cs-tabs" role="tablist" aria-label="Choose your client">
         {CLIENTS.map((c) => (
           <button

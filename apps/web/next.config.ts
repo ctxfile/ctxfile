@@ -1,9 +1,12 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
+// Static hosts serve the dashboard's directory index. Next dev needs the file path.
 const nextConfig: NextConfig = {
-  // Fully static marketing + docs site — export to plain HTML/CSS/JS so it can
-  // be served from any static host (Cloudflare Pages). No server runtime.
-  output: "export",
+  ...(process.env.NODE_ENV === "development"
+    ? { rewrites: async () => [{ source: "/demo", destination: "/demo/index.html" }] }
+    : { output: "export" as const }),
+  outputFileTracingRoot: path.resolve(__dirname, "../.."),
   images: { unoptimized: true },
 };
 
