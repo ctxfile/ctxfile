@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readActivationCode } from "./activation-code.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
 import {
   buildExportEnvelope,
@@ -69,7 +70,7 @@ Usage: ctxfile [options]
        ctxfile tasks [list|show|post|approve|reject|cancel|approve-effect|deny-effect|freeze|off|on|status] [options]
        ctxfile vault create|join|recover|status|delete [options]
        ctxfile sync [options]
-       ctxfile activate <key> [--no-install]
+       ctxfile activate [<key>] [--no-install]
        ctxfile pro install|status
 
 Options:
@@ -83,8 +84,9 @@ serve options (Pro; the HTTP door: same tools over Streamable HTTP):
   --host <h>        Bind address (default: 127.0.0.1; non-loopback requires serve.tokens)
 
 activate / pro (the paid add-on, https://ctxfile.dev/pricing):
-  activate <key>    Store the activation code from your Pro email, then download and
-                    install Pro (--no-install only stores it)
+  activate          Ask for the activation code from your Pro email (hidden, or piped
+                    in), store it, then download and install Pro (--no-install only
+                    stores it). A <key> argument works too, but stays in shell history
   pro install       Download and install the latest Pro again (update or repair)
   pro status        Show the installed Pro version and whether it is active
 
@@ -249,8 +251,9 @@ function parseArgs(argv: string[]): CliArgs {
 }
 
 async function activate(argv: string[]): Promise<void> {
-  const key = argv.find((arg) => !arg.startsWith("--"));
-  if (!key) throw new Error("activate requires a license key argument");
+  const key =
+    argv.find((arg) => !arg.startsWith("--")) ??
+    (await readActivationCode({ input: process.stdin, output: process.stderr }));
   const { filePath, detail } = storeLicenseKey(key);
   console.error(`license stored at ${filePath} (${detail}); signature is verified when the server starts`);
   if (argv.includes("--no-install") || readActivatedCredential() === null) return;
@@ -265,7 +268,7 @@ async function activate(argv: string[]): Promise<void> {
 async function downloadPro(): Promise<void> {
   const credential = readActivatedCredential();
   if (credential === null) {
-    throw new Error("no subscription is activated on this machine; run the 'ctxfile activate' command from your Pro email first");
+    throw new Error("no subscription is activated on this machine; run 'ctxfile activate' and paste the code from your Pro email first");
   }
   console.error("ctxfile: downloading Pro...");
   const { version, dir } = await installPro(credential);

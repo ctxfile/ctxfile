@@ -134,3 +134,22 @@ it("uses same-origin first-party artwork for the five provider sign-ins", async 
     expect(row.querySelector("img")?.getAttribute("alt")).toBe("");
   }
 });
+
+it("shows a new Pro subscriber how to set up, and keeps the page out of search", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const { default: Welcome, metadata } = await import("../app/welcome/page");
+  render(<Welcome />);
+  expect(screen.getByRole("heading", { level: 1, name: "Thanks for subscribing" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Copy install command" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("npm install -g ctxfile@latest"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy activate command" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile activate"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy status command" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile pro status"));
+  expect(screen.getByRole("link", { name: "support@ctxfile.dev" }).getAttribute("href")).toBe(
+    "mailto:support@ctxfile.dev",
+  );
+  expect(metadata.robots).toEqual({ index: false });
+  expect(sitemap().map((entry) => entry.url)).not.toContain("https://ctxfile.dev/welcome");
+});

@@ -161,7 +161,7 @@ ctxfile tasks [show|post|approve|reject|cancel|approve-effect|deny-effect|freeze
                                            # cross-agent tasks: review and approve what agents left
 ctxfile vault create|join|status|delete    # encrypted Sync vault on a relay (passphrase via env)
 ctxfile sync                               # push/pull sessions + threads through the vault
-ctxfile activate <key> [--no-install]      # store your Pro activation code, then download and install Pro
+ctxfile activate [--no-install]            # ask for your Pro activation code (hidden), then download and install Pro
 ctxfile pro install|status                 # update or repair Pro; show the installed version
 ctxfile --version | --help
 ```

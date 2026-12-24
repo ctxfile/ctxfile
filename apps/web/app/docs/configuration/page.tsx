@@ -264,7 +264,7 @@ ctxfile ui                 # local dashboard on 127.0.0.1
 ctxfile export             # write .ctxfile/context.{json,md}
 ctxfile hooks install      # pre-commit export refresh
 ctxfile tasks              # tasks other agents left, waiting for you
-ctxfile activate <key>     # activate a Pro license
+ctxfile activate           # activate Pro; asks for your code
 ctxfile --version`}</code>
       </pre>
       <p>
