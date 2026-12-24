@@ -26,6 +26,7 @@ const pages = {
   "/docs/clients": "Choose which tools to connect",
   "/docs/cli": "ctxfile demo",
   "/pricing": "Local handoffs are free.",
+  "/welcome": "Thanks for subscribing",
   "/setup.md": "~/.ctxfile/client-backups",
   "/llms.txt": "ctxfile@latest demo",
   "/security": "Security overview",
