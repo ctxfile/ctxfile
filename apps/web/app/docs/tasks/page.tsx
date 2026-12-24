@@ -849,9 +849,9 @@ ctxfile tasks target rm <id>`}</code>
               </td>
               <td>
                 Tasks across your devices and in chat apps (ChatGPT, Claude.ai, Grok, Perplexity) through the
-                relay, and push wake-ups for Claude Code Routines and webhooks. Hosted at{" "}
-                <code>sync.ctxfile.dev</code>, or on a relay you run yourself. See{" "}
-                <Link href="/pricing#sync">pricing</Link>.
+                relay, and push wake-ups for Claude Code Routines and webhooks. On a relay you run
+                yourself today; the hosted service is on a{" "}
+                <Link href="/pricing#sync">waitlist</Link>.
               </td>
             </tr>
           </tbody>

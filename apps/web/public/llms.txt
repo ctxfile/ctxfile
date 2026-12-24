@@ -19,7 +19,7 @@ Key facts: install with `npm install -g ctxfile`; works with any MCP client (Cla
 - [Privacy](https://ctxfile.dev/docs/privacy): zero network by default, secret redaction, denied paths
 - [Security overview](https://ctxfile.dev/security): the CISO one-pager
 - [Make it automatic](https://ctxfile.dev/docs/automatic): the Behavior Layer, an installable skill (`ctxfile init`) that teaches an agent when to checkpoint; renders to a portable SKILL.md for Claude Code, OpenCode, OpenClaw, and Hermes, a Cursor rule, and GEMINI.md / AGENTS.md blocks
-- [Pricing](https://ctxfile.dev/pricing): Free (Apache-2.0), Pro $12/mo, Sync $6/mo, Team
+- [Pricing](https://ctxfile.dev/pricing): Free (Apache-2.0), Pro $12/mo; hosted Sync and Team on a waitlist (self-hosting the Sync relay is free)
 
 ## Supported clients (MCP server, `npm install -g ctxfile`)
 

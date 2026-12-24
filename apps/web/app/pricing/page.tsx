@@ -5,13 +5,17 @@ import { SpotlightGrid } from "@/components/SpotlightGrid";
 
 export const metadata: Metadata = {
   title: "Pricing: ctxfile",
-  description: "Free open-source core. Pro at $12/month, Sync at $6/month via Polar. Team tier for shared context.",
+  description: "Free open-source core. Pro at $12/month via Polar. Hosted Sync and Team are on a waitlist; the Sync relay is free to self-host.",
 };
 
-// Live Polar checkout link (all plans; buyer picks Pro, Sync, or Pro+Sync).
+// Live Polar checkout link. It lists whatever products are active in Polar, so
+// Sync and Pro+Sync must stay archived there while hosted Sync is a waitlist.
 // Polar (merchant of record) hosts checkout, receipts, and subscription
 // management. No auth on our side.
 const POLAR_CHECKOUT_URL = "https://buy.polar.sh/polar_cl_vEMwjSGXNDEtTjVU0T1qaTwK9cathT7x6cuHF3GMrzx";
+
+// Hosted Sync is not for sale until a purchase creates the buyer's vault.
+const SYNC_WAITLIST_MAILTO = "mailto:hello@ctxfile.dev?subject=ctxfile%20Sync%20waitlist";
 
 // The PRD §6.1 inquiry "form", zero-infrastructure edition: a mail template
 // carrying the three qualification questions straight to the founder.
@@ -34,7 +38,7 @@ export default function Pricing() {
           </h1>
           <p className="enter" style={{ animationDelay: "140ms" }}>
             Everything that snapshots and serves your context is Apache-2.0, forever. Pro adds the parts that make
-            agents feel hired instead of hourly. Sync carries the same context to your phone and every chat app.
+            agents feel hired instead of hourly. Sync, coming soon as a hosted service, carries the same context to your phone and every chat app.
           </p>
         </div>
 
@@ -85,7 +89,7 @@ export default function Pricing() {
           <div className="tier spot" data-tier="sync" id="sync">
             <h2 style={{ color: "var(--sync)" }}>Sync</h2>
             <p className="price">
-              $6 <small>/ month</small>
+              Soon <small>waitlist</small>
             </p>
             <ul>
               <li>Encrypted vault; your machine stays the source of truth</li>
@@ -95,10 +99,10 @@ export default function Pricing() {
               <li>Standard mode: ciphertext storage, zero plaintext persistence</li>
               <li>Strict mode: true end-to-end, your own devices only</li>
               <li>Revocable per-client tokens, every grant auditable</li>
-              <li>Bundle with Pro for $15/month</li>
+              <li>Available today if you self-host the relay, free</li>
             </ul>
-            <a className="tier-cta" href={POLAR_CHECKOUT_URL} rel="noopener">
-              Get Sync via Polar
+            <a className="tier-cta" href={SYNC_WAITLIST_MAILTO}>
+              Join the Sync waitlist
             </a>
           </div>
 

@@ -24,8 +24,9 @@ export default function SyncDocs() {
           client-side crypto (Argon2id, per-blob XChaCha20-Poly1305, opaque blob ids) and the sync engine
           (last-write-wins with tombstones) live in the open core; the relay itself ships in the repo as{" "}
           <code>@ctxfile/relay</code> with a Docker image, so you can run the whole roaming loop on your own
-          machine today. The hosted vault at <code>sync.ctxfile.dev</code> is that same relay, deployed; the
-          OAuth handshake hosted chat apps require is the one remaining deploy-time item.
+          machine today. The hosted service at <code>sync.ctxfile.dev</code> is that same relay, and it is not
+          open to new accounts yet: <Link href="/pricing#sync">join the waitlist</Link>. Creating vaults for
+          subscribers and the OAuth handshake that hosted chat apps require are still to come.
         </p>
       </div>
 
@@ -161,7 +162,7 @@ export default function SyncDocs() {
         Same engine, same nine tools, over HTTP. Loopback-only by default; binding beyond loopback requires
         bearer tokens (values live in env vars, never in the config file), and each MCP session is bound to
         the token that opened it. This is the same door the relay is built from. Pricing:{" "}
-        <Link href="/pricing#sync">Sync is $6/month, or $15 bundled with Pro</Link>.
+        <Link href="/pricing#sync">hosted Sync is on a waitlist, and self-hosting is free</Link>.
       </p>
 
       <h2>Run the whole loop yourself, today</h2>

@@ -466,12 +466,12 @@ export default function Home() {
             <Reveal delay={80}>
               <div className="horizon-cta">
                 <Link className="btn-ghost" href="/pricing#sync">
-                  Get Sync for knowledge work <Icon name="arrow" size={16} />
+                  See Sync for knowledge work <Icon name="arrow" size={16} />
                 </Link>
                 <span className="horizon-note">
                   Works today: the{" "}
                   <Link href="/docs/clients?tab=claude-desktop">Claude Desktop extension</Link> installs in
-                  one drag, no terminal. Sync brings it to your phone and every chat app you use.
+                  one drag, no terminal. Hosted Sync, coming soon, will bring it to your phone and every chat app you use.
                 </span>
               </div>
             </Reveal>
@@ -526,14 +526,14 @@ export default function Home() {
                 <div className="tier spot" data-tier="sync">
                   <h2 style={{ color: "var(--sync)" }}>Sync</h2>
                   <p className="price">
-                    $6 <small>/ month</small>
+                    Soon <small>waitlist</small>
                   </p>
                   <ul>
                     <li>Encrypted vault; your machine stays the source of truth</li>
                     <li>Phone, web, and chat apps: Claude, ChatGPT, Grok</li>
                     <li>Cross-provider threads everywhere</li>
                     <li>Standard or Strict encryption, your call</li>
-                    <li>Bundle with Pro for $15/month</li>
+                    <li>Self-host the relay today, free</li>
                   </ul>
                   <Link className="tier-cta" href="/pricing#sync">
                     See Sync
