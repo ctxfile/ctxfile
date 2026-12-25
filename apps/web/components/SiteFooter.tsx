@@ -8,7 +8,7 @@ const COLUMNS = [
     links: [
       { href: "/mac", label: macRelease() ? "Mac app" : "Mac preview" },
       { href: "/#features", label: "Features" },
-      { href: "/docs/pro", label: "Pro" },
+      { href: "/docs/pro", label: "Turn features on" },
       { href: "/pricing", label: "Pricing" },
       { href: "/security", label: "Security" },
       { href: "/changelog", label: "Changelog" },
@@ -35,7 +35,6 @@ const COLUMNS = [
       { href: "https://www.npmjs.com/package/ctxfile", label: "npm", external: true },
       { href: "/convention", label: "The .ctxfile convention" },
       { href: "/blog", label: "Field tests and guides" },
-      { href: "/docs/pro", label: "Offline licensing" },
     ],
   },
 ];

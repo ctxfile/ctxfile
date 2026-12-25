@@ -16,7 +16,7 @@ export default function McpSurface() {
       topic="list"
       summary={
         <>
-          Core 0.6.0 exposes six tools over stdio. Core 0.7.0 adds three task tools. To see what your installed copy supports, use <code>npx @modelcontextprotocol/inspector ctxfile</code>. Pro adds licensed tools and the local Streamable HTTP server.
+          Core 0.6.0 exposes six tools over stdio. Core 0.7.0 adds three task tools. To see what your installed copy supports, use <code>npx @modelcontextprotocol/inspector ctxfile</code>. Core 0.8.0 adds nine tools that work only on your computer, for memory, consult, playbooks and voice.
         </>
       }
     >
@@ -206,8 +206,8 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
         <code>[&quot;read:context&quot;]</code> and every write on that connection is refused with an
         explanation. A token with an explicit list keeps exactly that list across upgrades, so an existing{" "}
         <code>read:context</code>+<code>write:sessions</code> token does not gain task access. Sessions are
-        bound to the token that opened them. Pro tools do not appear on the HTTP surface; the remote surface is
-        exactly the nine core tools.
+        bound to the token that opened them. The HTTP surface is exactly the nine
+        core tools. Memory, consult, playbooks and voice stay on stdio.
       </p>
 
       <h2>The ContextObject</h2>
@@ -226,17 +226,17 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
                 "untracked": [], "ahead": 0, "behind": 0,
                 "commits": [...], "diffSummary": "..." },
   "notionPages": [],                    // opt-in connector
-  "sessions": [ ... ],                  // Pro session connectors + ingested digests
+  "sessions": [ ... ],                  // chats you turned on + ingested digests
   "memory": { "pending": 0, "global": [...], "project": [...] },
                                         // imported memory, full scope only
   "sessionSummary": null                // opt-in local Ollama summary
 }`}</code>
       </pre>
 
-      <h2>Pro tools</h2>
+      <h2>Tools that stay on your computer</h2>
       <p>
-        Registered only when a valid license is active, and each group only when its feature is licensed. Without
-        a license the core surface above is all a client sees.
+        Registered over stdio from 0.8.0, never over HTTP. A tool that still needs something says what to do next.
+        See <Link href="/docs/pro">Turn features on</Link>.
       </p>
       <div className="table-scroll" tabIndex={0}>
         <table>
@@ -275,6 +275,14 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
               </td>
             </tr>
             <tr>
+              <td>distill_playbook · list_playbooks · get_playbook · rm_playbook</td>
+              <td>playbooks</td>
+              <td>
+                Turn saved sessions into reusable prompts, then list, read or delete them. See{" "}
+                <Link href="/docs/playbooks">Playbooks</Link>.
+              </td>
+            </tr>
+            <tr>
               <td>transcribe_voice</td>
               <td>voice</td>
               <td>
@@ -285,15 +293,13 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
         </table>
       </div>
       <p>
-        Session digests are not a tool: the Pro session connectors contribute a <code>sessions</code> array to
-        the ContextObject itself. See <Link href="/docs/connectors">Connectors</Link> and{" "}
-        <Link href="/docs/pro">Pro</Link>.
+        Session digests are not a tool: the session connectors contribute a <code>sessions</code> array to
+        the ContextObject itself. See <Link href="/docs/connectors#sessions">Connectors</Link>.
       </p>
 
       <h2>Tool count and client caps</h2>
       <p>
-        Core exposes 9 tools, over stdio and HTTP alike. Pro adds its licensed tools on stdio only, so the HTTP
-        surface stays at 9. The Sync relay&apos;s <code>/mcp</code> serves 11: the same nine plus{" "}
+        Over stdio there are 18 tools: 9 core tools and 9 that stay on your computer. HTTP serves the 9 core tools. The Sync relay&apos;s <code>/mcp</code> serves 11: the same nine plus{" "}
         <code>search</code> and <code>fetch</code> for ChatGPT&apos;s data path (see{" "}
         <Link href="/docs/webchat">Web chatbots</Link>). Comfortably under every client&apos;s tool cap
         (Cursor&apos;s is 40), and small enough that schema tokens stay cheap.

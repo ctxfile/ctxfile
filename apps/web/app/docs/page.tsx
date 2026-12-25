@@ -17,7 +17,7 @@ export default function Quickstart() {
       topic="agents"
       summary={
         <>
-          Start a task in Claude Code and pick it up in Codex. The free MCP server gives both agents a shared project thread. You can also switch leads inside one conversation in the Mac preview.
+          Start a task in Claude Code and pick it up in Codex. The MCP server gives both agents a shared project thread. You can also switch leads inside one conversation in the Mac preview.
         </>
       }
     >
@@ -110,9 +110,10 @@ codex mcp add ctxfile -- npx -y ctxfile --root .`}</code></pre>
               <td>Prompt that injects the snapshot into the conversation.</td>
             </tr>
             <tr>
-              <td>remember · recall · forget · consult · transcribe_voice</td>
+              <td>remember · recall · forget · consult · distill_playbook · transcribe_voice</td>
               <td>
-                Pro tools, registered per licensed feature. See <Link href="/docs/mcp">MCP surface</Link>.
+                Memory, second opinions, playbooks and voice notes, on your computer only. See{" "}
+                <Link href="/docs/pro">Turn features on</Link>.
               </td>
             </tr>
           </tbody>

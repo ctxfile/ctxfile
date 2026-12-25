@@ -74,25 +74,26 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
               </td>
             </tr>
             <tr>
-              <td>Sessions (Pro)</td>
+              <td>Sessions</td>
               <td>
-                Session digests from every connected tool, grouped by day, with per-source filters and search.
+                Choose which tools&apos; chats ctxfile may read, then see their digests grouped by day, with per-source
+                filters and search.
                 Each shows source, turn count, and last activity.
               </td>
             </tr>
             <tr>
               <td>Memory</td>
               <td>
-                Free: <Link href="/docs/memory">imported memory</Link> by scope (global and this project), a
+                <Link href="/docs/memory">Imported memory</Link> by scope (global and this project), a
                 pending queue with approve and reject, and an Import sheet that copies the export prompt and takes a
-                pasted reply. Pro adds the encrypted memory entries below it, grouped by the agent that wrote them,
-                with provenance, search, and forget behind a confirmation.
+                pasted reply. Below it, the encrypted memory entries, grouped by the agent that wrote them, with
+                provenance, search, and forget behind a confirmation.
               </td>
             </tr>
             <tr>
               <td>Tasks</td>
               <td>
-                Free: the human side of <Link href="/docs/tasks">cross-agent tasks</Link> (key 9).
+                The human side of <Link href="/docs/tasks">cross-agent tasks</Link> (key 9).
                 &ldquo;Waiting on you&rdquo; holds agents&apos; proposals and the side effects they want to perform;
                 &ldquo;Open&rdquo; holds approved work; &ldquo;Finished&rdquo; is collapsed. Each card shows the title,
                 who it is from, who it is for, the thread, its state, and when it expires. Approving shows the task
@@ -106,14 +107,14 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
               </td>
             </tr>
             <tr>
-              <td>Playbooks (Pro)</td>
+              <td>Playbooks</td>
               <td>
                 Reusable prompts distilled from your sessions: filter, copy, expand, remove; placeholders like{" "}
                 <code>&lt;feature&gt;</code> are highlighted so you know what to fill in.
               </td>
             </tr>
             <tr>
-              <td>Consult (Pro)</td>
+              <td>Consult</td>
               <td>
                 Ask your configured providers a question; answers stream as Markdown in side-by-side columns,
                 with a Stop button and suggested questions to start from.
@@ -123,7 +124,7 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
               <td>Settings</td>
               <td>
                 The network gauge (how many remote opt-ins are enabled; 0 means fully local), resolved
-                configuration, connector status, license activation and feature flags, and the privacy
+                configuration, connector status, how each feature stands and what it needs next, and the privacy
                 defaults.
               </td>
             </tr>
@@ -173,12 +174,11 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
         </table>
       </div>
 
-      <h2>License activation</h2>
+      <h2>What a project&apos;s settings ask for</h2>
       <p>
-        Paste a Pro key into Settings → License to store it, then run <code>ctxfile pro install</code> in a
-        terminal to download Pro; <code>ctxfile activate</code> does both. After a restart the tier,
-        expiry, and per-feature flags appear here. See{" "}
-        <Link href="/docs/pro">Pro</Link>.
+        When <code>.ctxfile.json</code> names a model provider or a program, Settings and Consult list exactly
+        what the project wants, with an <strong>Allow for this project</strong> button. Nothing is sent or run
+        before you press it. See <Link href="/docs/pro#allow">Turn features on</Link>.
       </p>
 
       <h2>Behavior worth knowing</h2>

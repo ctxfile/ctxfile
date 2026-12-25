@@ -1,7 +1,7 @@
 {
   "name": "@ctxfile/relay",
   "version": "0.5.0",
-  "description": "The ctxfile relay: an always-on MCP endpoint over an encrypted vault. Hosted it is Sync; self-hosted it is the Team/Enterprise hub. Stores ciphertext, serves the ctxfile tools (context, threads, memory, tasks), wakes agents for approved tasks, issues grants, keeps an append-only audit log.",
+  "description": "The ctxfile relay: an always-on MCP endpoint over an encrypted vault. Self-hosted, for your own devices or a team. Stores ciphertext, serves the ctxfile tools (context, threads, memory, tasks), wakes agents for approved tasks, issues grants, keeps an append-only audit log.",
   "type": "module",
   "license": "Apache-2.0",
   "keywords": [

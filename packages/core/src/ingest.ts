@@ -8,7 +8,7 @@ import { truncateToTokens } from "./engine/tokens.js";
  * of ctxfile reverse-engineering a harness's storage, the client surface's
  * own agent formats its session per this published schema and calls
  * `ingest_context` (bulk/agent door) or `save_session` (conversational door).
- * The prompt is the adapter. Parsers stay the invisible default (Pro); ingest
+ * The prompt is the adapter. Parsers are automatic once the user turns them on; ingest
  * is the universal floor for every harness, including ones not written yet.
  *
  * Schema v2 adds threads (durable identities that outlive any one provider's
@@ -28,7 +28,7 @@ export const INGEST_SCHEMA_VERSION = "2";
     thread/handoff fields, so nothing published ever breaks. */
 const ACCEPTED_SCHEMA_VERSIONS = ["1", "2"] as const;
 
-/** Dev harnesses with automatic (Pro) parsers, plus hosted chat surfaces
+/** Dev harnesses with automatic parsers, plus hosted chat surfaces
     that reach ctxfile over HTTP. Any other client surface is "custom:<name>". */
 const KNOWN_HARNESSES = [
   "claude-code",

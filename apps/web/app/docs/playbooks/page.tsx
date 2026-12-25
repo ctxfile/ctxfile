@@ -4,24 +4,24 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Playbooks",
   description:
-    "Use ctxfile Pro to turn a successful session into a reusable prompt. Review it, then give another agent the same steps.",
+    "Turn a successful session into a reusable prompt. Review it, then give another agent the same steps.",
 };
 
 export default function PlaybooksPage() {
   return (
     <Guide
-      group="Pro & Sync"
+      group="Features"
       title="Turn sessions into playbooks"
       topic="list"
       summary={
         <>
-          With Pro, distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.
+          Distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.
         </>
       }
     >
       <p>
-        This is a <a href="/docs/pro">Pro</a> feature: it composes session capture, the encrypted store, and
-        multi-provider consult.
+        Playbooks need at least one model under <code>consult.providers</code>. See{" "}
+        <a href="/docs/pro#playbooks">Turn features on</a>.
       </p>
 
       <h2>How it works</h2>

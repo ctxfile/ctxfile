@@ -52,7 +52,7 @@ export default function MacPreview() {
             </div>
             <p className="license">
               {release ? release.tag : "Preview 0.3.0 · Public download pending"} · Apple silicon · macOS 14+.
-              No ctxfile Pro license required.
+              Free and open source.
             </p>
           </div>
           <div className="mac-window">

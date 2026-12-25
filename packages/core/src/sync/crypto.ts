@@ -7,9 +7,8 @@ import _sodium from "libsodium-wrappers-sumo";
  * ciphertext cannot be replayed into a different slot. The relay only ever
  * stores what this module outputs.
  *
- * This lives in the OPEN core deliberately (PRD §4.2: encryption is
- * architecture, not a tier): auditable client-side crypto is the trust story;
- * the paid part is the hosted vault, enforced server-side.
+ * Encryption happens on the client, in code anyone can audit; a relay never
+ * needs to be trusted with more than ciphertext.
  */
 
 let sodiumReady: Promise<typeof _sodium> | null = null;

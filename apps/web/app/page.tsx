@@ -33,7 +33,7 @@ const FAQ = [
   },
   {
     q: "Does ctxfile read my entire chat history?",
-    a: "You choose which summaries to save to an MCP thread. The ctxfile init command teaches supported clients when to suggest or save checkpoints. Pro adds connectors that read supported tools’ local session histories.",
+    a: "You choose which summaries to save to an MCP thread. The ctxfile init command teaches supported clients when to suggest or save checkpoints. ctxfile reads the local session histories of supported tools only after you turn that on for a project.",
   },
   {
     q: "What leaves my computer?",
@@ -237,27 +237,25 @@ export default function Home() {
         <section className="hairline" id="pricing">
           <div className="wrap split">
             <div>
-              <h2>Start for free.</h2>
+              <h2>Free. All of it.</h2>
               <p>
-                Use the core and dashboard without a ctxfile account. The Mac preview also works without Pro.
-                Model providers set their own usage limits and prices.
+                Every feature is open source and needs no ctxfile account. Model providers set their own usage limits and prices.
               </p>
               <Link className="btn-ghost" href="/pricing">
-                Compare plans <Icon name="arrow" />
+                See what is included <Icon name="arrow" />
               </Link>
             </div>
             <dl className="feature-index">
               <dt>
                 <Icon name="wave" />
-                <Link href="/docs/pro">Pro · $12/month</Link>
+                <Link href="/docs/pro">Turn features on</Link>
               </dt>
               <dd>
-                Read supported session histories automatically, consult several models and reuse prompts from
-                earlier work.
+                Read your chats in other tools, ask several models at once and reuse prompts from earlier work.
               </dd>
               <dt id="sync">
                 <Icon name="cloud-up" />
-                <Link href="/docs/sync">Hosted Sync · waitlist</Link>
+                <Link href="/docs/sync">Sync on your own relay</Link>
               </dt>
               <dd>
                 Carry threads between devices. Standard mode supports hosted chat apps. Strict mode keeps

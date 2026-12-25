@@ -496,8 +496,7 @@ async function requireRecoveryCode(): Promise<string> {
 
 /** The Sync vault client: create/join a vault on a relay, then `ctxfile sync`
     moves this project's sessions and threads through it, encrypted before
-    upload. Free to use against a self-hosted relay; the hosted vault at
-    sync.ctxfile.dev is the paid Sync tier, enforced server-side. */
+    upload. */
 async function runVault(argv: string[]): Promise<void> {
   const sub = argv[0];
   const args = parseArgs(argv.slice(1));

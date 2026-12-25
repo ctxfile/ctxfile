@@ -112,7 +112,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
   const { db, keyring, vault, actor, grant } = options;
   // Device tokens minted before tasks existed hold only read:context and
   // write:sessions; for them those imply the task scopes. Grants never get
-  // tasks (thread-scoped task grants are a Team-tier feature).
+  // tasks: there are no thread-scoped task grants.
   const allowed = (scope: string): boolean => {
     if (grant) {
       if (scope === "read:tasks" || scope === "write:tasks") return false;

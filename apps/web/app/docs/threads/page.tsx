@@ -120,8 +120,8 @@ session  { ..., thread_id, continues_from }   // an ingested digest`}</pre>
         for one thread. The recipient adds the ctxfile connector, redeems the grant, and their agent calls{" "}
         <code>continue_thread</code> on it. Grants respect redaction profiles, expire by default, and every
         redemption is audit-logged. Grants ship with the Sync relay (the second beat of this launch); the
-        provenance and token machinery they build on is already in the core you&apos;re reading about. Full
-        multi-user shared context stays the Team tier.
+        provenance and token machinery they build on is already in the core you&apos;re reading about. There is no
+        shared context for several users yet.
       </p>
 
       <h2>Seeing what you have</h2>

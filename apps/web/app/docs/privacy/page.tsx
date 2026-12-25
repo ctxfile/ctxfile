@@ -50,25 +50,16 @@ export default function Privacy() {
                 <code>ollama.summarize: true</code> in config
               </td>
               <td>
-                Your local Ollama endpoint (default <code>http://localhost:11434</code>)
+                Your local Ollama endpoint (default <code>http://localhost:11434</code>). An address on another
+                computer also needs <code>ctxfile allow</code>
               </td>
             </tr>
             <tr>
               <td>consult providers</td>
               <td>
-                <code>consult.providers</code> configured (Pro feature)
+                <code>consult.providers</code> configured, and your OK with <code>ctxfile allow</code>
               </td>
               <td>Only the providers you listed, using API keys from env vars you named</td>
-            </tr>
-            <tr>
-              <td>Pro subscription</td>
-              <td>
-                Activating a Pro subscription with <code>ctxfile activate</code>
-              </td>
-              <td>
-                Our license server, which receives your activation code when Pro is downloaded and when it renews
-                its license. npm&apos;s registry also serves Pro&apos;s open-source dependencies
-              </td>
             </tr>
             <tr>
               <td>telemetry ping</td>
@@ -114,10 +105,10 @@ export default function Privacy() {
         <a href="/convention">convention spec</a>.
       </p>
 
-      <h2>Pro memory encryption</h2>
+      <h2>Memory encryption</h2>
       <p>
-        Pro stores cross-session memory in its own
-        store under <code>~/.ctxfile/</code>. Memory content is encrypted with AES-256-GCM; the key lives
+        Agents&apos; cross-session memory and your playbooks have their own encrypted
+        stores under <code>~/.ctxfile/</code>. Their content is encrypted with AES-256-GCM; the key lives
         in your OS keychain, not on disk next to the data. Every entry records its provenance: which tool wrote
         it, when, and from what source.
       </p>
@@ -191,12 +182,12 @@ export default function Privacy() {
         no ping ever happens.
       </p>
 
-      <h2>Pro licensing</h2>
+      <h2>What you allow stays on this computer</h2>
       <p>
-        The free core never contacts a license server. Pro licenses are Ed25519-signed keys verified locally, and
-        an active subscription renews its license by sending your activation code to our license server when Pro
-        starts. Nothing about your projects is part of that request. See{" "}
-        <Link href="/docs/pro">Pro</Link>.
+        Reading your chats in other tools is off until you turn it on. Services and programs named in a
+        project&apos;s <code>.ctxfile.json</code> wait for your OK. Both answers are kept in{" "}
+        <code>~/.ctxfile/permissions.json</code>, so a project can&apos;t answer for you. There is no license
+        check and no account.
       </p>
     </Guide>
   );

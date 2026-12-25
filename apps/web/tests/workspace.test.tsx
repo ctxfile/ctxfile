@@ -94,14 +94,14 @@ it("indexes the preview, agent guides, and live test report", () => {
   }
 });
 
-it("does not call the Mac app open source while its repository is private", async () => {
+it("calls the Mac app what it is: a free, open-source preview", async () => {
   const { default: MacPreview, metadata } = await import("../app/mac/page");
   render(<MacPreview />);
   const main = screen.getByRole("main");
   expect(within(main).getByText("Mac preview", { exact: true })).toBeTruthy();
-  expect(main.textContent).not.toMatch(/open[- ]source/i);
+  expect(main.textContent).toMatch(/Free and open source/);
   expect(metadata.description).toContain("Mac preview");
-  expect(metadata.description).not.toMatch(/open[- ]source/i);
+  expect(main.textContent).not.toMatch(/\bPro\b/);
 });
 
 it("keeps an unpublished installer off the homepage and links a configured release to its exact tag", () => {
@@ -145,18 +145,16 @@ it("uses same-origin first-party artwork for the five provider sign-ins", async 
   }
 });
 
-it("shows a new Pro subscriber how to set up, and keeps the page out of search", async () => {
+it("helps someone who still arrives from the old checkout, and keeps the page out of search", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const { default: Welcome, metadata } = await import("../app/welcome/page");
   render(<Welcome />);
-  expect(screen.getByRole("heading", { level: 1, name: "Thanks for subscribing" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "You have everything" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Copy install command" }));
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("npm install -g ctxfile@latest"));
-  fireEvent.click(screen.getByRole("button", { name: "Copy activate command" }));
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile activate"));
-  fireEvent.click(screen.getByRole("button", { name: "Copy status command" }));
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile pro status"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy cleanup command" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile cleanup"));
   expect(screen.getByRole("link", { name: "support@ctxfile.dev" }).getAttribute("href")).toBe(
     "mailto:support@ctxfile.dev",
   );

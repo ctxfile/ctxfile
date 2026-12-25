@@ -142,24 +142,25 @@ export default function Configuration() {
             <tr>
               <td>ollama.summarize</td>
               <td>false</td>
-              <td>Opt-in switch for the local summarizer.</td>
+              <td>Opt-in switch for the summarizer. A model on another computer also needs <code>ctxfile allow</code>.</td>
             </tr>
             <tr>
               <td>consult.providers</td>
               <td>[]</td>
               <td>
-                Providers for the Pro consult tool. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
+                Providers for <code>consult</code> and playbooks. They wait for <code>ctxfile allow</code> unless they run on
+                this computer without a key. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
                 <code>openai-compatible</code> | <code>openrouter</code> | <code>ollama</code>), <code>model</code>,{" "}
                 <code>baseUrl</code>, <code>apiKeyEnv</code>: the <em>name</em> of the env var holding the key,
                 never the key itself. The <code>openrouter</code> type defaults <code>baseUrl</code> to
                 OpenRouter&apos;s API and <code>apiKeyEnv</code> to <code>OPENROUTER_API_KEY</code>, so one key
-                unlocks hundreds of models; just pick a <code>model</code> slug.
+                reaches hundreds of models; just pick a <code>model</code> slug.
               </td>
             </tr>
             <tr>
               <td>voice.whisperPath</td>
               <td>None</td>
-              <td>Path to your whisper.cpp binary (Pro voice notes).</td>
+              <td>Name or path of your whisper.cpp program for voice notes. A program inside the project is never run.</td>
             </tr>
             <tr>
               <td>voice.modelPath</td>
@@ -214,7 +215,7 @@ export default function Configuration() {
               <td>serve.port / serve.host</td>
               <td>4949 / 127.0.0.1</td>
               <td>
-                Where <code>ctxfile serve</code> (Pro) listens. Binding beyond loopback requires{" "}
+                Where <code>ctxfile serve</code> listens. Binding beyond loopback requires{" "}
                 <code>serve.tokens</code>.
               </td>
             </tr>
@@ -272,7 +273,8 @@ ctxfile ui                 # local dashboard on 127.0.0.1
 ctxfile export             # write .ctxfile/context.{json,md}
 ctxfile hooks install      # pre-commit export refresh
 ctxfile tasks              # tasks other agents left, waiting for you
-ctxfile activate           # activate Pro; asks for your code
+ctxfile sessions on        # let it read your chats in other tools
+ctxfile allow              # say yes to services and programs named here
 ctxfile --version`}</code>
       </pre>
       <p>

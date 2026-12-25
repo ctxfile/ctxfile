@@ -1,8 +1,9 @@
-# Fly.io deployment for the hosted relay (sync.ctxfile.dev). The Dockerfile
+# Fly.io deployment of the relay at sync.ctxfile.dev; change the app name to
+# run your own. The Dockerfile
 # needs the REPO ROOT as its build context (it COPYs packages/core), so deploy
 # from the repo root with an explicit context and Dockerfile path:
 #   fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile
-# Prereqs (FOUNDER-ACTIONS §2.1): fly app + volume, then
+# Prereqs: fly app + volume, then
 #   fly secrets set CTXFILE_RELAY_ORG=org-ctxfile
 #   fly secrets set CTXFILE_RELAY_MASTER_KEY="$(openssl rand -base64 32)" -a ctxfile-relay
 # The master key wraps every Standard vault's data key. As a Fly secret it
@@ -15,8 +16,8 @@
 #   fly ssh console -a ctxfile-relay -C "node /app/packages/relay/dist/cli.js keyring retire-file"
 # Rotating later: set the new key, put the old one in
 # CTXFILE_RELAY_MASTER_KEY_PREVIOUS, run 'keyring rewrap', then drop PREVIOUS.
-# Registration is closed here in [env] AND belongs in secrets: hosted vaults are
-# provisioned by the Sync subscription flow, never open signup.
+# Registration is closed in [env]. Set it to "open" only while you create your
+# own vaults, so nobody else can.
 
 app = "ctxfile-relay"
 primary_region = "iad"

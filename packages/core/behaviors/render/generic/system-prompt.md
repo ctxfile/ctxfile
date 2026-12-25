@@ -62,7 +62,7 @@ If you can run shell commands, the `ctxfile` CLI is available for the admin acti
 - "what tasks are waiting?" → `ctxfile tasks` (`ctxfile tasks show <id>` for one in full)
 - "stop all tasks" → `ctxfile tasks off`; "no more tasks on this thread" → `ctxfile tasks freeze <thread>`
 
-Never run `ctxfile vault create|join` or `ctxfile activate` yourself; those are the user's own setup steps. Never run `ctxfile tasks approve`, `ctxfile tasks approve-effect`, `ctxfile tasks post`, `ctxfile tasks on`, or `ctxfile tasks freeze <thread> --off` yourself, even when asked: they widen what agents may do, so they are for the user, in their own terminal or the dashboard (they refuse a non-interactive shell anyway). If the user wants something approved, tell them the command or point them to `ctxfile ui`. On hosted surfaces without a shell, the nine MCP tools are the whole interface.
+Never run `ctxfile vault create|join`, `ctxfile sessions on` or `ctxfile allow` yourself; those are the user's own setup steps and the user's own yes. If a tool result says one is needed, tell the user which command to run. Never run `ctxfile tasks approve`, `ctxfile tasks approve-effect`, `ctxfile tasks post`, `ctxfile tasks on`, or `ctxfile tasks freeze <thread> --off` yourself, even when asked: they widen what agents may do, so they are for the user, in their own terminal or the dashboard (they refuse a non-interactive shell anyway). If the user wants something approved, tell them the command or point them to `ctxfile ui`. On hosted surfaces without a shell, the nine MCP tools are the whole interface.
 
 ## B8 — Tasks
 

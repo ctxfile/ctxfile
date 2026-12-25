@@ -4,7 +4,7 @@
   "display_name": "ctxfile",
   "version": "0.7.3",
   "description": "Save and resume coding sessions across Claude Code, Codex and Cursor with a local MCP server.",
-  "long_description": "ctxfile assembles a structured snapshot of a project \u2014 plan documents, key files (gitignore-aware, secret-redacted, token-budgeted), git state, and optionally Notion pages and a local Ollama summary \u2014 and serves it over stdio as MCP resources (context://current, context://plan, context://git), the get_context, save_session, continue_thread, list_threads, ingest_context, ingest_memory, post_task, list_tasks and update_task tools (cross-tool threads, imported memory, and tasks agents leave for each other, which you approve), and a load-context prompt. Nothing leaves your machine by default.",
+  "long_description": "ctxfile assembles a structured snapshot of a project \u2014 plan documents, key files (gitignore-aware, secret-redacted, token-budgeted), git state, and optionally Notion pages and a local Ollama summary \u2014 and serves it over stdio as MCP resources (context://current, context://plan, context://git), the get_context, save_session, continue_thread, list_threads, ingest_context, ingest_memory, post_task, list_tasks and update_task tools (cross-tool threads, imported memory, and tasks agents leave for each other, which you approve), tools that stay on your computer for encrypted memory, consult, playbooks and voice notes, and a load-context prompt. Nothing leaves your machine by default.",
   "author": {
     "name": "ctxfile"
   },

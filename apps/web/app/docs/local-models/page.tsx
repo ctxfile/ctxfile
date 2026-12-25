@@ -49,7 +49,7 @@ export default function LocalModelsPage() {
         runs the 4B and 8B classes comfortably; 32GB handles 12B and up.
       </p>
 
-      <h2>Local session summaries (free core)</h2>
+      <h2>Local session summaries</h2>
       <p>In your project&apos;s <code>.ctxfile.json</code>:</p>
       <pre>
         <code>{`{
@@ -63,7 +63,7 @@ export default function LocalModelsPage() {
         connector skips quietly; nothing breaks.
       </p>
 
-      <h2>Local consult (Pro)</h2>
+      <h2>Local consult</h2>
       <p>Ask a second opinion from a local model, from inside any agent:</p>
       <pre>
         <code>{`{

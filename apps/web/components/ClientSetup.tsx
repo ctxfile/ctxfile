@@ -656,7 +656,7 @@ const CLIENTS: Client[] = [
         title: "Your aider history still travels",
         body: (
           <>
-            Pro&apos;s session connectors read aider&apos;s history file, so work done in aider shows up in{" "}
+            After <code>ctxfile sessions on aider</code>, ctxfile reads aider&apos;s history file, so work done in aider shows up in{" "}
             <code>get_context</code> everywhere else.
           </>
         ),

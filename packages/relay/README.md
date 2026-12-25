@@ -1,6 +1,6 @@
 # @ctxfile/relay
 
-The ctxfile relay: an always-on MCP endpoint over an encrypted vault. **Hosted, it is the Sync tier** (`sync.ctxfile.dev`). **Self-hosted, the same build is the Team/Enterprise hub.** One image, every SKU.
+The ctxfile relay: an always-on MCP endpoint over an encrypted vault. You run it yourself, for your own devices or for a team. One image, every feature, free under Apache-2.0.
 
 The relay is open source on purpose: it is the component that momentarily holds plaintext in Standard mode, so it is the component you must be able to audit. See [ctxfile.dev/security](https://ctxfile.dev/security).
 
@@ -12,7 +12,7 @@ The relay is open source on purpose: it is the component that momentarily holds 
 - **Cross-agent tasks:** on Standard vaults, ChatGPT, Claude.ai, Grok, and Perplexity can post and pick up [tasks](https://ctxfile.dev/docs/tasks) through `/mcp`. Tasks an agent posts are proposals; the user approves on their own device, and the approval (signed with that device's Ed25519 approval key) syncs back. Strict vaults refuse task tools. Handoff grants do not get task tools yet. Task blobs are compare-and-set: a `PUT` with `If-Match: "<version>"` or `If-None-Match: *` that no longer matches the stored version gets `409`, so two devices never both win a claim.
 - **Push:** the relay wakes an agent the moment a task is approved for it. Targets are registered from a device (`ctxfile tasks target add --kind webhook|claude-code-routine ...`). Events `task.assigned` and `task.effect_decided`; the payload carries a summary (task id, thread, title, assignee, poster), never the task text. Webhooks are signed per [Standard Webhooks](https://www.standardwebhooks.com) (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>`), retried after 1 min, 5 min, 30 min, 2 h, and 12 h, then marked failed. HTTPS only; private and link-local addresses are refused after DNS lookup; 5 s timeout; 64 KB response cap. Push fires only for a task whose approval signature verifies against an approval key the vault's devices enrolled (`ctxfile sync` enrolls it); a proposal never wakes anything.
 - **Handoff grants:** thread-scoped, read-only (or read+ingest), expiring, revocable bearer tokens — "take over my project while I'm out", enforced server-side.
-- **Federation (Enterprise):** org identities (Ed25519), signed org-to-org grants, invite-only trusted-peer redemption, pull-model thread exchange between two hubs. No central server in the data path.
+- **Federation:** org identities (Ed25519), signed org-to-org grants, invite-only trusted-peer redemption, pull-model thread exchange between two hubs. No central server in the data path.
 - **Append-only audit:** every vault event, blob push, MCP call, grant issue/redeem/denial, with actor and org attribution. `audit export` emits JSONL for your SIEM.
 
 ## Run
@@ -23,7 +23,7 @@ node dist/cli.js start --data-dir ~/ctxfile-relay      # or: ctxfile-relay start
 
 All state (SQLite, org identity) lives in the data dir: one folder to volume-mount, one folder to back up. The master key that wraps Standard vaults' data keys and push-target secrets comes from `CTXFILE_RELAY_MASTER_KEY` (32 bytes, base64 or hex; generate with `ctxfile-relay keyring new` or `openssl rand -base64 32`) when set; keep it in your platform's secret store so it is never on the volume or in its snapshots. Without it, the relay creates `relay-master.key` in the data dir (fine for a home server; back it up, and know a copy of the folder opens everything). `CTXFILE_RELAY_REQUIRE_SECRET_KEY=1` refuses to start without the secret (the hosted relay sets it). Rotation: set the new key, put the old one in `CTXFILE_RELAY_MASTER_KEY_PREVIOUS` (comma-separated), run `ctxfile-relay keyring rewrap`, then drop it; moving off a key file is `keyring rewrap` then `keyring retire-file`. `keyring status` shows which key every stored wrap depends on (ids and counts only). Defaults: `127.0.0.1:5959`, registration open (self-host mode). Environment: `CTXFILE_RELAY_DATA`, `CTXFILE_RELAY_HOST`, `CTXFILE_RELAY_PORT`, `CTXFILE_RELAY_ORG`, `CTXFILE_RELAY_REGISTRATION` (`closed` for hosted deployments where the subscription flow provisions vaults), `CTXFILE_RELAY_PUBLIC_URL`. Self-hosted only, both off by default: `CTXFILE_RELAY_PUSH_ALLOW_HTTP=1` lets push reach `http://` targets and `CTXFILE_RELAY_PUSH_ALLOW_PRIVATE=1` lets it reach private and loopback addresses (for a hub and its webhook receiver on one LAN). Never set them on a public relay.
 
-Docker (build from the repo root; this is the Team hub artifact):
+Docker (build from the repo root; the same image serves one person or a team):
 
 ```bash
 docker build -f packages/relay/Dockerfile -t ctxfile-relay .
@@ -57,8 +57,4 @@ Tokens are stored as SHA-256 hashes and carry scopes (`read:context`, `write:ses
 
 ## Security model, in one paragraph
 
-Clients encrypt before upload; the relay stores ciphertext under opaque ids; Standard-mode serving unwraps a per-vault data key through the `KeyProvider` seam (a master key from a platform secret on the hosted relay, or a key file when self-hosted; a cloud or customer KMS for BYOK plugs into the same two-method interface but is not built yet), decrypts in memory (cached per vault for at most a minute, invalidated by any write, never written to disk), and discards; Strict mode never enrolls a key at all; no plaintext is ever written to logs (log lines carry ids and counts only); grants are least-privilege by default (single thread, read-only, 7-day expiry); federation is invite-only by exchanged org identity and every redemption or denial is an audit row. Production deployments terminate TLS in front (Fly edge, Caddy, nginx); hub-to-hub mTLS is on the deploy checklist.
-
-## Boundary note (for the repo split)
-
-The data path in this package (crypto, blob storage, vault serving) is Apache-2.0 and stays open — it is the trust story. The planned multi-org/team management layer (org member administration, policy workflows, SSO glue, managed-hub tooling) is the commercial module and will live in the private repo, plugging in the way `@ctxfile/pro` plugs into the core. What exists here today, including grants, federation primitives, and audit, is open.
+Clients encrypt before upload; the relay stores ciphertext under opaque ids; Standard-mode serving unwraps a per-vault data key through the `KeyProvider` seam (a master key from a platform secret, or a key file; a cloud or customer KMS for BYOK plugs into the same two-method interface but is not built yet), decrypts in memory (cached per vault for at most a minute, invalidated by any write, never written to disk), and discards; Strict mode never enrolls a key at all; no plaintext is ever written to logs (log lines carry ids and counts only); grants are least-privilege by default (single thread, read-only, 7-day expiry); federation is invite-only by exchanged org identity and every redemption or denial is an audit row. Production deployments terminate TLS in front (Fly edge, Caddy, nginx); hub-to-hub mTLS is on the deploy checklist.

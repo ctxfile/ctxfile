@@ -20,7 +20,6 @@ function siteActions(events, supported = []) {
     setupCopies: total("setup-copied"),
     savePromptCopies: supported.includes("prompt-copied") ? total("prompt-copied:save") : null,
     resumePromptCopies: supported.includes("prompt-copied") ? total("prompt-copied:resume") : null,
-    checkoutClicks: total("pricing-cta"),
     setupByPair: Object.fromEntries(Object.entries(events).filter(([key]) => isPair(key))),
   };
 }

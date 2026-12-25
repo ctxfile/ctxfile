@@ -655,7 +655,7 @@ ctxfile tasks status                       # on or off, and counts`}</code>
               <td>
                 Pull: the inbox line, or <code>list_tasks</code> at session start (behavior B8)
               </td>
-              <td>Nothing: free, local</td>
+              <td>Nothing: local</td>
             </tr>
             <tr>
               <td>Claude Code Routines</td>
@@ -827,17 +827,16 @@ ctxfile tasks target rm <id>`}</code>
       <p>
         On Standard vaults, the relay&apos;s <code>/mcp</code> serves the same three task tools, so ChatGPT,
         Claude.ai, Grok, and Perplexity can post and pick up tasks. Strict vaults refuse task tools, because the
-        relay holds no key. Thread-scoped handoff grants do not get task tools yet; that comes with the Team
-        tier.
+        relay holds no key. Thread-scoped handoff grants do not get task tools.
       </p>
 
-      <h2>Free and Sync</h2>
+      <h2>On one computer and across devices</h2>
       <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
-              <th>Free core</th>
-              <th>Sync</th>
+              <th>One computer</th>
+              <th>With Sync</th>
             </tr>
           </thead>
           <tbody>
@@ -849,9 +848,8 @@ ctxfile tasks target rm <id>`}</code>
               </td>
               <td>
                 Tasks across your devices and in chat apps (ChatGPT, Claude.ai, Grok, Perplexity) through the
-                relay, and push wake-ups for Claude Code Routines and webhooks. On a relay you run
-                yourself today; the hosted service is on a{" "}
-                <Link href="/pricing#sync">waitlist</Link>.
+                relay, and push wake-ups for Claude Code Routines and webhooks. This needs{" "}
+                <Link href="/docs/sync">a relay you run yourself</Link>.
               </td>
             </tr>
           </tbody>

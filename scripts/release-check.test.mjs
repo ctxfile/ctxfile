@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { preflight, verify, core, relay } from "./release-check.mjs";
+import { leaks, violations } from "./check-public-safe.mjs";
+import { pages, preflight, verify, core, relay } from "./release-check.mjs";
 
 test("preflight reports all missing credentials for selected services without revealing values", () => {
   const missing = preflight({ npm: true, site: true, registry: true, relay: false }, { CLOUDFLARE_API_TOKEN: "private" });
@@ -43,4 +45,44 @@ test("network errors fail checks without leaking details", async () => {
 test("site deployments require a receiver that accepts both new event names", async () => {
   const errors = await verify({ ping: true }, async () => Response.json({ events: ["demo-copied"] }));
   assert.deepEqual(errors, ["ping worker"]);
+});
+
+test("every page the release looks at still says what the release looks for", () => {
+  const site = new URL("../apps/web/", import.meta.url);
+  const text = ["app", "components", "data", "public"].flatMap(folder =>
+    readdirSync(new URL(folder + "/", site), { recursive: true })
+      .filter(file => /\.(tsx?|md|txt)$/.test(file))
+      .map(file => readFileSync(new URL(folder + "/" + file, site), "utf8"))).join("\n");
+  assert.deepEqual(Object.entries(pages).filter(([, marker]) => !text.includes(marker)), []);
+});
+
+test("a site that still sells something does not pass", async () => {
+  const everything = Object.values(pages).join(" ");
+  const site = extra => async url => url.includes("npmjs") ? Response.json({ version: core })
+    : url.includes("healthz") ? Response.json({ events: ["demo-copied", "prompt-copied"] })
+    : new Response(everything + (new URL(url).pathname === "/pricing" ? extra : ""));
+  assert.deepEqual(await verify({ site: true }, site("")), []);
+  for (const offer of ["https://buy.polar.sh/x", "https://polar.sh/checkout/x", '"price":"12"', "Get Pro via Polar"]) {
+    assert.deepEqual(await verify({ site: true }, site(offer)), ["ctxfile.dev/pricing"], offer);
+  }
+});
+
+test("the publish guard refuses private files and lets the program through", () => {
+  for (const file of ["packages/pro/src/index.ts", "FOUNDER-ACTIONS.md", "docs/TESTING.md", ".env", "dist/.env.production",
+    "signing/app.p12", "keys/release.txt", "certs/dev.pem", "build/ctxfile.mobileprovision", "android/upload.keystore",
+    "android/release.jks", "fulfillment/worker.ts", "billing/customers.csv", "dist/license-issuer.js", "scripts/issue-license.mjs"]) {
+    assert.equal(violations([file]).length, 1, file);
+  }
+  assert.deepEqual(violations(["dist/cli.js", "dist/index.d.ts", "ui-dist/assets/keyboard.js", "LICENSE", "README.md",
+    "package.json", "behaviors/canonical.md", "ui-dist/THIRD-PARTY-LICENSES.txt"]), []);
+});
+
+test("the publish guard reads the files too: no secrets, no paths of the person who built them, no shop", () => {
+  const fake = parts => parts.join("");
+  for (const text of [fake(["-----BEGIN ", "PRIVATE KEY-----\nMIIE"]), fake(["sk-ant-", "api03-", "a".repeat(40)]), fake(["gh", "p_", "a1B2".repeat(9)]),
+    fake(["npm", "_", "a1B2".repeat(9)]), fake(["AK", "IA", "ABCDEFGHIJKLMNOP"]), "sources: /Users/someone/projects/ctxfile/src/a.ts",
+    "/home/someone/ctxfile/a.ts", "C:\\\\Users\\\\someone\\\\ctxfile", "https://buy.polar.sh/x", "https://ctxfile-fulfillment.fly.dev/pro/download"]) {
+    assert.equal(leaks(text).length, 1, text);
+  }
+  assert.deepEqual(leaks("const KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/; // sk-..., ghp_..., /Users/me, /Users/you/app"), []);
 });

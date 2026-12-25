@@ -3,114 +3,119 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "What does ctxfile Pro add? Sessions, memory, consult, playbooks",
+  title: "Turn on sessions, memory, consult, playbooks and voice",
   description:
-    "Add session connectors, encrypted memory, multi-model consult, playbooks and voice to the free local workspace.",
+    "Everything that used to be ctxfile Pro is free and built in. See what each feature needs before it works.",
 };
 
-export default function Pro() {
+export default function TurnFeaturesOn() {
   return (
     <Guide
-      group="Pro & Sync"
-      title="Get started with Pro"
+      group="Features"
+      title="Turn features on"
       topic="spark"
       summary={
         <>
-          Pro is a separate extension for session connectors, encrypted memory, consult, playbooks and voice. The local MCP server, project threads and Mac workspace do not require Pro. Provider access and API charges are separate.
+          Everything that used to be Pro is part of ctxfile now, free and open source. Nothing reads your chats,
+          sends your project or runs a program from a project&apos;s settings before you say so.
         </>
       }
     >
-      <h2>What Pro adds</h2>
-      <h3>Session connectors</h3>
+      <h2>See what is ready</h2>
       <p>
-        Digests of your recent sessions from eight tools (Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI,
-        Aider, OpenClaw, and Hermes Agent) flow into the snapshot automatically, so a fresh agent picks up
-        where the previous one left off, even when that was a different tool entirely. Best-effort, read-only,
-        reads a copy; see <Link href="/docs/connectors">Connectors</Link> for exactly what each one reads.
+        Open <code>ctxfile ui</code> and look at Settings. Under Features, each one says whether it is ready,
+        off, needs setup or needs your OK, and what to do next.
       </p>
+
+      <h2>Session history</h2>
       <p>
-        You can also ask a compatible agent to save a summary with <code>ingest_context</code>. This{" "}
-        <Link href="/docs/ingest">manual workflow</Link> is available in the free server.
+        ctxfile can read the chats you had about a project in Claude Code, Cursor, Codex, OpenCode, Gemini CLI,
+        Aider, OpenClaw and Hermes, so the next agent knows where the last one stopped. It is off until you turn
+        it on:
       </p>
-      <h3>Encrypted memory</h3>
+      <pre>
+        <code>{`ctxfile sessions                       # which tools it may read here
+ctxfile sessions on                    # all of them, for this project
+ctxfile sessions on codex cursor       # only these
+ctxfile sessions off --everywhere      # stop, for every project without its own choice`}</code>
+      </pre>
       <p>
-        Cross-session memory your agents can write to and recall from, exposed as the <code>remember</code>,{" "}
-        <code>recall</code>, and <code>forget</code> MCP tools. Content is AES-256-GCM encrypted at rest under{" "}
-        <code>~/.ctxfile/</code>, the key lives in your OS keychain, and every entry carries provenance: what
-        wrote it, when, from what source. The dashboard&apos;s Memory view lists and deletes entries.
+        The Sessions page in the dashboard does the same. Only chats about this project are read, secrets are
+        removed, and the originals are never changed. <Link href="/docs/connectors#sessions">Connectors</Link>{" "}
+        lists what is read for each tool. You can also ask an agent to{" "}
+        <Link href="/docs/ingest">save its own summary</Link>.
       </p>
-      <h3>Playbooks</h3>
+
+      <h2>Encrypted memory</h2>
       <p>
-        Reusable prompts <em>distilled by an AI from your own sessions</em>: ask any agent to{" "}
-        <code>distill_playbook</code> from a thread and the method you already proved becomes a prompt you
-        can run anywhere, stored encrypted with provenance and served as native MCP prompts. See{" "}
-        <Link href="/docs/playbooks">Playbooks</Link>.
+        Your agents can use <code>remember</code>, <code>recall</code> and <code>forget</code> right away.
+        Entries are encrypted with AES-256-GCM under <code>~/.ctxfile/</code>, and the key is in your system
+        keychain. Your computer may ask once whether ctxfile may use it. The Memory page lists every entry, says
+        which agent wrote it, and deletes it when you ask.
       </p>
-      <h3>Multi-provider consult</h3>
+
+      <h2 id="allow">Say yes to a project&apos;s settings</h2>
       <p>
-        The <code>consult</code> tool asks the same question to several models at once (Anthropic, OpenRouter,
-        any OpenAI-compatible endpoint, or local Ollama) over your live project context, and streams their
-        answers side by side. Providers come from your <code>consult.providers</code> config; API keys are read
-        from env vars you name, never stored.
+        A project&apos;s <code>.ctxfile.json</code> can name model providers and a program for voice notes. A
+        project you cloned could name anything, so ctxfile shows you exactly what it asks for and waits:
       </p>
+      <pre>
+        <code>ctxfile allow</code>
+      </pre>
       <p>
-        The fastest way to a real multi-model panel is <strong>OpenRouter</strong>: one key, hundreds of models.
-        List several <code>openrouter</code> entries with different model slugs and consult diffs them all:
+        Your answer is kept on your computer, never in the project, and ctxfile asks again when those settings
+        change. Models on this computer that need no key work without it.
+      </p>
+
+      <h2>Consult</h2>
+      <p>
+        <code>consult</code> asks several models the same question about your project and shows the answers side
+        by side. List them in <code>.ctxfile.json</code>. Keys are read from the environment variables you name
+        and never stored. With OpenRouter, one key reaches many models:
       </p>
       <pre>
         <code>{`"consult": {
   "providers": [
     { "type": "openrouter", "model": "anthropic/claude-sonnet-5" },
     { "type": "openrouter", "model": "openai/gpt-5.2" },
-    { "type": "openrouter", "model": "google/gemini-2.5-pro" }
+    { "type": "ollama", "model": "qwen3:8b" }
   ]
 }`}</code>
       </pre>
       <p>
-        Export <code>OPENROUTER_API_KEY</code> in your shell and that is the whole setup. A local{" "}
-        <code>ollama</code> entry alongside keeps a fully on-machine voice in the panel.
-      </p>
-      <h3>Voice notes</h3>
-      <p>
-        The <code>transcribe_voice</code> tool runs whisper.cpp entirely on your machine, with a vocabulary
-        built from your repo. Say the function name, get the function name, not a phonetic guess.
-      </p>
-      <p>
-        The exact tool registrations, feature gating, and schemas are on{" "}
-        <Link href="/docs/mcp">MCP surface</Link>.
+        Set <code>OPENROUTER_API_KEY</code> in your shell, then run <code>ctxfile allow</code>. The providers
+        bill you for what you use. The <code>ollama</code> entry stays on your computer.
       </p>
 
-      <h2 id="install">Install Pro</h2>
+      <h2>Playbooks</h2>
       <p>
-        After checkout you get an email with your activation code. On each machine (Node.js 20 or newer):
-      </p>
-      <pre>
-        <code>{`npm install -g ctxfile@latest
-ctxfile activate`}</code>
-      </pre>
-      <p>
-        Paste the code when <code>activate</code> asks for it. It stays hidden and out of your shell history.
-        The command then stores the code, downloads Pro, checks that ctxfile signed it, and installs it with
-        npm into <code>~/.ctxfile/pro</code>. Restart your AI tools and the Pro tools appear.{" "}
-        <code>ctxfile pro install</code> fetches the latest version later, and <code>ctxfile pro status</code>{" "}
-        shows what you have.
+        <code>distill_playbook</code> turns saved sessions into a prompt you can use again. It asks the models
+        listed for consult. See <Link href="/docs/playbooks">Playbooks</Link>.
       </p>
 
-      <h2>Licensing</h2>
+      <h2>Voice notes</h2>
       <p>
-        Your license is an Ed25519-signed key, verified locally against a public key embedded in Pro. While your
-        subscription is active, Pro renews it by sending your activation code to our license server when it
-        starts. That and downloading Pro are the only times it contacts us, and{" "}
-        <strong>your code, files, and context are never sent</strong>. Offline, Pro keeps working on the last
-        license, with a 14-day grace period after it expires.
+        <code>transcribe_voice</code> turns a recording into text on your computer and knows the names in your
+        code. Install whisper.cpp, download one of its models, then set <code>voice.modelPath</code> and run{" "}
+        <code>ctxfile allow</code>. ctxfile never runs a program that comes with the project.
       </p>
 
-      <h2>Purchase and billing</h2>
-      <p>
-        Checkout, receipts, and cancellation are handled by Polar as merchant of record. Cancel any time from
-        Polar&apos;s customer portal; your data stays on your machine because it never left. See{" "}
-        <Link href="/pricing">Pricing</Link>.
-      </p>
+      <h2>If you had Pro</h2>
+      <ul>
+        <li>Update ctxfile. You need no code and no license, and there is nothing to install next to it.</li>
+        <li>Your memory and playbooks open as before, with the same key.</li>
+        <li>
+          Session history was on by default in Pro. Now you choose, so run <code>ctxfile sessions on</code> once.
+          Projects with model providers or a voice program need <code>ctxfile allow</code>.
+        </li>
+        <li>
+          <code>ctxfile cleanup</code> lists the old license files, and <code>--yes</code> removes them.
+        </li>
+        <li>
+          Cancel a running subscription from the customer portal linked in your receipt, or write to{" "}
+          <a href="mailto:support@ctxfile.dev">support@ctxfile.dev</a>.
+        </li>
+      </ul>
     </Guide>
   );
 }

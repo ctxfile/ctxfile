@@ -5,7 +5,7 @@ import type { RelayDb } from "./store.js";
 import { unwrapDataKey } from "./vault-view.js";
 
 /**
- * The redeeming side of federation (Enterprise PRD §4.1, pull model): hub B
+ * The redeeming side of federation (pull model): hub B
  * presents a grant signed by hub A's org, proves it holds the audience org's
  * key, receives the granted thread's payloads, and stores them into its own
  * vault re-encrypted under its own key with the ORIGINAL clocks, so LWW stays
@@ -57,8 +57,8 @@ export async function redeemFederatedGrant(options: RedeemOptions): Promise<{ th
   let imported = 0;
   for (const payload of result.payloads) {
     // A grant is one thread and its sessions; memory and tasks (and task
-    // freezes) are never federated, even if a peer sends them (cross-org
-    // tasks are a Team-tier feature, not a side effect of a read grant).
+    // freezes) are never federated, even if a peer sends them (a read
+    // grant must not turn into cross-org tasks as a side effect).
     if (payload.kind !== "thread" && payload.kind !== "session") continue;
     const naturalId =
       payload.kind === "thread" ? `thread:${payload.title.toLowerCase()}` : `session:${payload.harness}:${payload.session_id}`;

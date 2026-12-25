@@ -24,7 +24,7 @@ import { TaskStore } from "./task-store.js";
  * one provider's chat history. Provenance columns are first-class:
  * reported_by, door, harness, timestamps, revision count, and a capped
  * history of superseded summaries. This is the same machinery the Sync relay
- * and the Team tier's shared writable context replicate later.
+ * replicates.
  */
 
 const HISTORY_CAP = 5;
@@ -272,7 +272,7 @@ export class IngestStore {
     addColumn("door", "door TEXT NOT NULL DEFAULT 'ingest_context'");
     // Sync (LWW + tombstones): deletions are markers, so they propagate.
     addColumn("deleted", "deleted INTEGER NOT NULL DEFAULT 0");
-    // RESERVED (Enterprise PRD §9.1): org attribution for federation. Inert
+    // RESERVED: org attribution for federation. Inert
     // until org identity ships; reserving it now keeps that migration a no-op.
     addColumn("org_id", "org_id TEXT");
     // Behavior layer: auto vs manual checkpoint provenance.

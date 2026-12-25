@@ -1,4 +1,4 @@
-# The ctxfile relay / self-hosted Team & Enterprise hub. One image, every SKU.
+# The self-hosted ctxfile relay. One image, every feature.
 # Build from the REPO ROOT (the relay depends on the workspace core package):
 #   docker build -f packages/relay/Dockerfile -t ctxfile-relay .
 # Run with the data dir on a volume (SQLite, keyring master key, org identity):

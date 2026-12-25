@@ -474,7 +474,7 @@ export function createServerForRuntime(
   );
 
   // Agent-assisted session ingest: the power/agent door. Same schema family
-  // as save_session, enveloped for harness-driven bulk ingest. Free core; the
+  // as save_session, enveloped for harness-driven bulk ingest. The
   // universal fallback for harnesses without (or with broken) parsers.
   server.registerTool(
     "ingest_context",

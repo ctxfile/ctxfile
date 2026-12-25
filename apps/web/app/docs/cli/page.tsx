@@ -16,7 +16,7 @@ export default function Cli() {
       topic="terminal"
       summary={
         <>
-          Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, the demo 0.7.2, and the activation prompt 0.7.3. The Mac app bundles its own copy.
+          Run <code>ctxfile --version</code> before following this reference. The default command starts the stdio MCP server. Guided setup and task commands require 0.7.0 or later, and the demo 0.7.2. The <code>sessions</code>, <code>allow</code> and <code>cleanup</code> commands require 0.8.0. The Mac app bundles its own copy.
         </>
       }
     >
@@ -60,7 +60,7 @@ ctxfile resume            # re-enable`}</code>
         auto-capture.
       </p>
 
-      <h2>ctxfile serve (Pro)</h2>
+      <h2>ctxfile serve</h2>
       <pre>
         <code>ctxfile serve [--port &lt;n&gt;] [--host &lt;h&gt;] [--root &lt;dir&gt;] [--config &lt;path&gt;]</code>
       </pre>
@@ -95,7 +95,8 @@ ctxfile resume            # re-enable`}</code>
         bound to the bearer token that opened it. Tokens are named env vars with{" "}
         <code>read:context</code>, <code>write:sessions</code>, <code>read:tasks</code>, and{" "}
         <code>write:tasks</code> scopes; without tokens the server is loopback-only and
-        DNS-rebinding-protected. Pro tools stay on stdio. See{" "}
+        DNS-rebinding-protected. Your chats in other tools, encrypted memory, consult, playbooks and voice stay on
+        stdio. See{" "}
         <Link href="/docs/sync">Sync &amp; roaming</Link> for the config shape and where this door leads.
       </p>
 
@@ -262,18 +263,33 @@ ctxfile tasks target list | rm <id> | test <id>`}</code>
         <Link href="/docs/tasks#push">Push</Link>.
       </p>
 
-      <h2>ctxfile activate</h2>
+      <h2>ctxfile sessions</h2>
       <pre>
-        <code>{`ctxfile activate [<key>] [--no-install]
-ctxfile pro install|status`}</code>
+        <code>{`ctxfile sessions                     # which tools ctxfile may read, for this project
+ctxfile sessions on [<tool>...]      # read their chats from now on; no tool means all
+ctxfile sessions off [<tool>...]     # stop reading them
+                                     # --everywhere sets it for every project without its own choice`}</code>
       </pre>
       <p>
-        <code>activate</code> asks for the activation code from your Pro email without showing it, stores it
-        under <code>~/.ctxfile/</code>, then downloads Pro and installs it into <code>~/.ctxfile/pro</code>. The download is refused unless ctxfile
-        signed it. <code>--no-install</code> only stores the code. In a script, pipe the code in; passing it as{" "}
-        <code>&lt;key&gt;</code> also works but leaves it in your shell history. <code>pro install</code> updates or repairs
-        Pro, and <code>pro status</code> shows the installed version. See{" "}
-        <Link href="/docs/pro#install">Install Pro</Link>.
+        The tools are <code>claude-code</code>, <code>cursor</code>, <code>codex</code>, <code>opencode</code>,{" "}
+        <code>gemini</code>, <code>aider</code>, <code>openclaw</code> and <code>hermes</code>. All are off until
+        you turn them on. <code>on</code> asks you to confirm.
+      </p>
+
+      <h2>ctxfile allow</h2>
+      <p>
+        Shows which services and programs this project&apos;s <code>.ctxfile.json</code> names and asks for your
+        OK. <code>consult</code>, <code>distill_playbook</code>, <code>transcribe_voice</code> and summaries by a
+        model on another computer wait for it. See{" "}
+        <Link href="/docs/pro#allow">Say yes to a project&apos;s settings</Link>.
+      </p>
+
+      <h2>ctxfile cleanup</h2>
+      <p>
+        Lists the license and add-on files an earlier Pro installation left in <code>~/.ctxfile/</code>.{" "}
+        <code>--yes</code> removes them. Your memory, playbooks, keys and vault are never touched. The former{" "}
+        <code>ctxfile activate</code> and <code>ctxfile pro</code> commands only explain that nothing needs
+        activating, and will be removed in a later release.
       </p>
 
       <h2>Global flags</h2>

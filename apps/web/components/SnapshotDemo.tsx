@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * not a mock of an imaginary one.
  */
 
-type RowState = "idle" | "running" | "ok" | "skipped" | "locked";
+type RowState = "idle" | "running" | "ok" | "skipped";
 
 interface Row {
   name: string;
@@ -28,8 +28,8 @@ const IDLE_ROWS: Row[] = [
   { name: "ollama-summary", state: "idle", detail: "", ms: "" },
   {
     name: "sessions",
-    state: "locked",
-    detail: "claude code · cursor digests",
+    state: "idle",
+    detail: "",
     ms: "",
   },
 ];
@@ -77,6 +77,10 @@ const SCRIPT: ScriptStep[] = [
         ),
         ms: "947ms",
       }),
+  },
+  {
+    at: 1210,
+    apply: (rows) => setRow(rows, "sessions", { state: "ok", detail: "claude code · cursor · 5 chats", ms: "88ms" }),
   },
   {
     at: 1300,
@@ -159,13 +163,7 @@ export function SnapshotDemo() {
             <span className="row-light" aria-hidden="true" />
             <span className="row-name">{row.name}</span>
             <span className="row-detail">
-              {row.state === "locked" ? (
-                <>
-                  {row.detail} <span className="pro-chip">PRO</span>
-                </>
-              ) : (
-                row.detail
-              )}
+              {row.detail}
             </span>
             <span className="row-ms">{row.ms}</span>
           </div>

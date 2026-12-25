@@ -4,7 +4,7 @@ import path from "node:path";
 import { canonicalJson as jcs } from "ctxfile";
 
 /**
- * Org identity (Enterprise PRD §4.1): every hub carries an org_id and an
+ * Org identity: every hub carries an org_id and an
  * Ed25519 keypair. Federation grants are signed by the issuing org and
  * redeemed only by orgs whose public keys this hub explicitly trusts —
  * invite-only federation, by exchanged identity, no discovery.

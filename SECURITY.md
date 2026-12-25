@@ -2,15 +2,17 @@
 
 ## Threat model
 
-ctxfile reads sensitive codebases and feeds them to LLM clients. The three risks we design against:
+ctxfile reads sensitive codebases and feeds them to LLM clients. The four risks we design against:
 
-1. **Exfiltration of code/secrets.** Mitigations: zero network calls in the default path; Notion and Ollama are explicit opt-ins; denied-path rules (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.netrc`, credential files, keystores) are never read; symlinks are never followed out of the configured root; a redaction pass scrubs known secret formats (AWS keys, GitHub/Notion/Slack tokens, `sk-` API keys, private-key blocks, JWTs, quoted `password=`/`api_key=` assignments) from every file, git commit message/diff, Notion page/title, and stored memory entry before it enters a snapshot. Telemetry is **opt-in only** (default off): when explicitly enabled it sends an anonymous weekly ping of a random install UUID, version, and OS platform name — never code, paths, or content.
+1. **Exfiltration of code/secrets.** Mitigations: zero network calls in the default path; Notion, Ollama and model providers for `consult` are explicit opt-ins; your chats in other AI tools are read only after `ctxfile sessions on`, and only those about the project; denied-path rules (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.netrc`, credential files, keystores) are never read; symlinks are never followed out of the configured root; a redaction pass scrubs known secret formats (AWS keys, GitHub/Notion/Slack tokens, `sk-` API keys, private-key blocks, JWTs, quoted `password=`/`api_key=` assignments) from every file, git commit message/diff, Notion page/title, and stored memory entry before it enters a snapshot. Cross-session memory and playbooks are encrypted at rest with a key in the OS keychain. Telemetry is **opt-in only** (default off): when explicitly enabled it sends an anonymous weekly ping of a random install UUID, version, and OS platform name — never code, paths, or content.
 2. **Prompt injection via context payloads.** A file or Notion page can contain "ignore previous instructions…". ctxfile labels snapshot content as untrusted data in the `get_context` tool description and the `load-context` prompt, but it cannot control what a downstream agent does. Treat snapshots as data, not instructions, and review what your agent executes.
-3. **Mis-scoped file access.** The server reads only inside the single configured `--root` directory, honors `.gitignore` plus configured excludes, and is strictly read-only everywhere (filesystem, git, Notion).
+3. **Mis-scoped file access.** The server reads only inside the single configured `--root` directory, honors `.gitignore` plus configured excludes, and is strictly read-only over your files, git and Notion. Session connectors read the known history folders of the tools you turned on, and nothing else.
+4. **A project that acts through its own settings.** `.ctxfile.json` can name model providers, a remote Ollama server and a transcription program. None is contacted or run before the user says yes with `ctxfile allow` or in the dashboard. The answer is stored outside the project, covers exactly the settings shown, and is asked again when they change. A program inside the project is never run.
 
 Known limitations:
 
 - Redaction is pattern-based and cannot catch every secret format. Do not point ctxfile at directories containing material you would not paste into your LLM client.
+- `ctxfile allow` and `ctxfile sessions on` are for the user. A program with your full shell can do anything you can, including editing `~/.ctxfile`.
 - The `.mcpb` bundle includes a platform-specific native SQLite module; verify the published SHA-256 before installing.
 
 ## Supported versions

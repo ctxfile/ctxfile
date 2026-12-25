@@ -48,10 +48,10 @@ ctxfile connect --print cursor   # just show the config and one-click link`}</pr
         <pre>{`Set up ctxfile for me by following https://ctxfile.dev/setup.md`}</pre>
       </div>
 
-      <h2>Use session history with Pro</h2>
+      <h2>Use session history</h2>
       <p>
-        Registering the server gets every client the same tools. Pro&apos;s session connectors additionally read
-        each agent&apos;s own session history (Claude Code, Cursor, Codex, OpenCode, Gemini, Aider, OpenClaw,
+        Registering the server gets every client the same tools. After <code>ctxfile sessions on</code>, the
+        session connectors also read each agent&apos;s own session history (Claude Code, Cursor, Codex, OpenCode, Gemini, Aider, OpenClaw,
         Hermes), so work done in one client shows up in <code>get_context</code> in all the others.
       </p>
 

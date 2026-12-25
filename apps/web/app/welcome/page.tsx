@@ -6,11 +6,11 @@ import { Reading } from "@/components/Reading";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteNav } from "@/components/SiteNav";
 
-// Polar's checkout sends buyers here (the checkout link's Success URL). It is
-// not in the sitemap: only someone who just subscribed has a use for it.
+// The former checkout sent buyers here, and old emails still link to it. It is
+// not in the sitemap: nobody else has a use for it.
 export const metadata: Metadata = {
-  title: "Set up ctxfile Pro",
-  description: "Install ctxfile, activate Pro with the code from your email, and check that it worked.",
+  title: "Set up ctxfile",
+  description: "ctxfile is free now, with every former Pro feature built in. Install it and check what an earlier Pro installation left behind.",
   robots: { index: false },
 };
 
@@ -20,31 +20,29 @@ export default function Welcome() {
       <SiteNav />
 
       <main className="wrap">
-        <PageIntro label="ctxfile Pro" title="Thanks for subscribing" topic="check">
-          Your activation code is on its way by email from licenses@send.ctxfile.dev. Set Pro up once on each machine.
+        <PageIntro label="Set up" title="You have everything" topic="check">
+          ctxfile is free, and all former Pro features are built in. You don&apos;t need the code from your email.
         </PageIntro>
         <Reading>
           <h2>1. Install ctxfile</h2>
-          <p>You need Node.js 20 or newer.</p>
+          <p>You need Node.js 20 or newer, or 22 on Windows.</p>
           <CopyCommand command="npm install -g ctxfile@latest" />
-          <h2>2. Activate Pro</h2>
-          <CopyCommand command="ctxfile activate" label="Copy activate command" />
+          <p>Restart your AI tools afterwards.</p>
+          <h2>2. Turn on what you want</h2>
           <p>
-            Paste the code from your email when it asks. The code stays hidden while ctxfile saves it, then
-            downloads and installs Pro.
+            Memory works right away. Session history, consult, playbooks and voice notes each need one step. See{" "}
+            <Link href="/docs/pro">Turn features on</Link>.
           </p>
-          <h2>3. Check that it worked</h2>
-          <CopyCommand command="ctxfile pro status" label="Copy status command" />
-          <p>It should say that Pro is installed and active. Restart your AI tools to start using it.</p>
-          <h2>Keep your code private</h2>
+          <h2>3. Look at what Pro left behind</h2>
+          <CopyCommand command="ctxfile cleanup" label="Copy cleanup command" />
           <p>
-            Anyone who has the code can use Pro on your subscription. It gives no access to your payment details,
-            your files or your context.
+            It lists the old license files and removes them only with <code>--yes</code>. Your memory, playbooks
+            and vault are never touched.
           </p>
-          <h2>No email yet?</h2>
+          <h2>Your subscription</h2>
           <p>
-            Check your spam folder, then write to <a href="mailto:support@ctxfile.dev">support@ctxfile.dev</a> from
-            the address you used at checkout. See <Link href="/docs/pro">the Pro guide</Link> for what is included.
+            Cancel from the customer portal linked in your receipt, or write to{" "}
+            <a href="mailto:support@ctxfile.dev">support@ctxfile.dev</a> from the address you used.
           </p>
         </Reading>
       </main>

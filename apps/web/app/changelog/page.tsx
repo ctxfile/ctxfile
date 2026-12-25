@@ -20,6 +20,43 @@ export default function Changelog() {
 
         <div className="log-list">
           <article className="log-entry">
+            <span className="log-date">Next release</span>
+            <div className="log-body">
+              <span className="log-tag">v0.8.0</span>
+              <h2>Everything is free and open source</h2>
+              <p>
+                The paid version is gone. Session history, encrypted memory, consult, playbooks and voice notes
+                are part of ctxfile, under Apache-2.0. The Mac and phone apps moved into the same repository.
+              </p>
+              <ul>
+                <li>
+                  ctxfile reads your chats in other tools only after <code>ctxfile sessions on</code>. If you had
+                  Pro, run it once.
+                </li>
+                <li>
+                  <code>ctxfile allow</code> shows which model providers and programs a project&apos;s settings
+                  name. Nothing is sent or run before you say yes.
+                </li>
+                <li>
+                  Your memory and playbooks open as before. <code>ctxfile cleanup</code> lists the old license
+                  files, and <code>--yes</code> removes them.
+                </li>
+                <li>
+                  <code>ctxfile activate</code> and <code>ctxfile pro</code> now only explain this, and will be
+                  removed in a later release.
+                </li>
+                <li>
+                  Breaking for programs that import ctxfile: <code>loadProModule</code>,{" "}
+                  <code>inspectLicenseKey</code> and the <code>ProModule</code> types are gone from the package.
+                </li>
+              </ul>
+              <p>
+                Entries below describe each release as it was then, including the former paid version.
+              </p>
+            </div>
+          </article>
+
+          <article className="log-entry">
             <span className="log-date">2026-12-24</span>
             <div className="log-body">
               <span className="log-tag">v0.7.3</span>

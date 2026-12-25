@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default function SyncDocs() {
   return (
     <Guide
-      group="Pro & Sync"
+      group="Features"
       title="Sync across devices"
       topic="switch"
       summary={
@@ -21,9 +21,8 @@ export default function SyncDocs() {
     >
       <div className="callout">
         <p>
-          Hosted Sync at <code>sync.ctxfile.dev</code> is not open to new accounts yet:{" "}
-          <Link href="/pricing#sync">join the waitlist</Link>. Everything below works today on a relay you run
-          yourself, free.
+          Sync works on a relay you run yourself, and everything below describes that. The relay at{" "}
+          <code>sync.ctxfile.dev</code> is not open to new accounts.
         </p>
       </div>
       <h2>Share a checkpoint across devices</h2>
@@ -119,7 +118,7 @@ export default function SyncDocs() {
         see <Link href="/docs/mcp">MCP surface</Link>.
       </p>
 
-      <h2>The local HTTP door today (Pro)</h2>
+      <h2>The local HTTP door</h2>
       <pre>{`ctxfile serve --port 4949            # Streamable HTTP on 127.0.0.1
 # .ctxfile.json
 {
@@ -134,8 +133,7 @@ export default function SyncDocs() {
       <p>
         Same engine, same nine tools, over HTTP. Loopback-only by default; binding beyond loopback requires
         bearer tokens (values live in env vars, never in the config file), and each MCP session is bound to
-        the token that opened it. This is the same door the relay is built from. Pricing:{" "}
-        <Link href="/pricing#sync">hosted Sync is on a waitlist, and self-hosting is free</Link>.
+        the token that opened it. This is the same door the relay is built from.
       </p>
 
       <h2>Run the whole loop yourself, today</h2>
@@ -189,7 +187,7 @@ ctxfile-relay keyring status   # which key each stored wrap depends on`}</pre>
           <strong>Chat apps.</strong> On Standard vaults the relay&apos;s <code>/mcp</code> serves{" "}
           <code>post_task</code>, <code>list_tasks</code>, and <code>update_task</code>, so ChatGPT, Claude.ai,
           Grok, and Perplexity can post and pick up tasks. Strict vaults refuse them, since the relay holds no
-          key. Thread-scoped handoff grants do not get task tools yet (Team tier, later).
+          key. Thread-scoped handoff grants do not get task tools.
         </li>
         <li>
           <strong>Approver keys.</strong> Approvals are signed on your device with its approval key.{" "}
@@ -221,7 +219,7 @@ ctxfile-relay keyring status   # which key each stored wrap depends on`}</pre>
 
       <h2>What never changes</h2>
       <ul>
-        <li>Free and Pro make zero network calls by default; Sync is opt-in and loudly labeled.</li>
+        <li>ctxfile makes zero network calls by default; Sync is opt-in and loudly labeled.</li>
         <li>Sync pushes respect the same redaction profiles as everything else.</li>
         <li>Everything served carries provenance labels; ingested content stays quarantined as untrusted data.</li>
         <li>Your machine remains the source of truth; the vault is a replica, not a home.</li>

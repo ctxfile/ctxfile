@@ -112,11 +112,9 @@ ctxfile export --stdout > /tmp/context.json   # hand to anything`}</code>
 
       <h2>What export deliberately is not</h2>
       <p>
-        A static artifact, not a connection: no scoped queries, no memory recall, no live updates. Interactive
-        remote access (an MCP endpoint you can point cloud agents at) is planned as{" "}
-        <code>ctxfile serve</code>; its token configuration shape is already reserved in{" "}
-        <Link href="/docs/configuration">configuration</Link> but no listener ships yet. Roadmap-wise, the
-        always-on multi-machine answer is the self-hosted Team hub. See <Link href="/pricing">Pricing</Link>.
+        A static artifact, not a connection: no scoped queries, no memory recall, no live updates. For an
+        MCP endpoint that other programs can reach, use <Link href="/docs/cli">ctxfile serve</Link>. For agents on
+        other machines, run <Link href="/docs/sync">your own relay</Link>.
       </p>
     </Guide>
   );

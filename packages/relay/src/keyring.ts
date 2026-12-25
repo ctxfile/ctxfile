@@ -3,10 +3,10 @@ import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "
 import path from "node:path";
 
 /**
- * The relay's key-wrapping seam (§3 of the sync plan, §4.1 BYOK of the
- * Enterprise PRD). Standard-mode vaults enroll their data key here, and push
- * targets keep their webhook secrets and routine tokens here; the relay
- * stores only the wraps and unwraps in memory for the lifetime of a request.
+ * The relay's key-wrapping seam (bring your own key). Standard-mode vaults
+ * enroll their data key here, and push targets keep their webhook secrets and
+ * routine tokens here; the relay stores only the wraps and unwraps in memory
+ * for the lifetime of a request.
  *
  * KeyProvider is deliberately the entire key-management surface we need: a
  * cloud-KMS or customer-KMS provider (BYOK) implements these same two methods

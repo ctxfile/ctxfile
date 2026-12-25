@@ -69,9 +69,9 @@ const DOCS_NAV: DocGroup[] = [
     ],
   },
   {
-    title: "Pro & Sync",
+    title: "Features",
     links: [
-      { href: "/docs/pro", label: "Pro" },
+      { href: "/docs/pro", label: "Turn features on", terms: "pro sessions memory consult voice allow" },
       { href: "/docs/playbooks", label: "Playbooks" },
       { href: "/docs/sync", label: "Sync & roaming" },
     ],

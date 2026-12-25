@@ -43,7 +43,7 @@ test("authorized report separates first-party actions from installs and handles 
   assert.equal(result.site.setupCopies, 21);
   assert.equal(Object.keys(result.site.setupByPair).length, 2);
   assert.equal(result.site.resumePromptCopies, 4);
-  assert.equal(result.site.checkoutClicks, 1);
+  assert.ok(!("checkoutClicks" in result.site), "nothing is sold any more");
   assert.ok(!JSON.stringify(result).includes("private"));
 });
 
