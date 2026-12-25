@@ -1,0 +1,492 @@
+import AppKit
+import OSLog
+import SwiftUI
+
+enum Screen: Equatable {
+    case workspace
+    case web(Agent)
+    case connections, context, dashboard, projects, memory, voice
+}
+enum Panel: Identifiable {
+    case review, turn, pull, coding
+    case settings(Agent)
+    case desktop(Agent)
+    case handoff(Agent)
+    case reply(Agent)
+    case project
+    case connection(Agent)
+    var id: String { String(describing: self) }
+}
+struct CoreThread: Identifiable, Codable, Equatable, Sendable {
+    let id: Int
+    let title: String
+}
+
+struct Connection: Codable {
+    let model: String
+    let key: String
+    var endpoint: String?
+
+    static func validated(agent: Agent, model: String, key: String, endpoint: String?, previous: Connection?) throws
+        -> Connection
+    {
+        let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = value.isEmpty && previous?.endpoint == endpoint ? previous?.key ?? "" : value
+        if agent == .custom {
+            guard let endpoint, let url = URL(string: endpoint), let host = url.host, !host.isEmpty,
+                url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+                url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host))
+            else { throw WorkspaceFailure.invalid }
+        } else if endpoint != nil || secret.isEmpty {
+            throw WorkspaceFailure.invalid
+        }
+        guard !name.isEmpty, name.utf16.count <= 128, secret.utf16.count <= 4096,
+            secret.rangeOfCharacter(from: .newlines) == nil
+        else { throw WorkspaceFailure.invalid }
+        return Connection(model: name, key: secret, endpoint: endpoint)
+    }
+}
+
+@MainActor @Observable final class WorkspaceModel {
+    var root: String? {
+        get { active.root }
+        set {
+            if active.root != newValue {
+                if (automatic || active.mirror != nil) && (!active.messages.isEmpty || active.mirror != nil || active.desktop != nil) {
+                    guard !locked else { return }
+                    let pending = draft
+                    open(Conversation(root: newValue, lead: lead, team: active.team, chatMode: mode, temporary: active.temporary))
+                    draft = pending
+                    return
+                }
+                if active.root != nil { active.project = "" }
+                active.mirror = nil
+                hints[active.id] = nil
+                clearReview()
+                active.links = nil
+                shareReplies = false
+            }
+            active.root = newValue
+        }
+    }
+    var syncingDesktop = false
+    var syncIssues: Set<UUID> = []
+    var desktopDraft = ""
+    var handoffQuestion = ""
+    var customEndpoint: String?
+    var screen: Screen = .workspace
+    var panel: Panel?
+    var notice: String?
+    var shareReplies = false
+    var active = Conversation() {
+        didSet {
+            if oldValue.id != active.id { syncIssues.removeAll() }
+            if oldValue.id != active.id || oldValue.root != active.root
+                || oldValue.links?.thread != active.links?.thread
+            {
+                shareReplies = false
+            }
+        }
+    }
+    var recent: [Conversation] = []
+    var draft = ""
+    var defaultLead: Agent?
+    var mode: ChatMode {
+        get { active.chatMode ?? (active.team?.isEmpty == false ? .lead : .direct) }
+        set { active.chatMode = newValue }
+    }
+    var reviewRepository: String?
+    var checkedGitHub = false
+    var accounts: [Agent: AccountStatus] = [:]
+    var checking = false
+    var phase: TurnPhase?
+    var pendingHandoff: Agent?
+    var modelIDs: [Agent: String] = [:]
+    var useAPI: Set<Agent> = []
+    var selected: Set<Agent> = []
+    var connected: [Agent: String] = [:]
+    var running: Set<Agent> = []
+    var failures: [Agent: String] = [:]
+    var busy = false
+    var preview = ""
+    var reviewedContext = ""
+    var vaultBinding: VaultBinding?
+    var vaultStatus = ""
+    var vaultChecked: Date?
+    var checkingVault = false
+    var saving = false
+    var registering = false
+    var registrations: [String: String] = [:]
+    var automatic = false
+    var paused = false
+    var showingSetup = false
+    var syncing: Set<UUID> = []
+    var syncErrors: Set<UUID> = []
+    var hints: [UUID: String] = [:]
+    var lastSync: [UUID: Date] = [:]
+    private var loaded = false
+    private var loadedAPI = false
+    private var historyUnavailable = false
+    private var tasks: [Agent: Task<Void, Never>] = [:]
+    let browser = BrowserPool()
+    let voice: VoiceModel
+    var look = Look.saved() { didSet { look.save(); look.wear() } }
+
+    var locked: Bool { busy || !running.isEmpty }
+    var recipients: [Agent] { Agent.allCases.filter(selected.contains) }
+    var threads: [Conversation] {
+        ([active] + recent).filter { !$0.messages.isEmpty || !$0.project.isEmpty || $0.root != nil }
+    }
+
+    func report(_ error: Error, fallback: WorkspaceFailure = .helper) {
+        let reason = error as? WorkspaceFailure ?? fallback
+        Logger(subsystem: "dev.ctxfile", category: "workspace").error(
+            "Workspace operation failed: \(reason.rawValue, privacy: .public)")
+        notice = reason.message
+    }
+
+    init(voice: VoiceModel = VoiceModel()) { self.voice = voice }
+
+    func load() {
+        guard !loaded else { return }
+        loaded = true
+        if let name = UserDefaults.standard.string(forKey: "defaultLead"),
+            let value = Agent(rawValue: name), Agent.web.contains(value)
+        {
+            defaultLead = value
+        }
+        for agent in Agent.web {
+            modelIDs[agent] = UserDefaults.standard.string(forKey: "model." + agent.rawValue)
+        }
+        do {
+            recent = try History.load()
+            saving = FileManager.default.fileExists(atPath: History.file.path)
+            restoreVault()
+            let preference = UserDefaults.standard.string(forKey: "syncPreference")
+            automatic = saving && preference == "automatic"
+            paused = preference == "paused"
+            if automatic, !recent.isEmpty { active = recent.removeFirst() }
+            registrations = UserDefaults.standard.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
+            showingSetup = preference == nil || (!saving && preference == "automatic")
+        } catch {
+            historyUnavailable = true
+            report(error, fallback: .history)
+        }
+        connectVoice()
+    }
+
+    func loadAPI() {
+        guard !loadedAPI else { return }
+        loadedAPI = true
+        for agent in Agent.allCases {
+            do {
+                let saved = try connection(for: agent)
+                connected[agent] = saved?.model
+                if agent == .custom { customEndpoint = saved?.endpoint }
+            } catch { report(error, fallback: .keychain) }
+        }
+        if let first = Agent.allCases.first(where: { connected[$0] != nil }) { selected = [first] }
+    }
+
+    func connection(for agent: Agent) throws -> Connection? {
+        guard let data = try Keychain.read(agent.rawValue) else { return nil }
+        return try JSONDecoder().decode(Connection.self, from: data)
+    }
+
+    func update(_ agent: Agent, model: String, key: String, endpoint: String? = nil, remove: Bool = false) {
+        do {
+            if remove {
+                try Keychain.set(nil, for: agent.rawValue)
+                connected[agent] = nil
+                if agent == .custom { customEndpoint = nil }
+                useAPI.remove(agent)
+                selected.remove(agent)
+            } else {
+                let value = try Connection.validated(
+                    agent: agent, model: model, key: key, endpoint: endpoint,
+                    previous: connection(for: agent))
+                try Keychain.set(JSONEncoder().encode(value), for: agent.rawValue)
+                connected[agent] = value.model
+                if agent == .custom { customEndpoint = endpoint }
+                selected.insert(agent)
+                mode = .api
+            }
+            panel = nil
+        } catch { report(error, fallback: .keychain) }
+    }
+
+    func enableHistory() {
+        guard !historyUnavailable else {
+            notice = WorkspaceFailure.history.message
+            return
+        }
+        do {
+            try History.save(savedThreads)
+            saving = true
+        } catch { report(error, fallback: .history) }
+    }
+
+    func eraseHistory() {
+        do {
+            if FileManager.default.fileExists(atPath: History.file.path) {
+                try FileManager.default.removeItem(at: History.file)
+            }
+            setAutomatic(false)
+            disconnectVault()
+            saving = false
+            recent = []
+            active = Conversation()
+            draft = ""
+            failures = [:]
+            historyUnavailable = false
+        } catch { report(error, fallback: .history) }
+    }
+
+    func persist() {
+        guard saving else { return }
+        do { try History.save(savedThreads) } catch { report(error, fallback: .history) }
+    }
+
+    func open(_ conversation: Conversation = Conversation()) {
+        guard !locked else { return }
+        recent = threads.filter { $0.id != conversation.id }
+        active = conversation
+        if active.lead == nil { active.lead = lead }
+        failures = [:]
+        draft = ""
+        clearReview()
+        screen = .workspace
+    }
+
+    func remove(_ id: UUID) {
+        guard !locked else { return }
+        recent = recent.filter { $0.id != id }
+        if id == active.id {
+            active = Conversation()
+            draft = ""
+            failures = [:]
+        }
+        persist()
+    }
+
+    func sanitize(_ text: String) async throws -> String {
+        guard let result = try await Bridge.run(Request(action: "sanitize", text: text)).text else {
+            throw WorkspaceFailure.invalid
+        }
+        return result
+    }
+
+    func project(openWorkspace: Bool = true, newThread: Bool = false) {
+        let dialog = NSOpenPanel()
+        dialog.canChooseFiles = false
+        dialog.canChooseDirectories = true
+        dialog.prompt = "Choose project"
+        guard dialog.runModal() == .OK, let root = dialog.url else { return }
+        let directory = root.resolvingSymlinksInPath()
+        guard directory.path != "/", directory != FileManager.default.homeDirectoryForCurrentUser,
+            !directory.path.contains("\n")
+        else {
+            report(WorkspaceFailure.folder)
+            return
+        }
+        let path = Bridge.physicalRoot(directory.path)
+        if newThread {
+            var thread = newProjectThread(path)
+            thread.separate = true
+            open(thread)
+        } else if isAutomatic, self.root != path,
+            let existing = recent.first(where: { $0.root == path && $0.temporary != true }) {
+            let pending = draft
+            let chosen = active.lead
+            let preferredMode = mode
+            open(existing)
+            if let chosen { chooseLead(chosen) }
+            mode = preferredMode
+            draft = pending
+        }
+        self.root = path
+        persist()
+        if openWorkspace || newThread { screen = .workspace }
+    }
+
+    func snapshot() {
+        guard let root else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                preview = try await Bridge.run(Request(action: "snapshot", root: root)).text ?? ""
+                panel = .project
+            } catch { report(error) }
+        }
+    }
+
+    func addContext(_ text: String) {
+        active.messages.append(Message(author: nil, text: text, source: "ctxfile"))
+        persist()
+        screen = .workspace
+    }
+
+    func finishHandoff(_ agent: Agent) {
+        copy(preview)
+        if !handoffQuestion.isEmpty {
+            active.messages.append(capture(Message(author: nil, text: handoffQuestion)))
+            draft = ""
+            persist()
+        }
+        handoffQuestion = ""
+        panel = nil
+        screen = .web(agent)
+    }
+
+    func prepare(_ agent: Agent? = nil) {
+        guard !locked else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let prompt = try await sanitize(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                if let agent {
+                    handoffQuestion = prompt
+                    let reference = try await prepareReview()
+                    preview = active.handoff(prompt: prompt, reference: reference)
+                    panel = .handoff(agent)
+                } else {
+                    preview = prompt
+                    reviewedContext = try await prepareReview()
+                    panel = mode == .api ? .review : .turn
+                }
+            } catch { report(error) }
+        }
+    }
+
+    func acceptText(_ text: String, agent: Agent? = nil, project: Bool = false) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let value = try await sanitize(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            if project {
+                guard value.utf8.count <= 20000 else { throw WorkspaceFailure.invalid }
+                active.project = value
+                screen = .workspace
+            } else if let agent {
+                active.messages.append(capture(Message(author: agent, text: value, source: "Web chat")))
+                screen = .workspace
+            } else {
+                active.messages.append(capture(Message(author: nil, text: value)))
+                draft = ""
+            }
+            panel = nil
+            persist()
+        } catch { report(error) }
+    }
+
+    func send() { send(using: connection(for:), run: Bridge.run) }
+
+    @discardableResult
+    func send(
+        using lookup: @escaping @MainActor (Agent) throws -> Connection?,
+        run: @escaping @Sendable (Request) async throws -> Reply
+    ) -> [Task<Void, Never>] {
+        let question = preview
+        let context = panel?.id == Panel.review.id ? reviewedContext : active.context
+        guard !locked, !recipients.isEmpty, !question.isEmpty else { return [] }
+        panel = nil
+        draft = ""
+        failures = [:]
+        let questionMessage = Message(author: nil, text: question)
+        active.messages.append(capture(questionMessage))
+        persist()
+        for agent in recipients {
+            running.insert(agent)
+            tasks[agent] = Task {
+                defer {
+                    running.remove(agent)
+                    tasks[agent] = nil
+                }
+                do {
+                    try Task.checkCancellation()
+                    guard let item = try lookup(agent) else { throw WorkspaceFailure.keychain }
+                    let request = Request(
+                        action: "ask", agent: agent, key: item.key, model: item.model, text: question, context: context,
+                        endpoint: item.endpoint)
+                    guard let answer = try await run(request).text else { throw WorkspaceFailure.provider }
+                    try Task.checkCancellation()
+                    let work = WorkRecord(
+                        thread: active.id, request: questionMessage.id, agent: agent,
+                        model: item.model, mode: .api, sources: active.links, assistants: [])
+                    let message = Message(author: agent, text: answer, source: item.model, work: work)
+                    active.messages.append(capture(message))
+                    persist()
+                    await saveTurn(question: question, answer: message, using: run)
+                } catch {
+                    let failure = Task.isCancelled ? .cancelled : (error as? WorkspaceFailure ?? .helper)
+                    failures[agent] = failure.message
+                }
+            }
+        }
+        return Array(tasks.values)
+    }
+
+    @discardableResult
+    func beginTurn(question: String, using client: @escaping ClientRun = Bridge.run) -> Task<Void, Never>? {
+        guard !locked, mode != .api, let agent = lead, canAsk,
+            !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        var api: [Agent: Connection] = [:]
+        do {
+            for person in participants where useAPI.contains(person) {
+                guard let value = try connection(for: person), value.model == connected[person] else {
+                    throw WorkspaceFailure.keychain
+                }
+                api[person] = value
+            }
+        } catch {
+            panel = nil
+            report(error, fallback: .keychain)
+            return nil
+        }
+        let turn = LeadTurn(
+            lead: agent, team: delegates, question: question,
+            context: panel?.id == Panel.turn.id ? reviewedContext : active.context,
+            models: modelIDs.merging(api.mapValues(\.model)) { _, chosen in chosen },
+            tagged: tagged, api: api, coordinating: mode == .lead, preferences: WorkKind.preferences())
+        panel = nil
+        failures = [:]
+        running = [agent]
+        phase = .asking
+        let task = Task {
+            defer {
+                running = []
+                phase = nil
+                tasks[agent] = nil
+            }
+            do {
+                var answer = try await turn.run(progress: { [weak self] value in self?.phase = value }, using: client)
+                try Task.checkCancellation()
+                let prompt = Message(author: nil, text: question)
+                answer.work = WorkRecord(
+                    thread: active.id, request: prompt.id, agent: agent, model: turn.models[agent],
+                    mode: mode, sources: active.links, assistants: answer.contributions?.map(\.agent) ?? [],
+                    apiAgents: Agent.web.filter { turn.api[$0] != nil })
+                active.messages.append(contentsOf: [capture(prompt), capture(answer)])
+                draft = ""
+                persist()
+                await saveTurn(question: question, answer: answer, using: client)
+            } catch {
+                let reason = Task.isCancelled ? .cancelled : (error as? WorkspaceFailure ?? .client)
+                if reason == .signIn { accounts[agent] = .signIn }
+                failures[agent] = reason.message
+            }
+        }
+        tasks[agent] = task
+        return task
+    }
+
+    func stop() { for task in tasks.values { task.cancel() } }
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

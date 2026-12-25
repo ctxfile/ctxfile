@@ -1,0 +1,37 @@
+{
+  "name": "ctxfile-mac",
+  "version": "0.3.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "lint": "eslint bridge shared",
+    "typecheck": "tsc --noEmit && swift build",
+    "test": "vitest run bridge scripts && swift test",
+    "build": "bash build.sh",
+    "bundle:voice": "esbuild bridge/voice/main.ts --bundle --platform=node --target=node24 --format=cjs --external:ctxfile --external:zod --outfile=dist/voice.cjs --log-level=warning",
+    "station": "npm run -s bundle:voice && node dist/voice.cjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "^1.3.0",
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.1",
+    "ctxfile": "0.7.3",
+    "qrcode-generator": "2.0.4",
+    "ws": "8.23.4",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.27.7",
+    "eslint": "^9.0.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^3.2.7"
+  }
+}

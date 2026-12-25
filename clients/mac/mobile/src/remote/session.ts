@@ -1,0 +1,154 @@
+import type { Choice, Pairing, Theme, WorkKind } from "../../../shared/voice";
+import type { Levels, SoundOptions } from "./sound";
+import { Remote, type RemoteOptions, type Snapshot } from "./remote";
+
+export interface SoundPort {
+  muted: boolean;
+  allowed: () => Promise<boolean>;
+  start: (options: SoundOptions) => void;
+  stop: () => void;
+  play: (chunk: Uint8Array) => void;
+  clear: () => void;
+  levels: () => Levels;
+}
+
+/** Something on the phone itself that keeps it from talking. */
+export type Problem = "microphone" | "sound";
+
+export interface View extends Snapshot {
+  /** Whether the conversation is running on this phone, and not on another screen. */
+  talking: boolean;
+  problem?: Problem;
+}
+
+/** One paired computer: its link, and the sound that goes with it. */
+export class Session {
+  private readonly remote: Remote;
+  private readonly sound: SoundPort;
+  private readonly listeners = new Set<() => void>();
+  private view: View;
+  private sounding: "off" | "typed" | "spoken" = "off";
+  /** How the conversation was started here. Typing is not a yes to the microphone. */
+  private chosen: "typed" | "spoken" = "typed";
+
+  constructor(options: { pairing: Pairing; phone: string; sound: SoundPort; dress?: (theme: Theme) => void } & Pick<RemoteOptions, "open" | "nonce">) {
+    const { sound, ...rest } = options;
+    this.sound = sound;
+    this.remote = new Remote({ ...rest, audio: (chunk) => sound.play(chunk), clear: () => sound.clear() });
+    this.view = { ...this.remote.getSnapshot(), talking: false };
+    this.remote.subscribe(() => this.follow());
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  readonly getSnapshot = () => this.view;
+  readonly levels = () => this.sound.levels();
+
+  open() {
+    this.remote.start();
+  }
+  close() {
+    this.remote.stop();
+    this.sound.stop();
+    this.sounding = "off";
+  }
+  wake() {
+    this.remote.wake();
+  }
+
+  async begin() {
+    await this.start();
+  }
+  /** Has the voice ask for a name and who does what. This phone has no name to listen for, so nothing is practiced. */
+  async setUp() {
+    const setup = { type: "setup", on: true, hears: false } as const;
+    if (this.view.talking) this.remote.send(setup);
+    else await this.start(() => this.remote.send(setup));
+  }
+  finishSetup() {
+    this.remote.send({ type: "setup", on: false });
+  }
+  private async start(first?: () => void) {
+    this.settle(undefined);
+    // Asked here, by a tap, so the system's question makes sense when it appears.
+    const typed = !!this.view.voice?.provider.typed;
+    if (!typed && !(await this.sound.allowed())) return this.settle("microphone");
+    this.chosen = typed ? "typed" : "spoken";
+    first?.();
+    this.remote.send({ type: "start" });
+  }
+  end() {
+    // Nobody is left to ask about the rest.
+    if (this.view.talking && this.view.voice?.setup) this.finishSetup();
+    this.remote.send({ type: "stop" });
+  }
+  mute(on: boolean) {
+    // Takes effect on the phone at once, before the computer has heard about it.
+    this.sound.muted = on;
+    this.remote.send({ type: "mute", on });
+  }
+  interrupt() {
+    this.sound.clear();
+    this.remote.send({ type: "interrupt" });
+  }
+  async say(text: string) {
+    const words = text.trim();
+    if (!words) return;
+    if (!this.view.talking) await this.begin();
+    if (!this.view.problem) this.remote.send({ type: "text", text: words });
+  }
+  cancel(job: string) {
+    this.remote.send({ type: "cancel", job });
+  }
+  /** Has agents who are discussing something give their final answer after this round. */
+  finish(job: string) {
+    this.remote.send({ type: "finish", job });
+  }
+
+  /** The computer keeps the choice. Without an agent it is forgotten. */
+  prefer(kind: WorkKind, agent?: Choice) {
+    this.remote.send({ type: "prefer", kind, ...(agent ? { agent } : {}) });
+  }
+  /** What to call the voice. The computer says so in a notice when a name won't do. */
+  name(name: string) {
+    this.remote.send({ type: "name", name });
+  }
+  answer(request: string, allow: boolean) {
+    this.remote.send({ type: "answer", request, allow });
+  }
+  /** Asks for the map of memory. It arrives in the snapshot. */
+  readonly recall = () => this.remote.send({ type: "map" });
+  settle(problem: Problem | undefined) {
+    this.change({ ...this.view, problem });
+  }
+
+  private follow() {
+    const snapshot = this.remote.getSnapshot();
+    const { talking } = this.remote;
+    const wanted = !talking ? "off" : snapshot.voice?.provider.typed ? "typed" : "spoken";
+    // The computer switched to a voice that listens.
+    if (wanted === "spoken" && this.chosen === "typed") return this.end();
+    this.sound.muted = snapshot.voice?.muted ?? true;
+    if (wanted !== this.sounding) {
+      this.sounding = wanted;
+      if (wanted === "off") this.sound.stop();
+      else {
+        this.sound.start({
+          ...(wanted === "spoken" ? { capture: (chunk: Uint8Array) => this.remote.hear(chunk) } : {}),
+          lost: () => {
+            this.end();
+            this.settle("sound");
+          },
+        });
+      }
+    }
+    this.change({ ...this.view, ...snapshot, talking });
+  }
+
+  private change(view: View) {
+    this.view = view;
+    for (const listener of this.listeners) listener();
+  }
+}

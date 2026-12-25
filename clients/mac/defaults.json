@@ -1,0 +1,4 @@
+{
+  "exclude": [".ctxfile/", ".ctxfile.json", ".git/", ".ssh/", ".gnupg/", "keys/", "*.key", "node_modules/"],
+  "telemetry": { "enabled": false }
+}

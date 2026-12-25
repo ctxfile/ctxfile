@@ -1,0 +1,53 @@
+import { chat, modelArgs, type ProviderAdapter } from "./contract.js";
+
+export const muse: ProviderAdapter = {
+  executable: "muse",
+  login: ["login"],
+  environment: { MUSE_NO_AUTO_UPDATE: "1" },
+  invoke: ({ model, promptFile }) => ({
+    args: [
+      "exec",
+      "--provider",
+      "meta",
+      "--preset",
+      "empty",
+      "--approval-judge",
+      "off",
+      "--disable-web-tools",
+      "--disable-reminders",
+      "--no-session-log",
+      "--no-foreign-personal-context",
+      "--disable-write",
+      "--disable-shell",
+      ...modelArgs(model),
+      "--prompt-file",
+      promptFile(),
+    ],
+  }),
+  // It has no rules of its own for single files.
+  bounded: true,
+  work: ({ model, promptFile, root, edit }) => ({
+    args: [
+      "exec",
+      "--provider",
+      "meta",
+      "--workspace",
+      root,
+      "--approval-judge",
+      "off",
+      "--approval-mode",
+      "never",
+      "--disable-web-tools",
+      "--disable-reminders",
+      "--no-session-log",
+      "--no-foreign-personal-context",
+      ...(edit ? [] : ["--disable-write"]),
+      "--disable-shell",
+      ...modelArgs(model),
+      "--prompt-file",
+      promptFile(),
+    ],
+  }),
+  answer: (stdout) => stdout.trim(),
+  api: chat("https://api.meta.ai/v1"),
+};

@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+node_modules/
+dist/
+.env*
+.DS_Store
+*.log
+*.dmg
+*.app/

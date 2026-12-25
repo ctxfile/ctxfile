@@ -1,0 +1,274 @@
+import AppKit
+import Foundation
+import Testing
+import simd
+@testable import Workspace
+
+private let fixture = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/memory-map.json")
+private func sample() throws -> MemoryMap { try JSONDecoder().decode(MemoryMap.self, from: Data(contentsOf: fixture)) }
+private func settle(_ stage: inout MapStage, seconds: Float = 6, aspect: Float = 1.43, still: Bool = false) {
+    for _ in 0..<Int(seconds * 60) { stage.advance(by: 1 / 60, aspect: aspect, still: still) }
+}
+
+@MainActor private func picture(_ stage: MapStage, day: Float = 0, name: String) throws -> NSBitmapImageRep? {
+    guard let renderer = MapRenderer(painter: painter) else { return nil }
+    renderer.day = Daylight(day)
+    renderer.stage = stage
+    let large = ProcessInfo.processInfo.environment["VOICE_STILLS"]
+    let size = large == nil ? (480, 335) : (1680, 1172)
+    let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.still(width: size.0, height: size.1)))
+    if let large { try bitmap.representation(using: .png, properties: [:])?.write(to: URL(filePath: large).appending(path: "map-\(name).png")) }
+    return bitmap
+}
+
+private func index(_ title: String, in stage: MapStage) throws -> Int {
+    try #require(stage.map.points.firstIndex { $0.title == title })
+}
+private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
+    var stage = MapStage()
+    stage.show(map)
+    settle(&stage, aspect: aspect)
+    return stage
+}
+
+@Test @MainActor func theMapDrawsWhatIsChosen() throws {
+    var stage = MapStage()
+    stage.show(try sample())
+    settle(&stage)
+    guard let overview = try picture(stage, name: "overview") else { return }
+    var stills = [overview.tiffRepresentation]
+    for title in ["storefront", "Checkout redesign", "Claude", "Prices are in shillings"] {
+        var chosen = stage
+        chosen.choose(stage.map.points.firstIndex { $0.title == title })
+        settle(&chosen, seconds: 3)
+        stills.append(try picture(chosen, name: title)?.tiffRepresentation)
+    }
+    #expect(Set(stills).count == 5)
+}
+
+@Test @MainActor func theMapHasALightTheme() throws {
+    var stage = MapStage()
+    stage.show(try sample())
+    settle(&stage)
+    guard let day = try picture(stage, day: 1, name: "day-overview"), let night = try picture(stage, name: "overview") else { return }
+    func corner(_ picture: NSBitmapImageRep) -> CGFloat { picture.colorAt(x: 6, y: 6)?.brightnessComponent ?? 0 }
+    #expect(corner(day) > 0.8 && corner(night) < 0.4)
+    stage.choose(stage.map.points.firstIndex { $0.title == "Checkout redesign" })
+    settle(&stage, seconds: 3)
+    #expect(try picture(stage, day: 1, name: "day-chosen")?.tiffRepresentation != day.tiffRepresentation)
+}
+
+@Test func everythingTravelsFromTheCoreToItsPlace() throws {
+    let map = try sample()
+    var stage = MapStage()
+    stage.show(map)
+    #expect(stage.places.allSatisfy { $0 == .zero } && stage.gathered == 0)
+    settle(&stage, seconds: 0.7)
+    let last = try #require(stage.lights.last)
+    #expect(stage.lights[0] > 0.5 && last < 0.1, "The middle comes first")
+    settle(&stage)
+    for (place, point) in zip(stage.places, map.points) { #expect(distance(place, point.place) < 0.01) }
+    #expect(stage.lights.allSatisfy { $0 > 0.95 } && stage.gathered == 1)
+    // With reduced motion everything is simply there.
+    var calm = MapStage()
+    calm.show(map)
+    calm.advance(by: 1 / 60, aspect: 1.43, still: true)
+    for (place, point) in zip(calm.places, map.points) { #expect(distance(place, point.place) < 0.001) }
+    #expect(calm.gathered == 1)
+}
+
+@Test func theWholeMapFitsInEveryShape() throws {
+    let map = try sample()
+    for aspect: Float in [0.5, 1.1, 1.43, 1.9] {
+        let stage = shown(map, aspect: aspect)
+        for (point, place) in zip(map.points, stage.places) {
+            let at = try #require(stage.camera.place(place)).at
+            #expect((0.01...0.99).contains(at.x) && (0.01...0.99).contains(at.y), "\(point.title) at \(aspect)")
+        }
+    }
+}
+
+@Test func choosingLightsUpWhatBelongsTogether() throws {
+    var stage = shown(try sample())
+    let thread = try index("Checkout redesign", in: stage)
+    stage.choose(thread)
+    settle(&stage, seconds: 4)
+    for title in ["storefront", "Pay first, sign up after", "Check the totals on a slow phone", "Claude", "ChatGPT"] {
+        #expect(stage.lights[try index(title, in: stage)] > 0.95, "\(title)")
+    }
+    for title in ["field-app", "Offline maps", "Launch is on 3 March"] {
+        #expect(stage.lights[try index(title, in: stage)] < 0.2, "\(title)")
+    }
+    #expect(stage.links.contains { $0.flow > 0.95 } && stage.links.contains { $0.flow < 0.01 })
+    // The choice ends up in the middle, and closer than anything that isn't tied to it.
+    let at = try #require(stage.camera.place(stage.places[thread])).at
+    #expect(distance(at, [0.5, 0.5]) < 0.03)
+    #expect(simd_length(stage.camera.eye) > simd_length(stage.places[thread]), "Seen from outside, with the core behind it")
+
+    // A card covers the right side, so the choice moves to the middle of what is left.
+    stage.covered = [0.32, 0]
+    settle(&stage, seconds: 3)
+    let aside = try #require(stage.camera.place(stage.places[thread])).at
+    #expect(abs(aside.x - 0.34) < 0.04)
+
+    stage.covered = .zero
+    stage.choose(0)
+    #expect(stage.chosen == nil, "The middle shows everything")
+    settle(&stage, seconds: 3)
+    #expect(stage.lights.allSatisfy { $0 > 0.95 } && stage.links.allSatisfy { $0.flow < 0.01 })
+    stage.choose(9_999)
+    #expect(stage.chosen == nil)
+}
+
+@Test func searchingDimsTheRest() throws {
+    var stage = shown(try sample())
+    let hit = try index("Offline maps", in: stage)
+    stage.matches = [hit]
+    settle(&stage, seconds: 2)
+    let rest = try index("storefront", in: stage)
+    #expect(stage.lights[hit] > 0.95 && stage.lights[rest] < 0.15)
+}
+
+@Test func turningAndZoomingStayWithinReason() throws {
+    var stage = shown(try sample())
+    let far = stage.camera.distance
+    stage.zoom(by: 0.5)
+    settle(&stage, seconds: 2)
+    #expect(abs(stage.camera.distance - far / 2) < 0.1)
+    for _ in 0..<50 { stage.zoom(by: 0.5) }
+    settle(&stage, seconds: 2)
+    #expect(stage.camera.distance > 1)
+    for _ in 0..<50 { stage.zoom(by: 2) }
+    for _ in 0..<50 { stage.orbit([0.3, -1]) }
+    settle(&stage, seconds: 2)
+    #expect(stage.camera.distance < far * 2 && stage.camera.eye.y > -1, "Never under the water")
+    stage.orbit([0, 50])
+    settle(&stage, seconds: 2)
+    #expect(stage.camera.up.y > 0.1, "Never upside down")
+}
+
+@Test func whatIsUnderThePointerIsFound() throws {
+    var stage = shown(try sample())
+    let camera = stage.camera
+    for title in ["Claude", "Gemini", "storefront", "Checkout redesign"] {
+        let wanted = try index(title, in: stage)
+        let at = try #require(camera.place(stage.places[wanted])).at
+        let hit = try #require(stage.pick(at, camera: camera, height: 700))
+        let family = stage.family(of: wanted)
+        #expect(family.contains(hit), "\(title) found \(stage.map.points[hit].title)")
+    }
+    #expect(stage.pick([0.02, 0.98], camera: camera, height: 700) == nil)
+    // What is lit wins over something dimmed in front of it.
+    let claude = try index("Claude", in: stage)
+    stage.choose(claude)
+    settle(&stage, seconds: 4)
+    let now = stage.camera
+    let center = try #require(now.place(stage.places[claude])).at
+    #expect(stage.pick(center, camera: now, height: 700) == claude)
+}
+
+@Test func namesNeverCoverEachOther() throws {
+    var stage = shown(try sample())
+    let size = CGSize(width: 960, height: 670)
+    var names: [MapLabel] = []
+    for _ in 0..<60 { names = stage.name(camera: stage.camera, size: size, elapsed: 1 / 60) }
+    let titles = Set(names.map(\.title))
+    #expect(titles.isSuperset(of: ["storefront", "field-app", "Claude", "Grok"]) && !titles.contains("Every project"))
+    let clear = names.filter { $0.light > 0.9 }
+    for (place, a) in clear.enumerated() { for b in clear[(place + 1)...] {
+        let apart = abs(a.at.y - b.at.y) >= 17.9 || abs(a.at.x - b.at.x) > 30
+        #expect(apart, "\(a.title) and \(b.title)")
+    } }
+    #expect(!titles.contains("Drop the address step"), "Small things are named when they matter")
+    stage.choose(try index("Checkout redesign", in: stage))
+    settle(&stage, seconds: 3)
+    for _ in 0..<60 { names = stage.name(camera: stage.camera, size: size, elapsed: 1 / 60) }
+    let decisions = ["Pay first, sign up after", "Drop the address step", "Keep the cart for 30 days"]
+    let seen = names.filter { decisions.contains($0.title) && $0.light > 0.5 }
+    #expect(seen.count >= 2, "\(names.map { ($0.title, $0.at, $0.light) })")
+}
+
+@Test func newMemoryGrowsOutOfWhereItBelongs() throws {
+    let map = try sample()
+    var stage = shown(map)
+    let kept = try index("Checkout redesign", in: stage)
+    stage.choose(kept)
+    settle(&stage, seconds: 3)
+    let fresh = MemoryMap.Point(id: "decision:new", kind: .decision, title: "New", note: "", place: map.points[kept].place + [0.2, 0, 0], size: 0.036)
+    // Broken links, such as from a newer engine, are left out instead of crashing.
+    let next = MemoryMap(points: [map.points[0]] + [fresh] + map.points[1...], links: [[kept + 1, 1], [0, 999], [3]], reach: map.reach, hidden: 0)
+    stage.show(next)
+    #expect(stage.chosen == kept + 1, "The choice survives, though its number changed")
+    #expect(distance(stage.places[1], map.points[kept].place) < 0.02 && stage.lights[1] == 0)
+    #expect(stage.links.count == 1)
+    settle(&stage, seconds: 3)
+    #expect(distance(stage.places[1], fresh.place) < 0.02 && stage.lights[1] > 0.9)
+    stage.show(.empty)
+    settle(&stage, seconds: 0.2)
+    #expect(stage.chosen == nil && stage.places.isEmpty)
+}
+
+@MainActor private func memory(_ replies: @escaping @Sendable (Request) throws -> Reply) -> MapModel {
+    MapModel(renderer: MapRenderer(painter: painter), run: { try replies($0) })
+}
+
+@Test @MainActor func theMapScreenSearchesFiltersAndFollowsTies() async throws {
+    let map = try sample()
+    let screen = memory { _ in Reply(map: map) }
+    await screen.load()
+    #expect(screen.loaded && screen.map == map && screen.problem == nil)
+    screen.query = "phone"
+    #expect(screen.found.map { map.points[$0].title }.first == "Battery drain on old phones")
+    #expect(screen.renderer?.stage.matches == Set(screen.found))
+    screen.query = "zebra"
+    #expect(screen.found.isEmpty && screen.renderer?.stage.matches == [])
+    screen.query = ""
+    #expect(screen.renderer?.stage.matches == nil)
+    screen.toggle(.fact)
+    let facts = map.points.indices.filter { map.points[$0].kind == .fact }
+    #expect(screen.renderer?.stage.matches?.isDisjoint(with: facts) == true && screen.off == [.fact])
+    screen.toggle(.fact)
+    #expect(screen.renderer?.stage.matches == nil)
+
+    screen.choose(map.points.firstIndex { $0.title == "Checkout redesign" })
+    #expect(screen.point?.kind == .thread)
+    #expect(Set(screen.ties.map { map.points[$0].title }).isSuperset(of: ["storefront", "Claude", "Drop the address step"]))
+    screen.choose(nil)
+    #expect(screen.point == nil && screen.ties.isEmpty)
+}
+
+@Test @MainActor func factsAreChangedFromTheMapOnlyWhenTheyStillExist() async throws {
+    let map = try sample()
+    let point = try #require(map.points.first { $0.title == "Answer in plain English first" })
+    let fact = MemoryFact(id: try #require(point.ref), memoryId: "m", text: point.title, scope: "global", category: "instruction", status: "pending", updatedAt: "2026-12-20T09:00:00.000Z")
+    let sent = Sent()
+    let screen = memory { request in
+        sent.add(request)
+        return request.action == "map" ? Reply(map: map) : Reply(facts: [fact])
+    }
+    await screen.load()
+    #expect(await screen.change(point, "approve"))
+    let approval = try #require(sent.all.first { $0.operation == "approve" })
+    #expect(approval.fact == fact && approval.scope == "global" && approval.root == nil)
+    #expect(await screen.change(point, "edit", text: "Answer plainly"))
+    #expect(sent.all.contains { $0.operation == "edit" && $0.text == "Answer plainly" })
+
+    let gone = memory { $0.action == "map" ? Reply(map: map) : Reply(facts: []) }
+    #expect(await !gone.change(point, "forget"))
+    #expect(gone.problem?.contains("couldn’t be saved") == true)
+    let project = try #require(map.points.first { $0.kind == .project })
+    #expect(await !screen.change(project, "forget"), "Only facts can be changed here")
+}
+
+@Test @MainActor func anUnreadableMemorySaysSo() async {
+    let screen = memory { _ in throw WorkspaceFailure.sync }
+    await screen.load()
+    #expect(screen.loaded && screen.problem == "Your saved memory couldn’t be read. Try again in a moment.")
+}
+
+private final class Sent: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [Request] = []
+    var all: [Request] { lock.withLock { requests } }
+    func add(_ request: Request) { lock.withLock { requests.append(request) } }
+}

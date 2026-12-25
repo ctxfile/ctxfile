@@ -1,0 +1,46 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export function validPublisher({ team, publisher, identity }) {
+  return /^[A-Z0-9]{10}$/.test(team ?? "") &&
+    Boolean(publisher?.trim()) &&
+    identity === `Developer ID Application: ${publisher} (${team})`;
+}
+
+export function containsLocalPath(buffer, home) {
+  return buffer.includes(Buffer.from(home + "/")) || buffer.includes(Buffer.from(home + "/", "utf16le"));
+}
+
+function checkPaths(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) checkPaths(path);
+    if (entry.isFile() && containsLocalPath(readFileSync(path), homedir())) {
+      throw new Error("Local home directory embedded in " + entry.name);
+    }
+  }
+}
+
+function checkIdentity() {
+  const { CTXFILE_SIGN_IDENTITY: fingerprint, CTXFILE_TEAM_ID: team, CTXFILE_PUBLISHER: publisher } = process.env;
+  if (!/^[A-F0-9]{40}$/.test(fingerprint ?? "")) throw new Error("A certificate fingerprint is required.");
+  const entries = execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
+  const identity = entries.split("\n").find(line => line.includes(' ' + fingerprint + ' "'))?.split('"')[1];
+  if (!validPublisher({ team, publisher, identity })) {
+    throw new Error("Signing blocked. CTXFILE_PUBLISHER and CTXFILE_TEAM_ID must match the chosen Developer ID certificate exactly.");
+  }
+  console.log("Signing as " + publisher + ". Everyone who opens the app can see this name.");
+}
+
+if (import.meta.main) {
+  try {
+    if (process.argv[2] === "--check-signing") checkIdentity();
+    else if (process.argv[2]?.endsWith(".app")) checkPaths(process.argv[2]);
+    else throw new Error("Specify the app bundle or --check-signing.");
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,176 @@
+import { AudioContext, AudioManager, AudioRecorder } from "react-native-audio-api";
+import { Sound } from "../src/remote/sound";
+
+type Ready = (event: { buffer: { getChannelData: () => Float32Array }; numFrames: number }) => void;
+const mockSystem: { interruption?: (event: { type: string }) => void } = {};
+const mockContexts: MockContext[] = [];
+const mockRecorders: MockRecorder[] = [];
+const mockStart = jest.fn(() => Promise.resolve<{ status: string; message?: string }>({ status: "success" }));
+
+class MockContext {
+  currentTime = 0;
+  destination = {};
+  close = jest.fn(() => Promise.resolve());
+  speaker = { connect: jest.fn(), start: jest.fn(), enqueueBuffer: jest.fn(), clearBuffers: jest.fn() };
+  constructor(readonly options: object) {
+    mockContexts.push(this);
+  }
+  createBufferQueueSource = () => this.speaker;
+  createBuffer = (_channels: number, length: number, rate: number) => ({ length, rate, copyToChannel: jest.fn() });
+}
+class MockRecorder {
+  ready?: Ready;
+  failed?: () => void;
+  start = mockStart;
+  stop = jest.fn(() => Promise.resolve({ status: "success" }));
+  clearOnAudioReady = jest.fn();
+  clearOnError = jest.fn();
+  constructor(readonly options: object) {
+    mockRecorders.push(this);
+  }
+  onError = (listener: () => void) => void (this.failed = listener);
+  onAudioReady = (_options: object, listener: Ready) => {
+    this.ready = listener;
+    return { status: "success" };
+  };
+}
+jest.mock("react-native-audio-api", () => ({
+  AudioContext: jest.fn((options: object) => new MockContext(options)),
+  AudioRecorder: jest.fn((options: object) => new MockRecorder(options)),
+  AudioManager: {
+    setSystemOptions: jest.fn(),
+    observeAudioInterruptions: jest.fn(),
+    setAudioSessionActivity: jest.fn(() => Promise.resolve(true)),
+    requestRecordingPermissions: jest.fn(() => Promise.resolve("Granted")),
+    addSystemEventListener: jest.fn((_name: string, listener: (event: { type: string }) => void) => {
+      mockSystem.interruption = listener;
+      return { remove: jest.fn() };
+    }),
+  },
+}));
+
+const settle = async () => {
+  for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+};
+const speech = new Uint8Array(new Int16Array(2400).fill(12_000).buffer);
+const talk = (recorder: MockRecorder | undefined, samples: Float32Array) =>
+  recorder?.ready?.({ buffer: { getChannelData: () => samples }, numFrames: samples.length });
+
+let failures: jest.SpyInstance;
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockContexts.length = mockRecorders.length = 0;
+  failures = jest.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => failures.mockRestore());
+
+it("asks for the microphone", async () => {
+  const sound = new Sound();
+  await expect(sound.allowed()).resolves.toBe(true);
+  jest.mocked(AudioManager.requestRecordingPermissions).mockResolvedValueOnce("Denied");
+  await expect(sound.allowed()).resolves.toBe(false);
+});
+
+it("sends the microphone as 24 kHz samples, with the phone's own voice removed", async () => {
+  const sound = new Sound();
+  const capture = jest.fn();
+  sound.start({ capture, lost: jest.fn() });
+  await settle();
+  expect(AudioRecorder).toHaveBeenCalledWith({ androidInputPreset: "voiceCommunication", iosVoiceProcessing: true });
+  expect(jest.mocked(AudioManager.setSystemOptions).mock.calls[0]?.[0]).toMatchObject({ ios: { category: "playAndRecord", mode: "voiceChat" } });
+  talk(mockRecorders[0], new Float32Array([0.5, -0.5]));
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect([...new Int16Array((capture.mock.calls[0] as [Uint8Array<ArrayBuffer>])[0].buffer)]).toEqual([16383, -16383]);
+  expect(sound.levels().you).toBeGreaterThan(0.9);
+});
+
+it("sends nothing and shows nothing while muted", async () => {
+  const sound = new Sound();
+  const capture = jest.fn();
+  sound.start({ capture, lost: jest.fn() });
+  await settle();
+  sound.muted = true;
+  talk(mockRecorders[0], new Float32Array(100).fill(0.5));
+  expect(capture).not.toHaveBeenCalled();
+  expect(sound.levels().you).toBe(0);
+});
+
+it("never opens the microphone when the person types", async () => {
+  const sound = new Sound();
+  sound.start({ lost: jest.fn() });
+  await settle();
+  expect(AudioRecorder).not.toHaveBeenCalled();
+  expect(jest.mocked(AudioManager.setSystemOptions).mock.calls[0]?.[0]).toMatchObject({ ios: { category: "playback" } });
+  expect(mockContexts[0]?.speaker.start).toHaveBeenCalled();
+});
+
+it("keeps the first words while the speaker is still starting", async () => {
+  const sound = new Sound();
+  sound.play(speech);
+  sound.start({ lost: jest.fn() });
+  sound.play(speech);
+  sound.play(new Uint8Array());
+  await settle();
+  // The chunk from before the conversation belongs to nobody.
+  expect(mockContexts[0]?.speaker.enqueueBuffer).toHaveBeenCalledTimes(1);
+  expect(sound.levels().voice).toBeGreaterThan(0.5);
+  sound.play(speech);
+  expect(mockContexts[0]?.speaker.enqueueBuffer).toHaveBeenCalledTimes(2);
+  sound.clear();
+  expect(mockContexts[0]?.speaker.clearBuffers).toHaveBeenCalled();
+  expect(sound.levels().voice).toBe(0);
+});
+
+it("closes everything, even when one part fails to close", async () => {
+  const sound = new Sound();
+  sound.start({ capture: jest.fn(), lost: jest.fn() });
+  await settle();
+  mockRecorders[0]?.stop.mockRejectedValueOnce(new Error("stuck"));
+  sound.stop();
+  await settle();
+  expect(mockContexts[0]?.close).toHaveBeenCalled();
+  expect(AudioManager.setAudioSessionActivity).toHaveBeenLastCalledWith(false);
+  expect(sound.levels()).toEqual({ you: 0, voice: 0 });
+  sound.play(speech);
+  expect(mockContexts[0]?.speaker.enqueueBuffer).not.toHaveBeenCalled();
+});
+
+it("follows the last of several quick taps", async () => {
+  const sound = new Sound();
+  const lost = jest.fn();
+  sound.start({ capture: jest.fn(), lost });
+  sound.stop();
+  sound.start({ capture: jest.fn(), lost });
+  sound.stop();
+  await settle();
+  expect(mockRecorders.every(({ stop }) => stop.mock.calls.length > 0)).toBe(true);
+  expect(mockContexts.every(({ close }) => close.mock.calls.length > 0)).toBe(true);
+  sound.start({ capture: jest.fn(), lost });
+  await settle();
+  expect(mockContexts.at(-1)?.close).not.toHaveBeenCalled();
+  expect(lost).not.toHaveBeenCalled();
+});
+
+it("says so when a call takes the sound or the microphone fails", async () => {
+  const sound = new Sound();
+  const lost = jest.fn();
+  sound.start({ capture: jest.fn(), lost });
+  await settle();
+  mockSystem.interruption?.({ type: "ended" });
+  expect(lost).not.toHaveBeenCalled();
+  mockSystem.interruption?.({ type: "began" });
+  expect(lost).toHaveBeenCalledTimes(1);
+  mockRecorders[0]?.failed?.();
+  expect(lost).toHaveBeenCalledTimes(2);
+});
+
+it("lets go of the speaker when the microphone won't start", async () => {
+  const sound = new Sound();
+  const lost = jest.fn();
+  mockStart.mockResolvedValueOnce({ status: "error", message: "busy" });
+  sound.start({ capture: jest.fn(), lost });
+  await settle();
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(mockContexts[0]?.close).toHaveBeenCalled();
+  expect(AudioContext).toHaveBeenCalledTimes(1);
+});

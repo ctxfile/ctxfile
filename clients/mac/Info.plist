@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.ctxfile.mac</string>
+<key>CFBundleDisplayName</key><string>ctxfile</string>
+<key>CFBundleName</key><string>ctxfile</string>
+<key>CFBundleExecutable</key><string>Workspace</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleIconFile</key><string>ctxfile</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Use the microphone to talk to your agents in voice mode, and for voice features on a web chat you choose.</string>
+<key>NSCameraUsageDescription</key><string>Use the camera for video features on a web chat you choose.</string>
+<key>NSDesktopFolderUsageDescription</key><string>An agent you asked is opening its own skills or files, and some of them are in this folder.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>An agent you asked is opening its own skills or files, and some of them are in this folder.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>An agent you asked is opening its own skills or files, and some of them are in this folder.</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
