@@ -91,6 +91,14 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
               </td>
             </tr>
             <tr>
+              <td>Map</td>
+              <td>
+                Everything your agents remember on this computer as a 3D map: projects, threads, decisions, facts,
+                tasks and the agents behind them, across all projects. The same items are in a searchable list.
+                Private threads are left out.
+              </td>
+            </tr>
+            <tr>
               <td>Tasks</td>
               <td>
                 The human side of <Link href="/docs/tasks">cross-agent tasks</Link> (key 9).

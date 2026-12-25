@@ -38,6 +38,10 @@ export default function Changelog() {
                   name. Nothing is sent or run before you say yes.
                 </li>
                 <li>
+                  <code>ctxfile ui</code> has a <a href="/docs/dashboard">map</a> of everything your agents
+                  remember on this computer.
+                </li>
+                <li>
                   Your memory and playbooks open as before. <code>ctxfile cleanup</code> lists the old license
                   files, and <code>--yes</code> removes them.
                 </li>
