@@ -514,6 +514,7 @@ export class Harness {
   }
 
   async note(title: string, text: string): Promise<string> {
+    if (this.context.place.private) throw new ToolProblem("This is a private chat, so nothing from it goes into a shared thread.");
     const reply = await perform({ action: "share", root: this.root, title, text }, this.services);
     if (!reply.thread) throw new ToolProblem("The note couldn’t be saved.");
     return reply.thread.title;

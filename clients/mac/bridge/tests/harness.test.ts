@@ -359,6 +359,18 @@ it("saves and reads shared threads in the chosen project", async () => {
   expect((await call("read_thread", { title: "unknown" })).problem).toBe(true);
 });
 
+it("keeps a private chat out of shared threads, even when asked to save a note", async () => {
+  await call("choose_project", { name: "tideline" });
+  harness.context.place = { thread: "private-1", private: true };
+  const reply = await call("save_note", { thread: "Launch plan", text: "Said in private" });
+  expect(reply).toMatchObject({ problem: true, message: expect.stringContaining("private chat") });
+  harness.context.place = { private: false };
+  expect((await call("look_at_project", { what: "threads" })).message).not.toContain("Launch plan");
+  // Pausing stops what ctxfile saves by itself, not what the person asks for.
+  writeFileSync(join(home, ".ctxfile", "behavior.json"), JSON.stringify({ autoCapture: true, paused: true }));
+  expect((await call("save_note", { thread: "Launch plan", text: "Ship Friday" })).message).toBe("Saved to Launch plan.");
+});
+
 it("explains bad requests without leaking internals", async () => {
   expect((await call("nope")).message).toContain("no tool");
   expect((await call("ask_agents", { agents: ["skynet"], task: "x", access: "answer" })).problem).toBe(true);
