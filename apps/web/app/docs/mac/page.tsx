@@ -1,5 +1,5 @@
 import { Guide } from "@/components/Reading";
-import { macRelease } from "@/lib/mac-release";
+import { MAC_SOURCE, macRelease } from "@/lib/mac-release";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -34,8 +34,8 @@ export default function MacGuide() {
       ) : (
         <div className="callout">
           <p>
-            <strong>Preview 0.3.0.</strong> This guide covers the local Apple silicon build for macOS 14 or
-            newer. Public download and Apple notarization are pending. To work across editors today, use the{" "}
+            <strong>Preview 0.3.0.</strong> <a href={MAC_SOURCE}>Build it from source</a> on an Apple silicon Mac
+            with macOS 14 or newer. There is no signed download yet. To work across editors today, use the{" "}
             <Link href="/docs/clients#manual">published MCP server</Link>.
           </p>
         </div>

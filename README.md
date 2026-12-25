@@ -129,6 +129,7 @@ The full model, including what Sync adds and what a relay can never see, is docu
 | [`packages/core`](packages/core) | `ctxfile` on npm: the MCP server, snapshot engine, threads, ingest, export, Sync client, dashboard host | Apache-2.0 |
 | [`packages/relay`](packages/relay) | `@ctxfile/relay` on npm: the self-hostable Sync relay and team hub (encrypted vaults, `/mcp` endpoint, federation, audit log). One Docker image | Apache-2.0 |
 | [`packages/dashboard`](packages/dashboard) + [`packages/ui-kit`](packages/ui-kit) | The local instrument UI served by `ctxfile ui` | Apache-2.0 |
+| [`clients/mac`](clients/mac) | The Mac app with its agent engine and voice mode, and the [phone app](clients/mac/mobile). Built on its own, outside the root workspaces | Apache-2.0 |
 | [`apps/web`](apps/web) | [ctxfile.dev](https://ctxfile.dev): site and docs | Apache-2.0 |
 
 ## Free, all of it

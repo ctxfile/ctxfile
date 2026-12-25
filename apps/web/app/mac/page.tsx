@@ -1,5 +1,5 @@
 import { TopicArt } from "@/components/PageIntro";
-import { macRelease } from "@/lib/mac-release";
+import { MAC_SOURCE, macRelease } from "@/lib/mac-release";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ClientMark, providers } from "@/components/ClientMarks";
@@ -70,8 +70,15 @@ export default function MacPreview() {
               <p>
                 {release
                   ? "Use the disk image or build from the tagged source."
-                  : "The current build is for local testing. We’re preparing a signed, notarized disk image for GitHub Releases."}
+                  : "The code is public, so you can build the app today with Xcode and Node.js 24. A signed, notarized disk image isn’t available yet."}
               </p>
+              {!release && (
+                <div className="intro-actions">
+                  <a className="btn-ghost" href={MAC_SOURCE}>
+                    Build it from source
+                  </a>
+                </div>
+              )}
               {release && (
                 <>
                   <div className="intro-actions">
