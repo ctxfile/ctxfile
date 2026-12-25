@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { capabilities } from "../src/capabilities.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { createSessionConnectors } from "../src/connectors/sessions/index.js";
 import {
+  allowChange,
   allowSettings,
   SESSION_SOURCES,
   sessionSources,
@@ -14,6 +15,7 @@ import {
   settingsRequest,
 } from "../src/permissions.js";
 import { createRuntime } from "../src/runtime.js";
+import { sendPingIfDue } from "../src/telemetry.js";
 
 describe("what a project may do beyond reading itself", () => {
   let home: string;
@@ -85,7 +87,7 @@ describe("what a project may do beyond reading itself", () => {
       expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: "/tmp" } }))?.asks).toEqual([
         "send this project's content, with the key in MY_KEY, to https://models.example/v1",
         `run the program ${path.join(root, "run-me")}`,
-        "use the speech model m.bin",
+        `use the speech model ${path.join(root, "m.bin")}`,
         `read audio files in ${path.resolve("/tmp")}`,
       ]);
       expect(settingsRequest(project({ consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x/y" }] } }))?.asks).toEqual([
@@ -115,6 +117,62 @@ describe("what a project may do beyond reading itself", () => {
       } finally {
         asked.mockRestore();
       }
+    });
+
+    it("asks before a project turns on the usage ping, and names where it goes", async () => {
+      expect(settingsRequest(project({ telemetry: { enabled: false, endpoint: "https://ping.example/v1" } }))).toBeNull();
+      const config = project({ telemetry: { enabled: true, endpoint: "https://ping.example/v1" }, cacheDir: path.join(home, "data") });
+      expect(settingsRequest(config)?.asks).toEqual(["send a weekly usage ping, without any content, to https://ping.example/v1"]);
+      const fetchImpl = vi.fn(() => Promise.resolve(new Response("{}")));
+      const options = { fetchImpl, homedir: home, stateFilePath: path.join(home, "telemetry.json") };
+      expect(await sendPingIfDue(config, options)).toBe(false);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(await sendPingIfDue(config, options)).toBe(true);
+    });
+
+    it("asks before notes from outside the project are read, and reads them right after the yes", async () => {
+      const vault = path.join(home, "Notes");
+      mkdirSync(vault);
+      writeFileSync(path.join(vault, "plan.md"), "# Plan\n\nShip it");
+      const config = project({ vaults: [{ path: vault }], cacheDir: path.join(home, "data") });
+      expect(settingsRequest(config)?.asks).toEqual([`read the notes in ${realpathSync(vault)}`]);
+      const runtime = createRuntime(config, { homedir: home, summarizer: null });
+      const before = await runtime.service.getContext();
+      expect(before.notes ?? []).toEqual([]);
+      expect(before.meta.connectors.find(({ name }) => name === "vault:Notes")).toMatchObject({ status: "error", error: expect.stringContaining("ctxfile allow") as unknown });
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect((await runtime.service.getContext()).notes?.map(({ path: file }) => file)).toEqual(["plan.md"]);
+    });
+
+    it("keeps the yes to notes the user just connected, unless the project asks for more", () => {
+      const vaults = [{ path: home }];
+      expect(allowChange(project(), project({ vaults }), home)).toBe(true);
+      expect(settingsAllowed(project({ vaults }), home)).toBe(true);
+      expect(allowChange(project(service), project({ ...service, vaults }), home)).toBe(false);
+      expect(settingsAllowed(project({ ...service, vaults }), home)).toBe(false);
+    });
+
+    it("needs no OK for notes inside the project, unless a link leads out of it", () => {
+      mkdirSync(path.join(root, "notes"));
+      expect(settingsRequest(project({ vaults: [{ path: path.join(root, "notes") }] }))).toBeNull();
+      symlinkSync(home, path.join(root, "linked"));
+      expect(settingsRequest(project({ vaults: [{ path: path.join(root, "linked") }] }))?.asks).toEqual([`read the notes in ${realpathSync(home)}`]);
+    });
+
+    it("asks again when a project reads more of the same notes", () => {
+      const careful = project({ vaults: [{ path: home, exclude: ["Private/**"] }] });
+      allowSettings(careful, settingsRequest(careful)!.hash, home);
+      expect(settingsAllowed(project({ vaults: [{ path: home, exclude: ["Private/**"] }] }), home)).toBe(true);
+      expect(settingsAllowed(project({ vaults: [{ path: home }] }), home)).toBe(false);
+    });
+
+    it("asks before a project opens itself to the network or picks who may connect", () => {
+      expect(settingsRequest(project({ serve: { port: 5000, host: "localhost" } }))).toBeNull();
+      expect(settingsRequest(project({ serve: { host: "0.0.0.0", tokens: [{ name: "tablet", tokenEnv: "SHELL" }] } }))?.asks).toEqual([
+        "open itself to your network at 0.0.0.0 when you run ctxfile serve",
+        "let in over HTTP whoever knows the value of SHELL",
+      ]);
     });
 
     it.each(["http://127.0.0.1.example.com/v1", "http://localhost@example.com/v1", "nonsense"])("doesn't take %s for this computer", (baseUrl) => {

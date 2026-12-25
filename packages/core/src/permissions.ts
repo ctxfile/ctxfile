@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from
 import os from "node:os";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.js";
-import type { ConsultProviderSpec, ResolvedConfig } from "./config.js";
+import type { ConsultProviderSpec, ResolvedConfig, VaultSpec } from "./config.js";
+import { isWithin, realPath } from "./paths.js";
 import { singleLine } from "./tasks.js";
 import { UserError } from "./user-error.js";
 
@@ -84,6 +85,11 @@ export function sessionSources(root: string, homedir = os.homedir()): SessionSou
   return projects[projectKey(root)]?.sessions ?? everywhere.sessions ?? [];
 }
 
+/** The general choice, for every project without one of its own. */
+export function everywhereSources(homedir = os.homedir()): SessionSource[] {
+  return read(homedir).everywhere.sessions ?? [];
+}
+
 export function setSessionSources(where: string, sources: readonly SessionSource[], homedir = os.homedir()): void {
   const sessions = SESSION_SOURCES.filter((source) => sources.includes(source));
   if (where !== "everywhere") return update(homedir, where, { sessions });
@@ -126,7 +132,22 @@ export function whisperProgram({ root, voice }: ResolvedConfig): string | null {
   return /[\\/]/.test(voice.whisperPath) ? path.resolve(root, voice.whisperPath) : voice.whisperPath;
 }
 
-/** What this project's settings need the user's yes for; null when nothing leaves or runs on this computer because of them. */
+/** Where a vault's notes really are when that is outside the project, links followed; null when they are part of it. */
+export function outsideVault(vault: VaultSpec, root: string): string | null {
+  const notes = realPath(vault.path);
+  return isWithin(notes, realPath(root)) ? null : notes;
+}
+
+/** What the project's settings for `ctxfile serve` need the user's yes for: they decide who gets in. */
+export function serveAsks({ serve }: ResolvedConfig): string[] {
+  const host = serve.host.includes(":") ? `[${serve.host}]` : serve.host;
+  return [
+    ...(isThisComputer(`http://${host}`) ? [] : [`open itself to your network at ${singleLine(serve.host)} when you run ctxfile serve`]),
+    ...serve.tokens.map(({ tokenEnv }) => `let in over HTTP whoever knows the value of ${singleLine(tokenEnv)}`),
+  ];
+}
+
+/** What this project's settings need the user's yes for; null when they reach nothing beyond the project and this computer's own model. */
 export function settingsRequest(config: ResolvedConfig): SettingsRequest | null {
   const asks: string[] = [];
   for (const spec of config.consult.providers) {
@@ -142,14 +163,43 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
   if (program) asks.push(`run the program ${singleLine(program)}`);
   if (modelPath) asks.push(`use the speech model ${singleLine(modelPath)}`);
   if (audioDir) asks.push(`read audio files in ${singleLine(audioDir)}`);
+  const vaults = config.vaults.flatMap((vault) => {
+    const notes = outsideVault(vault, config.root);
+    return notes === null ? [] : [{ notes, include: vault.include, exclude: vault.exclude }];
+  });
+  asks.push(...vaults.map(({ notes }) => `read the notes in ${singleLine(notes)}`));
+  const ping = config.telemetry.enabled ? config.telemetry.endpoint : null;
+  if (ping !== null) asks.push(`send a weekly usage ping, without any content, to ${singleLine(ping)}`);
+  const door = serveAsks(config);
+  asks.push(...door);
   if (asks.length === 0) return null;
-  const named = { consult: config.consult.providers, voice: config.voice, ollama: baseUrl, summary: summary !== null };
+  const named = {
+    consult: config.consult.providers,
+    voice: config.voice,
+    ollama: baseUrl,
+    summary: summary !== null,
+    vaults,
+    ping,
+    serve: door.length > 0 ? { host: config.serve.host, tokens: config.serve.tokens } : null,
+  };
   return { hash: createHash("sha256").update(canonicalJson(named)).digest("hex"), asks };
 }
 
 export function settingsAllowed(config: ResolvedConfig, homedir = os.homedir()): boolean {
   const request = settingsRequest(config);
   return request === null || read(homedir).projects[projectKey(config.root)]?.settings === request.hash;
+}
+
+/**
+ * Keeps the yes to something ctxfile itself just wrote into the settings after
+ * asking the user. False when the project was still waiting for one: that is
+ * more than they were asked.
+ */
+export function allowChange(before: ResolvedConfig, after: ResolvedConfig, homedir = os.homedir()): boolean {
+  if (!settingsAllowed(before, homedir)) return false;
+  const request = settingsRequest(after);
+  if (request !== null) allowSettings(after, request.hash, homedir);
+  return true;
 }
 
 /** Keeps the user's yes. `shown` is the hash of what they saw, so nothing can change in between. */

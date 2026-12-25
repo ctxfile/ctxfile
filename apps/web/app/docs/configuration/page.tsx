@@ -82,6 +82,10 @@ export default function Configuration() {
       </pre>
 
       <h2>Fields</h2>
+      <p>
+        In a path, <code>~</code> is your home folder, and a relative path starts at the project. Settings that
+        reach beyond the project wait for your OK: see <Link href="/docs/pro#allow">Turn features on</Link>.
+      </p>
       <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
@@ -175,7 +179,7 @@ export default function Configuration() {
             <tr>
               <td>telemetry.enabled</td>
               <td>false</td>
-              <td>Opt-in anonymous install ping. Off by default, stays off until you set it.</td>
+              <td>Opt-in anonymous install ping. Off until you set it and say yes with <code>ctxfile allow</code>.</td>
             </tr>
             <tr>
               <td>export.profile</td>
@@ -216,7 +220,7 @@ export default function Configuration() {
               <td>4949 / 127.0.0.1</td>
               <td>
                 Where <code>ctxfile serve</code> listens. Binding beyond loopback requires{" "}
-                <code>serve.tokens</code>.
+                <code>serve.tokens</code>, and such a host here needs <code>ctxfile allow</code>.
               </td>
             </tr>
             <tr>
@@ -227,7 +231,8 @@ export default function Configuration() {
                 env var holding the value, never the value itself), and optional <code>scopes</code> from{" "}
                 <code>read:context</code>, <code>write:sessions</code>, <code>read:tasks</code>,{" "}
                 <code>write:tasks</code>. A token without <code>scopes</code> gets all four. A token with a list
-                gets exactly that list, and upgrades never add to it. See <Link href="/docs/mcp">MCP surface</Link>.
+                gets exactly that list, and upgrades never add to it. Tokens named here need{" "}
+                <code>ctxfile allow</code> once. See <Link href="/docs/mcp">MCP surface</Link>.
               </td>
             </tr>
           </tbody>
@@ -274,7 +279,7 @@ ctxfile export             # write .ctxfile/context.{json,md}
 ctxfile hooks install      # pre-commit export refresh
 ctxfile tasks              # tasks other agents left, waiting for you
 ctxfile sessions on        # let it read your chats in other tools
-ctxfile allow              # say yes to services and programs named here
+ctxfile allow              # say yes to what these settings ask for
 ctxfile --version`}</code>
       </pre>
       <p>

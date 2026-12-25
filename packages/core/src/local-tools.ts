@@ -77,7 +77,7 @@ function defineTool<Input extends z.ZodRawShape>({ failed, run, ...tool }: ToolD
 
 const MEMORY_FAILED = "Encrypted memory can't be opened right now.";
 const NEEDS_OK =
-  "This project's settings name services or programs that need the user's OK first. Ask them to run 'ctxfile allow' in a terminal, or to say yes in the dashboard ('ctxfile ui').";
+  "This project's settings ask for something that needs the user's OK first. Ask them to run 'ctxfile allow' in a terminal, or to say yes in the dashboard ('ctxfile ui').";
 
 /** Refuses until the user said yes to what the project's settings ask for. */
 function assertAllowed(config: ResolvedConfig, homedir?: string): void {
@@ -109,8 +109,8 @@ export async function consultProject(
   // Only files and git: the chats of other tools never go to another model.
   const context = await buildContext(config, [fileConnector, gitConnector], null, scope);
   onStart?.(providers.map(({ name }) => name));
-  // Everything in it was redacted when it was read. This is about to leave the computer, so once more.
-  return consult(providers, redactContent(JSON.stringify(context)).text, question, options);
+  // Everything in it was redacted when it was read. This is about to leave the computer, so once more, with the question.
+  return consult(providers, redactContent(JSON.stringify(context)).text, redactContent(question).text, options);
 }
 
 const agentId = z.string().optional();

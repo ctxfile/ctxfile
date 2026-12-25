@@ -36,7 +36,7 @@ export function AllowSettings({ request, onAllowed, onServerGone }: AllowSetting
         ))}
       </ul>
       <p className="setup-note">
-        These come from the project&apos;s <code className="inline-code">.ctxfile.json</code>. Nothing is sent or run before you allow it, and
+        These come from the project&apos;s <code className="inline-code">.ctxfile.json</code>. None of it happens before you allow it, and
         ctxfile asks again when they change.
       </p>
       {error !== null && (

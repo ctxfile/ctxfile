@@ -184,9 +184,9 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
 
       <h2>What a project&apos;s settings ask for</h2>
       <p>
-        When <code>.ctxfile.json</code> names a model provider or a program, Settings and Consult list exactly
-        what the project wants, with an <strong>Allow for this project</strong> button. Nothing is sent or run
-        before you press it. See <Link href="/docs/pro#allow">Turn features on</Link>.
+        When <code>.ctxfile.json</code> reaches beyond the project, for example to a model provider or a program,
+        Settings and Consult list exactly what it wants, with an <strong>Allow for this project</strong> button.
+        None of it happens before you press it. See <Link href="/docs/pro#allow">Turn features on</Link>.
       </p>
 
       <h2>Behavior worth knowing</h2>

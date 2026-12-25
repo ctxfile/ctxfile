@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig, TokenBudget } from "../../src/index.js";
@@ -97,6 +97,18 @@ describe("aider session connector", () => {
     const result = await snapshot();
     expect(result.sessions?.[0]?.digest).toContain("[REDACTED:api-key]");
     expect(result.sessions?.[0]?.digest).not.toContain("sk-ABCDEFGHIJKLMNOP1234");
+  });
+
+  it("follows no link out of the project", async () => {
+    const elsewhere = mkdtempSync(path.join(os.tmpdir(), "cb-aider-other-"));
+    try {
+      writeFileSync(path.join(elsewhere, "history.md"), HISTORY);
+      symlinkSync(path.join(elsewhere, "history.md"), path.join(projectRoot, ".aider.chat.history.md"));
+      expect(createAiderConnector().isEnabled(loadConfig({ root: projectRoot, env: {} }))).toBe(false);
+      expect((await snapshot()).sessions).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("returns no sessions for an empty or headerless file", async () => {

@@ -34,8 +34,14 @@ export default function Changelog() {
                   Pro, run it once.
                 </li>
                 <li>
-                  <code>ctxfile allow</code> shows which model providers and programs a project&apos;s settings
-                  name. Nothing is sent or run before you say yes.
+                  <code>ctxfile allow</code> shows what a project&apos;s settings ask for: model providers, programs,
+                  notes outside the project, the usage ping, and who may connect to <code>ctxfile serve</code>. None
+                  of it happens before you say yes. If you already use one of these, run it once.
+                </li>
+                <li>
+                  In <code>.ctxfile.json</code>, <code>~</code> now means your home folder in every path, and a
+                  relative path starts at the project. If <code>cacheDir</code> had a <code>~</code>, your earlier data
+                  is in a folder named <code>~</code> where ctxfile was started.
                 </li>
                 <li>
                   <code>ctxfile ui</code> has a <a href="/docs/dashboard">map</a> of everything your agents

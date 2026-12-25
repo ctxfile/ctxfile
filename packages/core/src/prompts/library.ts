@@ -106,6 +106,12 @@ export class PlaybookLibrary {
     return this.db.prepare("DELETE FROM playbooks WHERE id = ?").run(id).changes > 0;
   }
 
+  /** Whether this key is the right one: it opens at least one playbook, or there is none yet. */
+  readable(): boolean {
+    const rows = this.db.prepare("SELECT * FROM playbooks").all() as Row[];
+    return rows.length === 0 || rows.some((row) => this.decryptRow(row) !== null);
+  }
+
   private decryptRow(row: Row): string | null {
     try {
       const blob = JSON.parse(row.blob) as EncryptedBlob;

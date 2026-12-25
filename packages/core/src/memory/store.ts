@@ -105,12 +105,23 @@ export class EncryptedMemoryStore {
     return results;
   }
 
+  /** Whether this key is the right one: it opens at least one entry, or there is none yet. */
+  readable(): boolean {
+    const rows = this.db.prepare("SELECT * FROM memories").all() as Row[];
+    return rows.length === 0 || rows.some((row) => this.decryptRow(row) !== null);
+  }
+
   /** Decrypts a memory row. Rows written before AAD binding was added decrypt
       without AAD; on that fallback path the row is migrated to the AAD-bound
       format so it authenticates next time. Returns null if truly unreadable
       (wrong key, tampered, or corrupt) so the caller fails closed. */
   private decryptRow(row: Row): string | null {
-    const blob = JSON.parse(row.blob) as EncryptedBlob;
+    let blob: EncryptedBlob;
+    try {
+      blob = JSON.parse(row.blob) as EncryptedBlob;
+    } catch {
+      return null;
+    }
     const aad = memoryAad({ id: row.id, agentId: row.agent_id, kind: row.kind, provenance: row.provenance });
     try {
       return decrypt(blob, this.key, aad);

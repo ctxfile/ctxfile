@@ -26,7 +26,7 @@ export interface CapabilityOptions {
 
 const NEEDS_OK: Capability = {
   status: "needs_ok",
-  detail: "This project's settings name services or programs that need your OK first.",
+  detail: "This project's settings ask for something that needs your OK first.",
 };
 
 function consultState(config: ResolvedConfig, allowed: boolean, env: NodeJS.ProcessEnv): Capability {

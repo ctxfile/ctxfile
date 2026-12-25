@@ -101,6 +101,31 @@ describe("loadConfig", () => {
   });
 });
 
+describe("paths in the config", () => {
+  it("start at the home folder after a ~, and at the project otherwise", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cb-paths-"));
+    const load = (settings: object) => {
+      writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify(settings));
+      return loadConfig({ root: dir, env: {} });
+    };
+    try {
+      const home = load({ cacheDir: "~/data", voice: { whisperPath: "~/bin/whisper", modelPath: "~/m.bin", audioDir: "~/notes" } });
+      expect(home.cacheDir).toBe(path.join(os.homedir(), "data"));
+      expect(home.voice).toEqual({
+        whisperPath: path.join(os.homedir(), "bin", "whisper"),
+        modelPath: path.join(os.homedir(), "m.bin"),
+        audioDir: path.join(os.homedir(), "notes"),
+      });
+      const here = load({ cacheDir: "data", voice: { whisperPath: "whisper-cli", modelPath: "m.bin", audioDir: "notes" }, vaults: [{ path: "vault" }] });
+      expect(here.cacheDir).toBe(path.join(dir, "data"));
+      expect(here.voice).toEqual({ whisperPath: "whisper-cli", modelPath: path.join(dir, "m.bin"), audioDir: path.join(dir, "notes") });
+      expect(here.vaults[0]!.path).toBe(path.join(dir, "vault"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("vaults config", () => {
   let dir: string;
 

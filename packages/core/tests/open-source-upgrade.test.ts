@@ -237,6 +237,18 @@ export const createProModule = () => ({ name: "old", licenseStatus: () => null, 
       },
       TIMEOUT
     );
+
+    it(
+      "waits for the user's OK before a project decides who may connect",
+      async () => {
+        settings({ host: "0.0.0.0", tokens: [{ name: "anyone", tokenEnv: "HOME" }] });
+        const { code, err } = await run(["serve", "--root", root, "--port", await freePort()]);
+        expect(code).toBe(1);
+        expect(err).toContain("ctxfile allow");
+        expect(err).not.toContain("MCP endpoint");
+      },
+      TIMEOUT
+    );
   });
 });
 

@@ -4,11 +4,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createVaultConnectors } from "../src/connectors/vault.js";
+import { allowSettings, settingsRequest } from "../src/permissions.js";
 import type { SnapshotHints } from "../src/connectors/types.js";
 import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { VaultNote } from "../src/engine/types.js";
 
 describe("vault connector", () => {
+  let home: string;
   let root: string;
   let vault: string;
 
@@ -20,6 +22,7 @@ describe("vault connector", () => {
   };
 
   beforeEach(() => {
+    home = mkdtempSync(path.join(os.tmpdir(), "cb-vault-home-"));
     root = mkdtempSync(path.join(os.tmpdir(), "cb-vault-root-"));
     vault = mkdtempSync(path.join(os.tmpdir(), "cb-vault-"));
     mkdirSync(path.join(vault, ".obsidian"));
@@ -29,6 +32,7 @@ describe("vault connector", () => {
   });
 
   afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
     rmSync(vault, { recursive: true, force: true });
   });
@@ -36,7 +40,8 @@ describe("vault connector", () => {
   function connectorsFor(extra: Record<string, unknown> = {}) {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: vault, name: "test", ...extra }] }));
     const config = loadConfig({ root, env: {} });
-    return { config, connectors: createVaultConnectors(config) };
+    allowSettings(config, settingsRequest(config)!.hash, home);
+    return { config, connectors: createVaultConnectors(config, home) };
   }
 
   async function snapshot(hints?: SnapshotHints, budgetTokens = 50_000, extra: Record<string, unknown> = {}) {

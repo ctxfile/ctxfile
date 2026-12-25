@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAllow, runCleanup, runSessions } from "../src/cli-access.js";
 import { loadConfig } from "../src/config.js";
-import { SESSION_SOURCES, sessionSources, settingsAllowed } from "../src/permissions.js";
+import { SESSION_SOURCES, sessionSources, setSessionSources, settingsAllowed } from "../src/permissions.js";
 
 describe("what the user allows from the terminal", () => {
   let home: string;
@@ -80,6 +80,24 @@ describe("what the user allows from the terminal", () => {
       await runSessions(["on", "cursor", "--everywhere"], deps());
       expect(sessionSources(root, home)).toEqual(["cursor"]);
       expect(confirm.mock.calls[0]![0]).toContain("every project");
+    });
+
+    it("keeps the choice for every project apart from the one for this project", async () => {
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(realpathSync(root));
+      setSessionSources(root, ["claude-code", "codex"], home);
+      await runSessions(["on", "cursor", "--everywhere"], deps());
+      const other = path.join(root, "other");
+      expect(sessionSources(other, home)).toEqual(["cursor"]);
+      expect(sessionSources(root, home)).toEqual(["claude-code", "codex"]);
+      await runSessions(["off", "codex", "--everywhere"], deps());
+      expect(sessionSources(other, home)).toEqual(["cursor"]);
+
+      said = [];
+      await runSessions(["--everywhere"], deps());
+      expect(output()).toContain("every project");
+      expect(output()).toMatch(/cursor\s+on/);
+      expect(output()).toMatch(/codex\s+off/);
+      cwd.mockRestore();
     });
 
     it("changes nothing on a no, an unknown tool or an unknown word", async () => {

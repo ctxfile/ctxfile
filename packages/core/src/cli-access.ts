@@ -5,6 +5,7 @@ import { loadConfig } from "./config.js";
 import { confirmOnTerminal } from "./cli-tasks.js";
 import {
   allowSettings,
+  everywhereSources,
   SESSION_SOURCES,
   sessionSources,
   setSessionSources,
@@ -28,8 +29,9 @@ export const ACCESS_USAGE = `sessions (chats you had about this project in your 
                     tools: ${SESSION_SOURCES.join(", ")}
 
 allow:
-  Show which services and programs this project's .ctxfile.json names, and say yes to
-  them (asks to confirm). consult, distill_playbook and transcribe_voice wait for it
+  Show what this project's .ctxfile.json asks for beyond the project (services, programs,
+  notes elsewhere, the usage ping, who may connect to ctxfile serve), and say yes to it
+  (asks to confirm). Nothing of it happens before that
 
 cleanup [--yes]:
   Show the license and add-on files of the former paid version; --yes removes them.
@@ -72,7 +74,7 @@ export async function runAllow(argv: string[], { homedir, confirm = confirmOnTer
   const config = loadConfig({ root: args.root, configPath: args.configPath });
   const request = settingsRequest(config);
   if (request === null) {
-    out("ctxfile: this project asks for nothing beyond this computer. There is nothing to allow.");
+    out("ctxfile: this project asks for nothing that needs your OK.");
     return;
   }
   out(`This project wants to:\n${request.asks.map((ask) => `  - ${ask}`).join("\n")}`);
@@ -93,17 +95,16 @@ export async function runSessions(argv: string[], { homedir, confirm = confirmOn
   const [command = "list", ...named] = args.words;
   const everywhere = args.flags.has("--everywhere");
   const { root } = loadConfig({ root: args.root, configPath: args.configPath });
+  const where = everywhere ? "every project" : root;
+  const before = everywhere ? everywhereSources(homedir) : sessionSources(root, homedir);
   if (command === "list") {
-    const on = sessionSources(root, homedir);
-    out(`Chats ctxfile may read about ${root}:\n${SESSION_SOURCES.map((tool) => `  ${tool.padEnd(12)} ${on.includes(tool) ? "on" : "off"}`).join("\n")}`);
+    out(`Chats ctxfile may read about ${where}:\n${SESSION_SOURCES.map((tool) => `  ${tool.padEnd(12)} ${before.includes(tool) ? "on" : "off"}`).join("\n")}`);
     return;
   }
   if (command !== "on" && command !== "off") throw new Error(`unknown command "${command}"; use on, off or no command (see 'ctxfile --help')`);
 
   const chosen = named.length === 0 ? [...SESSION_SOURCES] : named.map(toSource);
-  const before = sessionSources(everywhere ? "" : root, homedir);
   const next = command === "on" ? [...before, ...chosen] : before.filter((tool) => !chosen.includes(tool));
-  const where = everywhere ? "every project" : root;
   if (command === "on" && !(await confirm(`Let ctxfile read your chats from ${chosen.join(", ")} about ${where}? Secrets are removed, and nothing is sent anywhere.`))) {
     out("ctxfile: nothing changed.");
     return;

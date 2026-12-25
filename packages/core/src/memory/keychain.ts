@@ -20,6 +20,8 @@ export interface KeyEntry {
 export interface KeyOptions {
   /** Whether something is already encrypted, which only its own key can open. */
   hasData?: () => boolean;
+  /** Whether this key opens what is stored. There can be two: one from the keychain, one in a file from when it was locked. */
+  opens?: (key: Buffer) => boolean;
   homedir?: string;
   openEntry?: (service: string) => KeyEntry | Promise<KeyEntry>;
 }
@@ -110,15 +112,16 @@ async function findKeychainKey(openEntry: NonNullable<KeyOptions["openEntry"]>):
 /**
  * The 32-byte key to encrypted memory: from the OS keychain, or from a file
  * only the user can read where there is none. A new key is made only while
- * nothing is encrypted. After that a key that can't be found is an error,
- * because a new one would lock the user out of what they stored.
+ * nothing is encrypted. After that a key that can't be found, or that doesn't
+ * open what is there, is an error: with another one, what the user stored would
+ * seem forgotten.
  */
 export async function getOrCreateKey(options: KeyOptions = {}): Promise<Buffer> {
-  const { homedir = os.homedir(), hasData = () => false, openEntry = openKeychainEntry } = options;
+  const { homedir = os.homedir(), hasData = () => false, opens = () => true, openEntry = openKeychainEntry } = options;
   const keychain = await findKeychainKey(openEntry);
-  if (keychain.state === "found") return keychain.key;
+  if (keychain.state === "found" && opens(keychain.key)) return keychain.key;
   const fileKey = findFileKey(homedir);
-  if (fileKey) return fileKey;
+  if (fileKey && opens(fileKey)) return fileKey;
 
   if (hasData()) {
     throw new KeyUnavailableError(

@@ -2,6 +2,7 @@ import type { ResolvedConfig } from "../config.js";
 import { tokenizeTitle } from "../connectors/vault-frontmatter.js";
 import type { Connector, SnapshotHints, Summarizer } from "../connectors/types.js";
 import { mergeIngestedSessions } from "../ingest.js";
+import { settingsAllowed } from "../permissions.js";
 import type { SnapshotCache } from "../storage/cache.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import { buildContext, filterScope } from "./build.js";
@@ -24,6 +25,8 @@ export function createSnapshotService(
     summarizer: Summarizer | null;
     /** Agent-reported sessions merged into every snapshot (parser wins on id). */
     ingest?: IngestStore | null;
+    /** Where the user's permissions are kept (tests). */
+    homedir?: string;
   }
 ): SnapshotService {
   const { cache, connectors, summarizer } = deps;
@@ -40,6 +43,8 @@ export function createSnapshotService(
     ollama: config.ollama.summarize ? config.ollama.model : null,
     connectors: connectors.filter((c) => c.isEnabled(config)).map((c) => c.name),
     vaults: config.vaults,
+    // So what the user just allowed shows at once.
+    allowed: settingsAllowed(config, deps.homedir),
   });
 
   /** Thread-relevance hints (spec §5): titles+tags of the 5 most-recently-

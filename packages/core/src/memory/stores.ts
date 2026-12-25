@@ -43,6 +43,11 @@ function readTitles(dbPath: string): PlaybookTitle[] {
   }
 }
 
+interface EncryptedStore {
+  readable(): boolean;
+  close(): void;
+}
+
 export interface EncryptedStores {
   memory(): Promise<EncryptedMemoryStore>;
   playbooks(): Promise<PlaybookLibrary>;
@@ -62,28 +67,36 @@ export function openEncryptedStores(
   dir: string,
   getKey: (options: KeyOptions) => Promise<Buffer> = getOrCreateKey
 ): EncryptedStores {
-  let key: Promise<Buffer> | null = null;
+  let key: Buffer | null = null;
   let memory: EncryptedMemoryStore | null = null;
   let playbooks: PlaybookLibrary | null = null;
+  const hasData = (): boolean => holdsRows(dir, "memory.db") || holdsRows(dir, "playbooks.db");
 
-  const readKey = async (): Promise<Buffer> => {
-    key ??= getKey({ hasData: () => holdsRows(dir, "memory.db") || holdsRows(dir, "playbooks.db") });
-    try {
-      return await key;
-    } catch (error) {
-      key = null; // the user may unlock the keychain and try again
-      throw error;
-    }
+  /** Opens a store with the key that reads it. The one that read the other store goes first, so the user isn't asked twice. */
+  const open = async <T extends EncryptedStore>(file: keyof typeof TABLES, Store: new (dbPath: string, key: Buffer) => T): Promise<T> => {
+    const dbPath = path.join(dir, file);
+    const opens = (candidate: Buffer): boolean => {
+      if (!holdsRows(dir, file)) return true;
+      const store = new Store(dbPath, candidate);
+      try {
+        return store.readable();
+      } finally {
+        store.close();
+      }
+    };
+    if (key === null || !opens(key)) key = await getKey({ hasData, opens });
+    return new Store(dbPath, key);
   };
 
-  const openMemory = async (): Promise<EncryptedMemoryStore> => {
-    const value = await readKey();
-    return (memory ??= new EncryptedMemoryStore(path.join(dir, "memory.db"), value));
+  // One after the other: tools that start together share one key and one store.
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = last.then(work);
+    last = result.catch(() => undefined); // whoever asked hears about it; the next one tries again
+    return result;
   };
-  const openPlaybooks = async (): Promise<PlaybookLibrary> => {
-    const value = await readKey();
-    return (playbooks ??= new PlaybookLibrary(path.join(dir, "playbooks.db"), value));
-  };
+  const openMemory = (): Promise<EncryptedMemoryStore> => inTurn(async () => (memory ??= await open("memory.db", EncryptedMemoryStore)));
+  const openPlaybooks = (): Promise<PlaybookLibrary> => inTurn(async () => (playbooks ??= await open("playbooks.db", PlaybookLibrary)));
 
   return {
     memory: openMemory,

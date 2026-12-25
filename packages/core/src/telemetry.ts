@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ResolvedConfig } from "./config.js";
+import { settingsAllowed } from "./permissions.js";
 import { IngestStore, type GateCounts } from "./storage/ingest-store.js";
 import { VERSION } from "./version.js";
 
@@ -49,14 +50,15 @@ export function readGateCounts(cacheDir: string, now = Date.now()): GateCounts |
  * Sends the weekly opt-in anonymous ping: random install UUID, version,
  * coarse OS, and four whole-number usage counts (how often work crosses
  * between AI tools) — never code, paths, titles, or content. No-op unless
- * telemetry.enabled is explicitly true. All failures are swallowed;
+ * telemetry.enabled is explicitly true and the user said yes to it, since a
+ * cloned project can set it too. All failures are swallowed;
  * telemetry must never affect the server.
  */
 export async function sendPingIfDue(
   config: ResolvedConfig,
-  opts: { fetchImpl?: FetchLike; now?: Date; stateFilePath?: string; usage?: () => GateCounts | null } = {}
+  opts: { fetchImpl?: FetchLike; now?: Date; stateFilePath?: string; usage?: () => GateCounts | null; homedir?: string } = {}
 ): Promise<boolean> {
-  if (!config.telemetry.enabled) return false;
+  if (!config.telemetry.enabled || !settingsAllowed(config, opts.homedir)) return false;
   const now = opts.now ?? new Date();
   const filePath = opts.stateFilePath ?? statePath();
   const state = loadState(filePath);

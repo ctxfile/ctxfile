@@ -92,7 +92,7 @@ Files are selected by rank (plan docs → README → manifests → entry points 
 
 **Your chats in other tools** are off until you run `ctxfile sessions on`. The snapshot then gains `sessions`: redacted digests of your recent sessions about this project from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, so an agent in one tool picks up where an agent in another left off.
 
-**A project's settings can't act on their own.** When `.ctxfile.json` names a model provider or a program, ctxfile shows what it asks for and waits for `ctxfile allow`. Your answer is kept in `~/.ctxfile`, never in the project. [Turn features on](https://ctxfile.dev/docs/pro) covers each step.
+**A project's settings can't act on their own.** When `.ctxfile.json` names a model provider, a program, notes outside the project, the usage ping, or who may connect to `ctxfile serve`, ctxfile shows what it asks for and waits for `ctxfile allow`. Your answer is kept in `~/.ctxfile`, never in the project. [Turn features on](https://ctxfile.dev/docs/pro) covers each step.
 
 On any *other* harness (or when a parser breaks), the fallback is `ingest_context`: paste a short prompt, the agent digests its own session and pushes it in — strict schema, redacted, provenance-stamped `reported_by: agent`, reviewable via `ctxfile ingest list` / `rm <id>`. Parsers win on conflicts. The prompt is the adapter, so every MCP-speaking harness is supported, including ones that don't exist yet.
 
@@ -130,7 +130,7 @@ A cockpit bound to `127.0.0.1` (token-gated URL, strict CSP, never network-expos
 - Secret-looking content (AWS keys, GitHub/Notion/Slack tokens, private keys, JWTs, quoted `password=`/`api_key=` assignments) is **redacted** before it enters the snapshot; `.env*`, key files, and credential files are **never read at all**.
 - The Notion connector activates only when you set `NOTION_TOKEN` **and** list page IDs in config.
 - Summarization activates only when you set `ollama.summarize: true`, and it talks to your **local** Ollama.
-- **No telemetry by default.** An anonymous weekly ping (random install UUID, version, OS platform name, and four whole-number counts of how often work moves between AI tools: cross-vendor threads, handoffs saved, handoffs resumed by a different client, resumes with a suggested first prompt; never titles, ids, code, paths, or content) only runs if you explicitly set `telemetry.enabled: true`. See [privacy](https://ctxfile.dev/docs/privacy).
+- **No telemetry by default.** An anonymous weekly ping (random install UUID, version, OS platform name, and four whole-number counts of how often work moves between AI tools: cross-vendor threads, handoffs saved, handoffs resumed by a different client, resumes with a suggested first prompt; never titles, ids, code, paths, or content) only runs if you explicitly set `telemetry.enabled: true` and say yes to it with `ctxfile allow`. See [privacy](https://ctxfile.dev/docs/privacy).
 
 ## Configuration
 
@@ -166,7 +166,7 @@ ctxfile tasks [show|post|approve|reject|cancel|approve-effect|deny-effect|freeze
 ctxfile vault create|join|status|delete    # encrypted Sync vault on a relay (passphrase via env)
 ctxfile sync                               # push/pull sessions + threads through the vault
 ctxfile sessions [on|off [<tool>...]]      # which tools' chats ctxfile may read (off by default)
-ctxfile allow                              # say yes to services and programs this project's settings name
+ctxfile allow                              # say yes to what this project's settings ask for
 ctxfile cleanup [--yes]                    # list or remove license files of the former paid version
 ctxfile --version | --help
 ```

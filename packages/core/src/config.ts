@@ -133,6 +133,9 @@ function expandHome(p: string): string {
   return p;
 }
 
+/** A path from a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
+const fromProject = (root: string, p: string): string => path.resolve(root, expandHome(p));
+
 /** Warn-only guard (spec §1): pointing a vault at a known-sensitive root is
     legal (explicit config is consent) but almost always a mistake. */
 function warnIfSensitiveVaultPath(resolved: string): void {
@@ -153,12 +156,13 @@ function warnIfSensitiveVaultPath(resolved: string): void {
 }
 
 function resolveVaults(
+  root: string,
   entries: { path: string; name?: string; include?: string[]; exclude?: string[] }[]
 ): VaultSpec[] {
   const specs: VaultSpec[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    const resolved = path.resolve(expandHome(entry.path));
+    const resolved = fromProject(root, entry.path);
     const name = entry.name ?? path.basename(resolved);
     if (seen.has(name)) {
       throw new Error(`invalid .ctxfile.json: duplicate vault name "${name}" (names must be unique; set "name" explicitly)`);
@@ -282,7 +286,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
   // the vault connector itself would re-walk the whole project subtree.
   // Vault == root exactly can't be carved out either way — every markdown
   // file legitimately belongs to both walks — so that case is warn-only.
-  const vaults = resolveVaults(fileConfig.vaults ?? []).map((v) => {
+  const vaults = resolveVaults(root, fileConfig.vaults ?? []).map((v) => {
     if (v.path === root) {
       console.error(
         `ctxfile: warning: vault "${v.name}" path is identical to the project root (${root}); every markdown file will appear as both a key file and a note.`
@@ -307,7 +311,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     root,
     tokenBudget: fileConfig.tokenBudget ?? 50_000,
     maxFileTokens: fileConfig.maxFileTokens ?? 4_000,
-    cacheDir: fileConfig.cacheDir ?? path.join(os.homedir(), ".ctxfile"),
+    cacheDir: fromProject(root, fileConfig.cacheDir ?? "~/.ctxfile"),
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
     exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
@@ -319,9 +323,10 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       summarize: fileConfig.ollama?.summarize ?? false,
     },
     voice: {
-      whisperPath: fileConfig.voice?.whisperPath ?? null,
-      modelPath: fileConfig.voice?.modelPath ?? null,
-      audioDir: fileConfig.voice?.audioDir ? path.resolve(fileConfig.voice.audioDir) : null,
+      // A bare name is looked up on the PATH (see whisperProgram).
+      whisperPath: fileConfig.voice?.whisperPath ? expandHome(fileConfig.voice.whisperPath) : null,
+      modelPath: fileConfig.voice?.modelPath ? fromProject(root, fileConfig.voice.modelPath) : null,
+      audioDir: fileConfig.voice?.audioDir ? fromProject(root, fileConfig.voice.audioDir) : null,
     },
     consult: { providers: fileConfig.consult?.providers ?? [] },
     telemetry: {

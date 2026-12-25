@@ -41,7 +41,7 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
     fileConnector,
     gitConnector,
     createNotionConnector(),
-    ...createVaultConnectors(config),
+    ...createVaultConnectors(config, options.homedir),
     ...(options.sessions === false ? [] : createSessionConnectors(options.homedir)),
   ];
   const summarizer = options.summarizer === undefined ? createOllamaSummarizer({ homedir: options.homedir }) : options.summarizer;
@@ -55,7 +55,7 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
       : options.cache === null
         ? null
         : new IngestStore(path.join(config.cacheDir, "ingest.db"));
-  const service = createSnapshotService(config, { cache, connectors, summarizer, ingest });
+  const service = createSnapshotService(config, { cache, connectors, summarizer, ingest, homedir: options.homedir });
   const stores = options.stores ?? openEncryptedStores(config.cacheDir);
   return { connectors, summarizer, cache, ingest, service, stores };
 }

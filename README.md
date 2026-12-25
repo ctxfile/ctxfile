@@ -104,7 +104,7 @@ This is the part we care about most, so it goes first:
 - **No telemetry by default.** The optional weekly ping reports an install ID, version, OS and aggregate usage counts.
 - Network connectors (Notion, local Ollama summarization, Sync) activate only when you explicitly configure them.
 
-- Your chats in other tools are read only after `ctxfile sessions on`. Model providers and programs named in a project's settings wait for `ctxfile allow`.
+- Your chats in other tools are read only after `ctxfile sessions on`. Whatever a project's settings name beyond the project, such as model providers, programs or note folders, waits for `ctxfile allow`.
 
 The full model, including what Sync adds and what a relay can never see, is documented at [ctxfile.dev/security](https://ctxfile.dev/security).
 

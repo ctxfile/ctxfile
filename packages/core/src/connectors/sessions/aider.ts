@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { SessionDigest } from "../../engine/types.js";
+import { isWithin, realPath } from "../../paths.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
 
@@ -87,18 +88,23 @@ export function createAiderConnector(options: AiderConnectorOptions = {}): Conne
   const maxSessions = options.maxSessions ?? 3;
   const maxTokensPerSession = options.maxTokensPerSession ?? 2_000;
 
-  const historyPath = (root: string): string =>
-    options.historyFile ?? path.join(root, ".aider.chat.history.md");
+  /** null when there is none, or when it is a link out of the project. */
+  const historyPath = (root: string): string | null => {
+    const file = options.historyFile ?? path.join(root, ".aider.chat.history.md");
+    if (!existsSync(file)) return null;
+    return options.historyFile !== undefined || isWithin(realPath(file), realPath(root)) ? file : null;
+  };
 
   return {
     name: "aider-sessions",
 
     isEnabled(config): boolean {
-      return existsSync(historyPath(config.root));
+      return historyPath(config.root) !== null;
     },
 
     async snapshot({ config }) {
       const filePath = historyPath(config.root);
+      if (filePath === null) return { sessions: [] };
       let raw: string;
       let mtimeMs: number;
       try {

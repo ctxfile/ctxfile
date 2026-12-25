@@ -84,6 +84,21 @@ describe("the key to encrypted memory", () => {
     if (process.platform !== "win32") expect(statSync(keyFile()).mode & 0o777).toBe(0o600);
   });
 
+  it("takes the key that opens what is stored, not the first one it finds", async () => {
+    writeKeyFile(some(3));
+    const { openEntry } = keychain({ ctxfile: some(7) });
+    const opensWith = (fill: number) => (key: Buffer) => key.equals(Buffer.alloc(32, fill));
+    expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true, opens: opensWith(3) })).toEqual(Buffer.alloc(32, 3));
+    expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true, opens: opensWith(7) })).toEqual(Buffer.alloc(32, 7));
+    await expect(getOrCreateKey({ homedir: home, openEntry, hasData: () => true, opens: opensWith(1) })).rejects.toThrow("key is missing");
+  });
+
+  it("asks to unlock the keychain when only a key for something else is at hand", async () => {
+    writeKeyFile(some(3));
+    const locked = () => Promise.reject(new Error("User interaction is not allowed."));
+    await expect(getOrCreateKey({ homedir: home, openEntry: locked, hasData: () => true, opens: () => false })).rejects.toThrow("Unlock your keychain");
+  });
+
   it("refuses a damaged key instead of writing over it", async () => {
     const { save, openEntry } = keychain({ ctxfile: "c2hvcnQ=" });
     await expect(getOrCreateKey({ homedir: home, openEntry, hasData: () => true })).rejects.toThrow("key is damaged");

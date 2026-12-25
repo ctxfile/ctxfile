@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { allowSettings, settingsRequest } from "../src/permissions.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { sendPingIfDue, type FetchLike } from "../src/telemetry.js";
 
@@ -23,7 +24,10 @@ describe("telemetry ping", () => {
   // ~/.ctxfile store (which would add usage counts from other runs).
   function configWith(telemetry?: { enabled: boolean; endpoint?: string }) {
     writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache"), ...(telemetry ? { telemetry } : {}) }));
-    return loadConfig({ root: dir, env: {} });
+    const config = loadConfig({ root: dir, env: {} });
+    const request = settingsRequest(config);
+    if (request) allowSettings(config, request.hash, dir); // the yes is asked for in permissions.test.ts
+    return config;
   }
 
   it("is off by default and sends nothing", async () => {
@@ -32,7 +36,7 @@ describe("telemetry ping", () => {
       called = true;
       return new Response("{}");
     };
-    const sent = await sendPingIfDue(configWith(), { fetchImpl, stateFilePath });
+    const sent = await sendPingIfDue(configWith(), { fetchImpl, homedir: dir, stateFilePath });
     expect(sent).toBe(false);
     expect(called).toBe(false);
   });
@@ -46,7 +50,7 @@ describe("telemetry ping", () => {
       return new Response("{}");
     };
     const config = configWith({ enabled: true, endpoint: "https://ping.example.com/v1/ping" });
-    const sent = await sendPingIfDue(config, { fetchImpl, stateFilePath });
+    const sent = await sendPingIfDue(config, { fetchImpl, homedir: dir, stateFilePath });
 
     expect(sent).toBe(true);
     expect(url).toBe("https://ping.example.com/v1/ping");
@@ -85,7 +89,7 @@ describe("telemetry ping", () => {
       payload = JSON.parse(String(init?.body));
       return new Response("{}");
     };
-    expect(await sendPingIfDue(config, { fetchImpl, stateFilePath, now: new Date(now) })).toBe(true);
+    expect(await sendPingIfDue(config, { fetchImpl, homedir: dir, stateFilePath, now: new Date(now) })).toBe(true);
     expect(Object.keys(payload!).sort()).toEqual(["installId", "os", "usage", "version"]);
     expect(payload!.usage).toEqual({
       cross_vendor_threads_30d: 1,
@@ -106,9 +110,9 @@ describe("telemetry ping", () => {
       return new Response("{}");
     };
     const config = configWith({ enabled: true });
-    const first = await sendPingIfDue(config, { fetchImpl, stateFilePath, now: new Date("2026-07-01T00:00:00Z") });
-    const second = await sendPingIfDue(config, { fetchImpl, stateFilePath, now: new Date("2026-07-03T00:00:00Z") });
-    const third = await sendPingIfDue(config, { fetchImpl, stateFilePath, now: new Date("2026-07-09T00:00:00Z") });
+    const first = await sendPingIfDue(config, { fetchImpl, homedir: dir, stateFilePath, now: new Date("2026-07-01T00:00:00Z") });
+    const second = await sendPingIfDue(config, { fetchImpl, homedir: dir, stateFilePath, now: new Date("2026-07-03T00:00:00Z") });
+    const third = await sendPingIfDue(config, { fetchImpl, homedir: dir, stateFilePath, now: new Date("2026-07-09T00:00:00Z") });
 
     expect([first, second, third]).toEqual([true, false, true]);
     expect(bodies).toHaveLength(2);
@@ -126,7 +130,7 @@ describe("telemetry ping", () => {
       return new Response(null, { status: ids.length === 1 ? 503 : 204 });
     };
     const ping = (day: number) => sendPingIfDue(config, {
-      stateFilePath, fetchImpl, now: new Date(Date.UTC(2026, 1, day)),
+      stateFilePath, homedir: dir, fetchImpl, now: new Date(Date.UTC(2026, 1, day)),
     });
     expect(await ping(1)).toBe(false);
     expect(await ping(2)).toBe(false);
@@ -141,6 +145,7 @@ describe("telemetry ping", () => {
     const config = configWith({ enabled: true });
     const sent = await sendPingIfDue(config, {
       stateFilePath: dir,
+      homedir: dir,
       fetchImpl: async () => { calls += 1; return new Response("{}"); },
     });
     expect(sent).toBe(false);
@@ -151,7 +156,7 @@ describe("telemetry ping", () => {
     const fetchImpl: FetchLike = async () => {
       throw new Error("offline");
     };
-    const sent = await sendPingIfDue(configWith({ enabled: true }), { fetchImpl, stateFilePath });
+    const sent = await sendPingIfDue(configWith({ enabled: true }), { fetchImpl, homedir: dir, stateFilePath });
     expect(sent).toBe(false);
   });
 });

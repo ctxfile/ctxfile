@@ -64,7 +64,7 @@ export default function Privacy() {
             <tr>
               <td>telemetry ping</td>
               <td>
-                <code>telemetry.enabled: true</code> in config
+                <code>telemetry.enabled: true</code> in config, and your OK with <code>ctxfile allow</code>
               </td>
               <td>An anonymous weekly ping: install count plus four usage counts (see below)</td>
             </tr>
@@ -109,7 +109,9 @@ export default function Privacy() {
       <p>
         Agents&apos; cross-session memory and your playbooks have their own encrypted
         stores under <code>~/.ctxfile/</code>. Their content is encrypted with AES-256-GCM; the key lives
-        in your OS keychain, not on disk next to the data. Every entry records its provenance: which tool wrote
+        in your OS keychain, not on disk next to the data. If ctxfile can&apos;t reach a keychain when it first
+        needs a key, for example on a server, it keeps the key in <code>~/.ctxfile/memory.key</code>, a file only
+        your user can read. Protect that file like the data itself. Every entry records its provenance: which tool wrote
         it, when, and from what source.
       </p>
 
@@ -134,7 +136,7 @@ export default function Privacy() {
 
       <h2>Telemetry, precisely</h2>
       <p>
-        <strong>Off by default.</strong> If, and only if, you set <code>telemetry.enabled: true</code>, an
+        <strong>Off by default.</strong> If, and only if, you set <code>telemetry.enabled: true</code> and say yes to it with <code>ctxfile allow</code>, an
         anonymous ping is sent at most once a week containing: a random install UUID, the version string, a
         coarse OS platform name, and, since 0.7.0, four whole numbers counted from your local store across all
         projects on this machine:

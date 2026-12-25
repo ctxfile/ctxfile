@@ -4,7 +4,9 @@ import ignore, { type Ignore } from "ignore";
 import type { ResolvedConfig, VaultSpec } from "../config.js";
 import { estimateTokens, truncateToTokens } from "../engine/tokens.js";
 import type { VaultNote } from "../engine/types.js";
+import { outsideVault, settingsAllowed } from "../permissions.js";
 import { isDeniedPath, redactContent } from "../redact.js";
+import { UserError } from "../user-error.js";
 import type { Connector, SnapshotHints, SnapshotInput } from "./types.js";
 import { parseFrontmatterHead, tokenizeTitle, type NoteFrontmatter } from "./vault-frontmatter.js";
 import { extractWikilinks, WikilinkResolver } from "./wikilinks.js";
@@ -216,7 +218,7 @@ function selectNotes(vault: VaultSpec, input: SnapshotInput): { selected: Select
   return { selected, allRelPaths: candidates.map((c) => c.relPath) };
 }
 
-function createVaultConnector(vault: VaultSpec): Connector {
+function createVaultConnector(vault: VaultSpec, homedir?: string): Connector {
   return {
     name: `vault:${vault.name}`,
 
@@ -225,6 +227,9 @@ function createVaultConnector(vault: VaultSpec): Connector {
     },
 
     async snapshot(input: SnapshotInput) {
+      if (outsideVault(vault, input.config.root) !== null && !settingsAllowed(input.config, homedir)) {
+        throw new UserError("Notes from outside this project need your OK. Run `ctxfile allow` in this project.");
+      }
       const stat = statSync(vault.path); // throws → connector status "error"
       if (!stat.isDirectory()) throw new Error(`vault path is not a directory: ${vault.path}`);
       const { selected, allRelPaths } = selectNotes(vault, input);
@@ -260,6 +265,6 @@ function createVaultConnector(vault: VaultSpec): Connector {
   };
 }
 
-export function createVaultConnectors(config: ResolvedConfig): Connector[] {
-  return config.vaults.map((vault) => createVaultConnector(vault));
+export function createVaultConnectors(config: ResolvedConfig, homedir?: string): Connector[] {
+  return config.vaults.map((vault) => createVaultConnector(vault, homedir));
 }

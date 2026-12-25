@@ -56,8 +56,9 @@ ctxfile sessions off --everywhere      # stop, for every project without its own
 
       <h2 id="allow">Say yes to a project&apos;s settings</h2>
       <p>
-        A project&apos;s <code>.ctxfile.json</code> can name model providers and a program for voice notes. A
-        project you cloned could name anything, so ctxfile shows you exactly what it asks for and waits:
+        A project&apos;s <code>.ctxfile.json</code> can name model providers, a program for voice notes, note
+        folders outside the project, the usage ping, and who may connect to <code>ctxfile serve</code>. A project
+        you cloned could name anything, so ctxfile shows you exactly what it asks for and waits:
       </p>
       <pre>
         <code>ctxfile allow</code>

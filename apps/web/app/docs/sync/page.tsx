@@ -133,7 +133,8 @@ export default function SyncDocs() {
       <p>
         Same engine, same nine tools, over HTTP. Loopback-only by default; binding beyond loopback requires
         bearer tokens (values live in env vars, never in the config file), and each MCP session is bound to
-        the token that opened it. This is the same door the relay is built from.
+        the token that opened it. This is the same door the relay is built from. A host or tokens in{" "}
+        <code>.ctxfile.json</code> need <code>ctxfile allow</code> once.
       </p>
 
       <h2>Run the whole loop yourself, today</h2>

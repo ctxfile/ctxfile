@@ -169,8 +169,10 @@ describe("the tools for this computer only", () => {
     it("sends the project without its secrets after that", async () => {
       writeFileSync(path.join(root, "README.md"), "# Demo\ntoken ghp_abcdefghijklmnopqrstuvwxyz0123456789\n");
       const { call } = await connect({ settings, providers, ok: true });
-      expect((await call("consult", { question: "Which database?" })).text).toContain("Use SQLite.");
+      expect((await call("consult", { question: "Which database? AWS key AKIAIOSFODNN7EXAMPLE" })).text).toContain("Use SQLite.");
       expect(ask).toHaveBeenCalledOnce();
+      expect(ask.mock.calls[0]![1]).toContain("Which database?");
+      expect(ask.mock.calls[0]![1]).not.toContain("AKIAIOSFODNN7EXAMPLE");
       expect(ask.mock.calls[0]![0]).toContain("# Demo");
       expect(ask.mock.calls[0]![0]).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     });

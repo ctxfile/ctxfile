@@ -42,6 +42,8 @@ import {
 import { sendPingIfDue } from "./telemetry.js";
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
 import { ACCESS_USAGE, explainRetiredCommand, runAllow, runCleanup, runSessions } from "./cli-access.js";
+import { allowChange, serveAsks, settingsAllowed } from "./permissions.js";
+import { UserError } from "./user-error.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
@@ -299,6 +301,10 @@ async function runServe(args: CliArgs): Promise<void> {
   if (config.serve.tokens.length > 0 && tokens.length === 0) {
     throw new Error("serve.tokens is configured but no token env vars are set; refusing to start unauthenticated");
   }
+  // A project you cloned could open itself to the network, or take a value anyone can guess for a token.
+  if (serveAsks(config).length > 0 && !settingsAllowed(config)) {
+    throw new UserError("this project's settings decide who may connect, and that needs your OK. Run 'ctxfile allow' in this project first");
+  }
   const host = args.host ?? config.serve.host;
   const port = args.port ?? config.serve.port;
   const running = await startHttpServer(config, runtime, { port, host, tokens });
@@ -345,6 +351,9 @@ async function maybeOfferVault(config: ResolvedConfig, configPath: string, nonIn
     console.error(
       `ctxfile: vault connected in .ctxfile.json${excludes.length > 0 ? ` (excluded by default: ${excludes.join(", ")})` : ""}. Tune include/exclude there any time.`
     );
+    if (!allowChange(config, loadConfig({ root: config.root, configPath }))) {
+      console.error("ctxfile: this project's settings ask for more than that. Run 'ctxfile allow' to look at it and to turn the vault on.");
+    }
   } else if (result === "exists") {
     console.error("ctxfile: .ctxfile.json already has a vaults entry; left untouched.");
   } else {
