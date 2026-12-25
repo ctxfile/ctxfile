@@ -21,6 +21,9 @@ const ALWAYS_EXCLUDED_DIRS = new Set([
   "venv",
 ]);
 
+/** Aider keeps its chats and settings in the project. They are not project files: the session connector reads the chats, once the user allows it. */
+const TOOL_FILES = /^\.aider/;
+
 const BINARY_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar",
   ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".sqlite",
@@ -76,7 +79,7 @@ function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | nu
       // Never follow symlinks: they could point outside the declared root
       // (a symlink's Dirent already reports isFile()/isDirectory() false, so
       // this is an explicit guarantee, not a behavior change).
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || TOOL_FILES.test(entry.name)) continue;
       if (entry.isDirectory()) {
         if (ALWAYS_EXCLUDED_DIRS.has(entry.name)) continue;
         if (ig.ignores(`${rel}/`)) continue;

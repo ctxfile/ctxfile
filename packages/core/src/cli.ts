@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readActivationCode } from "./activation-code.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
 import {
   buildExportEnvelope,
@@ -13,7 +12,6 @@ import {
   type ExportProfile,
 } from "./export.js";
 import { installHook, uninstallHook } from "./hooks.js";
-import { loadProModule } from "./plugin.js";
 import { IngestStore } from "./storage/ingest-store.js";
 import {
   BEHAVIOR_HARNESSES,
@@ -42,9 +40,8 @@ import {
   recoverVault,
 } from "./sync/vault.js";
 import { sendPingIfDue } from "./telemetry.js";
-import { storeLicenseKey } from "./license-store.js";
-import { installedProVersion, installPro, readActivatedCredential } from "./pro-install.js";
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
+import { ACCESS_USAGE, explainRetiredCommand, runAllow, runCleanup, runSessions } from "./cli-access.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
@@ -70,8 +67,9 @@ Usage: ctxfile [options]
        ctxfile tasks [list|show|post|approve|reject|cancel|approve-effect|deny-effect|freeze|off|on|status] [options]
        ctxfile vault create|join|recover|status|delete [options]
        ctxfile sync [options]
-       ctxfile activate [<key>] [--no-install]
-       ctxfile pro install|status
+       ctxfile sessions [on|off] [<tool>...] [--everywhere]
+       ctxfile allow
+       ctxfile cleanup [--yes]
 
 Options:
   --root <dir>      Project root to snapshot (default: current directory)
@@ -79,16 +77,9 @@ Options:
   --version         Print version and exit
   --help            Print this help and exit
 
-serve options (Pro; the HTTP door: same tools over Streamable HTTP):
+serve options (the HTTP door: same tools over Streamable HTTP):
   --port <n>        Port to listen on (default: 4949, or serve.port in .ctxfile.json)
   --host <h>        Bind address (default: 127.0.0.1; non-loopback requires serve.tokens)
-
-activate / pro (the paid add-on, https://ctxfile.dev/pricing):
-  activate          Ask for the activation code from your Pro email (hidden, or piped
-                    in), store it, then download and install Pro (--no-install only
-                    stores it). A <key> argument works too, but stays in shell history
-  pro install       Download and install the latest Pro again (update or repair)
-  pro status        Show the installed Pro version and whether it is active
 
 ui options:
   --port <n>        Local dashboard port (default: 4747; next 10 tried if busy)
@@ -109,6 +100,7 @@ ingest (agent-reported sessions via ingest_context / save_session):
 
 ${MEMORY_USAGE}
 ${TASKS_USAGE}
+${ACCESS_USAGE}
 connect (register ctxfile in your MCP clients):
 ${CONNECT_USAGE.replace(/^/gm, "  ")}
 
@@ -250,54 +242,15 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-async function activate(argv: string[]): Promise<void> {
-  const key =
-    argv.find((arg) => !arg.startsWith("--")) ??
-    (await readActivationCode({ input: process.stdin, output: process.stderr }));
-  const { filePath, detail } = storeLicenseKey(key);
-  console.error(`license stored at ${filePath} (${detail}); signature is verified when the server starts`);
-  if (argv.includes("--no-install") || readActivatedCredential() === null) return;
-  try {
-    await downloadPro();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`your code is saved, but Pro is not installed yet: ${reason}. Try again with: ctxfile pro install`);
-  }
-}
-
-async function downloadPro(): Promise<void> {
-  const credential = readActivatedCredential();
-  if (credential === null) {
-    throw new Error("no subscription is activated on this machine; run 'ctxfile activate' and paste the code from your Pro email first");
-  }
-  console.error("ctxfile: downloading Pro...");
-  const { version, dir } = await installPro(credential);
-  console.error(`ctxfile: Pro ${version} installed in ${dir}. Restart your AI tools to start using it.`);
-}
-
-async function runPro(argv: string[]): Promise<void> {
-  if (argv[0] === "install") return downloadPro();
-  if (argv[0] !== "status") throw new Error('pro requires "install" or "status" (see --help)');
-  const pro = await loadProModule();
-  if (pro === null) {
-    console.error("ctxfile: Pro is not installed (see https://ctxfile.dev/docs/pro)");
-    return;
-  }
-  const version = installedProVersion();
-  console.error(`ctxfile: Pro ${version ?? "(linked package)"} is installed; ${pro.licenseStatus() ?? "active"}`);
-}
-
 async function runUi(args: CliArgs): Promise<void> {
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
+  const runtime = createRuntime(config);
   const token = generateToken();
   const staticDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "ui-dist");
   const server = createUiServer({
     config,
     service: runtime.service,
-    pro: runtime.pro,
-    proActive: runtime.proActive,
+    stores: runtime.stores,
     token,
     staticDir: existsSync(staticDir) ? staticDir : undefined,
     memory: runtime.ingest?.memory ?? null,
@@ -332,19 +285,8 @@ function openBrowser(url: string): void {
     can reach this project's context. Loopback-only unless tokens exist. */
 async function runServe(args: CliArgs): Promise<void> {
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
-  // The transport lives in the open core (auditable); the convenience of
-  // running it is Pro, per the pricing ladder. Everything stays free on stdio.
-  if (!runtime.proActive) {
-    if (runtime.pro === null && readActivatedCredential() !== null) {
-      throw new Error("ctxfile serve needs Pro, which is activated but not installed here. Run: ctxfile pro install");
-    }
-    throw new Error(
-      "ctxfile serve requires an active Pro license ('ctxfile activate <key>', https://ctxfile.dev/pricing). " +
-        "Every tool, threads, memory and tasks included, stays free over stdio."
-    );
-  }
+  // The chats of other tools stay on this computer, whatever the user allowed here.
+  const runtime = createRuntime(config, { sessions: false });
   const tokens: ResolvedServeToken[] = [];
   for (const spec of config.serve.tokens) {
     const value = process.env[spec.tokenEnv]?.trim();
@@ -738,8 +680,7 @@ ctxfile: out of version control unless that is exactly what you intend.`;
 async function runExport(args: CliArgs): Promise<void> {
   const config = loadConfig({ root: args.root, configPath: args.configPath });
   const profile = args.profile ?? config.export.profile;
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
+  const runtime = createRuntime(config);
   // Always rebuild: an export is an explicit act and must reflect the working
   // tree as it is now, not a cache from up to cacheMaxAgeMs ago.
   const ctx = await runtime.service.rebuild();
@@ -863,12 +804,20 @@ async function main(): Promise<void> {
     await runDemo(demoCall);
     return;
   }
-  if (argv[0] === "activate") {
-    await activate(argv.slice(1));
+  if (argv[0] === "activate" || argv[0] === "pro") {
+    explainRetiredCommand();
     return;
   }
-  if (argv[0] === "pro") {
-    await runPro(argv.slice(1));
+  if (argv[0] === "sessions") {
+    await runSessions(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "allow") {
+    await runAllow(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "cleanup") {
+    await runCleanup(argv.slice(1));
     return;
   }
   if (argv[0] === "ingest" && argv[1] === "import") {
@@ -929,8 +878,7 @@ async function main(): Promise<void> {
   }
   const args = parseArgs(argv);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const server = createServer(config, { pro });
+  const server = createServer(config);
   await server.connect(new StdioServerTransport());
   // stdout is reserved for JSON-RPC; all diagnostics go to stderr.
   console.error(`ctxfile v${VERSION} serving ${config.root} over stdio`);

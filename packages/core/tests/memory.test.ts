@@ -515,7 +515,7 @@ describe("ui memory routes", () => {
       sessionSummary: null,
     };
     token = generateToken();
-    server = createUiServer({ config, service: stubService(ctx), pro: null, proActive: false, token, memory: withStore ? store.memory : null });
+    server = createUiServer({ config, service: stubService(ctx), token, memory: withStore ? store.memory : null });
     port = await listenOnAvailablePort(server, 0);
   }
 

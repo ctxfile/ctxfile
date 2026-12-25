@@ -61,8 +61,6 @@ async function start(withStore = true): Promise<void> {
   server = createUiServer({
     config,
     service: stubService(config.root),
-    pro: null,
-    proActive: false,
     token,
     ingest: withStore ? store : null,
     now: () => NOW,

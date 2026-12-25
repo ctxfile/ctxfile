@@ -57,6 +57,11 @@ describe("fileConnector", () => {
     expect(JSON.stringify(result)).not.toContain("supersecret");
   });
 
+  it("leaves out what Aider keeps in the project: chats are read only after the user allows it", async () => {
+    for (const name of [".aider.chat.history.md", ".aider.input.history", ".aider.conf.yml"]) writeFileSync(path.join(dir, name), "the velvet plan");
+    expect(JSON.stringify(await snapshot())).not.toContain("velvet plan");
+  });
+
   it("redacts secrets in collected file content", async () => {
     const result = await snapshot();
     const indexFile = result.keyFiles!.find((f) => f.path === "src/index.ts");

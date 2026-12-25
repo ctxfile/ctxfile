@@ -4,14 +4,10 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import os from "node:os";
 import path from "node:path";
 import { loadOrCreateApprovalKey, presentTask, trustedApproverKeys, type ApprovalKey } from "../approval-keys.js";
-import type { ResolvedConfig } from "../config.js";
 import { filterScope } from "../engine/build.js";
 import { CONTEXT_SCOPES, type ContextObject, type ContextScope } from "../engine/types.js";
 import type { SnapshotService } from "../engine/service.js";
-import { inspectLicenseKey } from "../license-inspect.js";
-import { storeLicenseKey } from "../license-store.js";
 import { extractJsonPayload, memoryImportPrompt, memoryInputSchema, withMemoryDefaults } from "../memory.js";
-import type { ProModule, ProUiFeatures } from "../plugin.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import type { MemoryListScope, MemoryListStatus, MemoryStore } from "../storage/memory-store.js";
 import { readTasksSwitch, writeTasksSwitch } from "../storage/task-store.js";
@@ -26,19 +22,19 @@ import {
   type TaskRecord,
 } from "../tasks.js";
 import { VERSION } from "../version.js";
+import { openEventStream, readJsonBody, sendJson } from "./http.js";
+import { handleLocalApi, localState, type LocalApiDeps } from "./local-api.js";
 import { memoryMap } from "./memory-map.js";
 import { hostAllowed, tokenMatches } from "./security.js";
 import { isWaitingOnYou, taskView, type TaskView } from "./task-view.js";
 
 export const DEFAULT_UI_PORT = 4747;
-const MAX_BODY_BYTES = 64 * 1024;
 /** A pasted memory export can hold 100 entries of up to 1,000 chars each. */
 const MAX_IMPORT_BODY_BYTES = 512 * 1024;
 /** Task ids are `t_` + 20 lowercase hex characters (newTaskId). */
 const TASK_ID = /^t_[0-9a-f]{20}$/;
 const MAX_REASON_CHARS = 1_000;
 const MAX_THREAD_CHARS = 200;
-const NO_FEATURES: ProUiFeatures = { sessions: false, memory: false, consult: false, voice: false };
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -52,15 +48,11 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'";
 
-export interface UiServerDeps {
-  config: ResolvedConfig;
+export interface UiServerDeps extends LocalApiDeps {
   service: SnapshotService;
-  pro: ProModule | null;
-  proActive: boolean;
   token: string;
   staticDir?: string;
-  homedir?: string;
-  /** Free imported memory (core, not Pro); null/absent when the store is off. */
+  /** Imported memory; null/absent when the store is off. */
   memory?: MemoryStore | null;
   /** Cross-agent tasks and the Phase 0 gate counters (the shared ingest
       store); null/absent when the store is off. */
@@ -131,37 +123,14 @@ function optionalGranted(body: Record<string, unknown>): TaskCapability[] | unde
   return out;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
-  res.end(JSON.stringify(body));
-}
-
-async function readJsonBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > maxBytes) throw new Error("request body too large");
-    chunks.push(chunk as Buffer);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  return text ? JSON.parse(text) : {};
-}
-
 /** Everything /state serves is a summary; secret VALUES (tokens, keys) never appear. */
 function buildState(deps: UiServerDeps): unknown {
-  const { config, service, pro, proActive } = deps;
+  const { config, service } = deps;
   const latest = service.latestCached();
   return {
     version: VERSION,
     root: config.root,
-    license: {
-      installed: pro !== null,
-      active: proActive,
-      status: pro?.licenseStatus() ?? null,
-      features: (proActive && pro?.ui?.features()) || NO_FEATURES,
-      licenseInfo: proActive ? (pro?.ui?.licenseInfo?.() ?? null) : null,
-    },
+    ...localState(deps),
     config: {
       tokenBudget: config.tokenBudget,
       maxFileTokens: config.maxFileTokens,
@@ -184,19 +153,6 @@ function buildState(deps: UiServerDeps): unknown {
       : null,
     recent: service.recentSnapshots(20),
   };
-}
-
-function proGate(
-  deps: UiServerDeps,
-  feature: keyof ProUiFeatures,
-  res: ServerResponse
-): NonNullable<ProModule["ui"]> | null {
-  const ui = deps.proActive ? deps.pro?.ui : undefined;
-  if (!ui || !ui.features()[feature]) {
-    sendJson(res, 403, { error: "pro feature not available", feature, licensed: false });
-    return null;
-  }
-  return ui;
 }
 
 export function createUiServer(deps: UiServerDeps): Server {
@@ -255,46 +211,7 @@ export function createUiServer(deps: UiServerDeps): Server {
       return;
     }
 
-    if (route === "GET /api/internal/license") {
-      sendJson(res, 200, {
-        installed: deps.pro !== null,
-        active: deps.proActive,
-        status: deps.pro?.licenseStatus() ?? null,
-        features: (deps.proActive && deps.pro?.ui?.features()) || NO_FEATURES,
-        licenseInfo: deps.proActive ? (deps.pro?.ui?.licenseInfo?.() ?? null) : null,
-      });
-      return;
-    }
-
-    if (route === "POST /api/internal/license") {
-      let key: unknown;
-      try {
-        key = (await readJsonBody(req) as { key?: unknown }).key;
-      } catch (error) {
-        sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid body" });
-        return;
-      }
-      if (typeof key !== "string" || key.length === 0) {
-        sendJson(res, 400, { error: "body must be {\"key\": string}" });
-        return;
-      }
-      const inspection = inspectLicenseKey(key);
-      if (!inspection.ok) {
-        sendJson(res, 400, { error: `refusing to store license: ${inspection.detail}` });
-        return;
-      }
-      try {
-        const { detail } = storeLicenseKey(key, deps.homedir);
-        const next = deps.pro === null ? "; to download Pro, run in a terminal: ctxfile pro install" : "";
-        sendJson(res, 200, { stored: true, detail: `${detail}${next}`, restartRequired: true });
-      } catch (error) {
-        console.error(
-          `ctxfile ui: failed to store license key: ${error instanceof Error ? error.message : String(error)}`
-        );
-        sendJson(res, 500, { error: "failed to store license" });
-      }
-      return;
-    }
+    if (await handleLocalApi(deps, req, res, url.pathname)) return;
 
     if (url.pathname === "/api/internal/memories" || url.pathname.startsWith("/api/internal/memories/")) {
       await handleMemories(req, res, url);
@@ -330,76 +247,6 @@ export function createUiServer(deps: UiServerDeps): Server {
       return;
     }
 
-    if (route === "GET /api/internal/playbooks") {
-      const ui = proGate(deps, "memory", res);
-      if (ui) {
-        if (!ui.listPlaybooks) {
-          sendJson(res, 200, { entries: [] });
-          return;
-        }
-        sendJson(res, 200, { entries: await ui.listPlaybooks() });
-      }
-      return;
-    }
-
-    if ((req.method ?? "") === "DELETE" && url.pathname.startsWith("/api/internal/playbooks/")) {
-      const ui = proGate(deps, "memory", res);
-      if (ui) {
-        let id: string;
-        try {
-          id = decodeURIComponent(url.pathname.slice("/api/internal/playbooks/".length));
-        } catch {
-          sendJson(res, 400, { error: "bad path" });
-          return;
-        }
-        if (id.includes("/")) {
-          sendJson(res, 400, { error: "bad path" });
-          return;
-        }
-        sendJson(res, 200, { removed: ui.removePlaybook ? await ui.removePlaybook(id) : false });
-      }
-      return;
-    }
-
-    if (route === "GET /api/internal/memory") {
-      const ui = proGate(deps, "memory", res);
-      if (ui) sendJson(res, 200, { entries: await ui.listMemory() });
-      return;
-    }
-
-    if ((req.method ?? "") === "DELETE" && url.pathname.startsWith("/api/internal/memory/")) {
-      const ui = proGate(deps, "memory", res);
-      if (ui) {
-        let id: string;
-        try {
-          id = decodeURIComponent(url.pathname.slice("/api/internal/memory/".length));
-        } catch {
-          sendJson(res, 400, { error: "bad path" });
-          return;
-        }
-        // Pro memory ids are opaque and never contain "/"; reject defensively.
-        if (id.includes("/")) {
-          sendJson(res, 400, { error: "bad path" });
-          return;
-        }
-        sendJson(res, 200, { forgotten: await ui.forgetMemory(id) });
-      }
-      return;
-    }
-
-    if (route === "POST /api/internal/consult") {
-      const ui = proGate(deps, "consult", res);
-      if (!ui) return;
-      if (!ui.consult) {
-        sendJson(res, 501, { error: "consult UI streaming not implemented by this pro version" });
-        return;
-      }
-      // SSE streaming over the POST response; writeSse arrives in Task 7.
-      await streamConsult(req, res, ui);
-      return;
-    }
-
-    // POST /api/internal/snapshot and GET /api/internal/events are added in Task 7.
     if (await handleSnapshotRoutes(req, res, url)) return;
 
     sendJson(res, 404, { error: "not found" });
@@ -409,12 +256,7 @@ export function createUiServer(deps: UiServerDeps): Server {
   const sseClients = new Set<ServerResponse>();
 
   function openSse(res: ServerResponse): void {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-Content-Type-Options": "nosniff",
-    });
+    openEventStream(res);
     res.write(":ok\n\n");
     sseClients.add(res);
     res.on("close", () => sseClients.delete(res));
@@ -453,7 +295,8 @@ export function createUiServer(deps: UiServerDeps): Server {
     jobCounter += 1;
     const jobId = jobCounter;
     rebuildShared().catch((error: unknown) => {
-      broadcast("error", { message: error instanceof Error ? error.message : String(error) });
+      console.error(`ctxfile ui: snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+      broadcast("error", { message: "The snapshot could not be built. Try again." });
     });
     return { jobId, alreadyRunning: false };
   }
@@ -471,7 +314,7 @@ export function createUiServer(deps: UiServerDeps): Server {
     return false;
   }
 
-  /** Free imported memory: list, prompt, paste-import, approve, reject. */
+  /** Imported memory: list, prompt, paste-import, approve, reject. */
   async function handleMemories(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const store = deps.memory ?? null;
     const root = deps.config.root;
@@ -539,7 +382,7 @@ export function createUiServer(deps: UiServerDeps): Server {
     sendJson(res, 404, { error: "not found" });
   }
 
-  // --- cross-agent tasks (free, core) ---------------------------------------
+  // --- cross-agent tasks ---------------------------------------
   // The human half of the task state machine. Every decision is signed with
   // this device's approval key, exactly like `ctxfile tasks` on a terminal.
   // The MCP server runs in another process; both share the SQLite file, so
@@ -726,42 +569,6 @@ export function createUiServer(deps: UiServerDeps): Server {
       }
     }
     sendTransition(res, store, store.tasks.humanAction(root, id, action, humanContext(now)), now);
-  }
-
-  async function streamConsult(req: IncomingMessage, res: ServerResponse, ui: NonNullable<ProModule["ui"]>): Promise<void> {
-    let question: unknown;
-    try {
-      question = (await readJsonBody(req) as { question?: unknown }).question;
-    } catch (error) {
-      sendJson(res, 400, { error: error instanceof Error ? error.message : "invalid body" });
-      return;
-    }
-    if (typeof question !== "string" || question.length === 0) {
-      sendJson(res, 400, { error: "body must be {\"question\": string}" });
-      return;
-    }
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-Content-Type-Options": "nosniff",
-    });
-    try {
-      await ui.consult!(question, (event) => {
-        try {
-          res.write(`event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
-        } catch {
-          // client gone; ignore
-        }
-      });
-    } catch (error) {
-      try {
-        res.write(`event: error\ndata: ${JSON.stringify({ message: error instanceof Error ? error.message : String(error) })}\n\n`);
-      } catch {
-        // client gone; ignore
-      }
-    }
-    res.end();
   }
 
   function handleStatic(req: IncomingMessage, res: ServerResponse, url: URL): void {

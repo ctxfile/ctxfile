@@ -38,7 +38,7 @@ describe("ui static serving", () => {
     writeFileSync(path.join(staticDir, "assets", "app.js"), "console.log(1)");
     writeFileSync(path.join(dir, "outside.txt"), "SECRET-OUTSIDE");
     config = loadConfig({ root: dir });
-    server = createUiServer({ config, service: emptyService, pro: null, proActive: false, token: generateToken(), staticDir });
+    server = createUiServer({ config, service: emptyService, token: generateToken(), staticDir });
     port = await listenOnAvailablePort(server, 0);
   });
 
@@ -104,7 +104,7 @@ describe("ui static serving", () => {
 
   it("404s with a helpful message when staticDir is not configured", async () => {
     await new Promise((resolve) => server.close(resolve));
-    server = createUiServer({ config, service: emptyService, pro: null, proActive: false, token: generateToken() });
+    server = createUiServer({ config, service: emptyService, token: generateToken() });
     port = await listenOnAvailablePort(server, 0);
     const res = await get("/");
     expect(res.status).toBe(404);

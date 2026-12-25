@@ -29,7 +29,7 @@ describe("ctxfile serve (the HTTP door)", () => {
 
     const config = loadConfig({ root: dir, env: {} });
     store = new IngestStore(path.join(dir, "ingest.db"));
-    const runtime = createRuntime(config, { cache: null, ingest: store, pro: null, summarizer: null });
+    const runtime = createRuntime(config, { cache: null, ingest: store, summarizer: null });
     running = await startHttpServer(config, runtime, {
       port: 0,
       host: "127.0.0.1",
@@ -126,7 +126,7 @@ describe("ctxfile serve (the HTTP door)", () => {
     await ro.client.close();
   });
 
-  it("keeps Pro off the HTTP surface: exactly the free remote surface (nine tools)", async () => {
+  it("offers nothing that reaches the keychain, keys or programs: exactly these nine tools", async () => {
     const c = await connect("tok-full-secret", "surface-check");
     const { tools } = await c.client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([

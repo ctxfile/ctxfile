@@ -1,0 +1,191 @@
+import type { FetchLike, ResolvedConfig } from "../src/index.js";
+import { describe, expect, it } from "vitest";
+import { consult } from "../src/consult/consult.js";
+import { anthropicProvider, ollamaProvider, openAICompatProvider, providersFromConfig, type Provider } from "../src/consult/providers.js";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+describe("consult fan-out", () => {
+  const fake = (name: string, answer: string): Provider => ({ name, ask: async () => answer });
+  const failing = (name: string): Provider => ({
+    name,
+    ask: async () => {
+      throw new Error("provider down");
+    },
+  });
+
+  it("isolates provider failures", async () => {
+    const result = await consult([fake("a", "use sqlite"), failing("b"), fake("c", "use sqlite with wal")], "ctx", "storage?");
+    expect(result.answers).toHaveLength(3);
+    expect(result.answers[1]).toMatchObject({ provider: "b", answer: null, error: "could not answer" });
+    expect(result.diff).toContain("2 answered, 1 failed");
+    expect(result.diff).toContain("b failed: could not answer");
+  });
+
+  it("marks agreement and divergence between answers", async () => {
+    const agreeing = await consult(
+      [fake("a", "definitely use postgres with connection pooling"), fake("b", "use postgres and connection pooling definitely")],
+      "ctx",
+      "db?"
+    );
+    expect(agreeing.diff).toMatch(/largely agree|partially agree/);
+
+    const diverging = await consult([fake("a", "rewrite everything in rust immediately"), fake("b", "keep typescript, add caching layers")], "ctx", "q");
+    expect(diverging.diff).toContain("diverge");
+  });
+
+  it("includes answers side-by-side", async () => {
+    const result = await consult([fake("a", "ANSWER-A")], "ctx", "q");
+    expect(result.diff).toContain("### a");
+    expect(result.diff).toContain("ANSWER-A");
+  });
+});
+
+describe("provider request contracts", () => {
+  it("anthropic: x-api-key + anthropic-version headers, messages body, content blocks response", async () => {
+    let seen: { url: string; headers: Headers; body: Record<string, unknown> } | null = null;
+    const fetchImpl: FetchLike = async (url, init) => {
+      seen = { url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) };
+      return jsonResponse({ content: [{ type: "text", text: "claude says hi" }] });
+    };
+    const answer = await anthropicProvider("sk-ant-test", "claude-sonnet-5", fetchImpl).ask("CTX", "Q?");
+    expect(answer).toBe("claude says hi");
+    expect(seen!.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(seen!.headers.get("x-api-key")).toBe("sk-ant-test");
+    expect(seen!.headers.get("anthropic-version")).toBe("2023-06-01");
+    expect(seen!.body.model).toBe("claude-sonnet-5");
+    expect(seen!.body.max_tokens).toBeGreaterThan(0);
+    const messages = seen!.body.messages as { role: string; content: string }[];
+    expect(messages[0]!.content).toContain("CTX");
+    expect(messages[0]!.content).toContain("Q?");
+  });
+
+  it("openai-compatible: bearer auth and choices response", async () => {
+    let seen: { url: string; headers: Headers } | null = null;
+    const fetchImpl: FetchLike = async (url, init) => {
+      seen = { url: String(url), headers: new Headers(init?.headers) };
+      return jsonResponse({ choices: [{ message: { content: "gpt says hi" } }] });
+    };
+    const answer = await openAICompatProvider("https://api.example.com/v1", "key123", "gpt-test", fetchImpl).ask("ctx", "q");
+    expect(answer).toBe("gpt says hi");
+    expect(seen!.url).toBe("https://api.example.com/v1/chat/completions");
+    expect(seen!.headers.get("authorization")).toBe("Bearer key123");
+  });
+
+  it("ollama: native /api/chat with stream false", async () => {
+    let body: Record<string, unknown> | null = null;
+    const fetchImpl: FetchLike = async (_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return jsonResponse({ message: { content: "gemma says hi" } });
+    };
+    const answer = await ollamaProvider("http://localhost:11434", "gemma3:4b", fetchImpl).ask("ctx", "q");
+    expect(answer).toBe("gemma says hi");
+    expect(body!.stream).toBe(false);
+    expect(body!.model).toBe("gemma3:4b");
+  });
+
+  it("providers throw on http errors", async () => {
+    const fetchImpl: FetchLike = async () => jsonResponse({ error: "nope" }, 500);
+    await expect(anthropicProvider("k", undefined, fetchImpl).ask("c", "q")).rejects.toThrow(/500/);
+  });
+});
+
+describe("providersFromConfig", () => {
+  const configWith = (providers: ResolvedConfig["consult"]["providers"]): ResolvedConfig =>
+    ({ consult: { providers }, ollama: { baseUrl: "http://localhost:11434", model: null, summarize: false } }) as ResolvedConfig;
+
+  it("maps openrouter to the OpenAI-compatible client with the OpenRouter base URL", () => {
+    const providers = providersFromConfig(configWith([{ type: "openrouter", model: "openai/gpt-5.2" }]), {
+      OPENROUTER_API_KEY: "or-key",
+    });
+    expect(providers).toHaveLength(1);
+    expect(providers[0]!.name).toBe("openai-compat/openai/gpt-5.2");
+  });
+
+  it("openrouter honors a custom apiKeyEnv and skips silently without a key", () => {
+    const named = providersFromConfig(configWith([{ type: "openrouter", model: "x", apiKeyEnv: "MY_OR_KEY" }]), { MY_OR_KEY: "k" });
+    expect(named).toHaveLength(1);
+    const keyless = providersFromConfig(configWith([{ type: "openrouter", model: "x" }]), {});
+    expect(keyless).toHaveLength(0);
+  });
+
+  it("openrouter requires a model", () => {
+    const providers = providersFromConfig(configWith([{ type: "openrouter" }]), { OPENROUTER_API_KEY: "k" });
+    expect(providers).toHaveLength(0);
+  });
+
+  it("openrouter sends the request to openrouter.ai with bearer auth", async () => {
+    let seen: { url: string; headers: Headers } | null = null;
+    const provider = openAICompatProvider("https://openrouter.ai/api/v1", "or-key", "anthropic/claude-sonnet-5", async (url, init) => {
+      seen = { url: String(url), headers: new Headers(init?.headers) };
+      return jsonResponse({ choices: [{ message: { content: "routed" } }] });
+    });
+    expect(await provider.ask("ctx", "q")).toBe("routed");
+    expect(seen!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(seen!.headers.get("authorization")).toBe("Bearer or-key");
+  });
+});
+
+describe("consulting with limits", () => {
+  const slow = (signals: AbortSignal[]): Provider => ({
+    name: "slow",
+    ask: (_context, _question, signal) => {
+      if (signal) signals.push(signal);
+      return new Promise(() => {}); // never answers, and doesn't listen either
+    },
+  });
+  const quick: Provider = { name: "quick", ask: () => Promise.resolve("use sqlite") };
+
+  it("gives up on a model that takes too long, and keeps the other answers", async () => {
+    const signals: AbortSignal[] = [];
+    const heard: string[] = [];
+    const { answers } = await consult([slow(signals), quick], "ctx", "q", {
+      timeoutMs: 20,
+      onAnswer: ({ provider }) => heard.push(provider),
+    });
+    expect(answers).toEqual([
+      { provider: "slow", answer: null, error: "took too long to answer" },
+      { provider: "quick", answer: "use sqlite" },
+    ]);
+    expect(heard).toEqual(["quick", "slow"]);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it("stops asking when the user cancels", async () => {
+    const signals: AbortSignal[] = [];
+    const stop = new AbortController();
+    const asked = consult([slow(signals)], "ctx", "q", { signal: stop.signal });
+    stop.abort();
+    expect((await asked).answers).toEqual([{ provider: "slow", answer: null, error: "cancelled" }]);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it.each([
+    [401, "did not accept the key"],
+    [404, "does not know this model"],
+    [429, "is busy or over its limit"],
+    [500, "could not answer"],
+  ])("explains answer %i of a service without its code", async (status, error) => {
+    const provider = anthropicProvider("k", "m", () => Promise.resolve(jsonResponse({}, status)));
+    expect((await consult([provider], "ctx", "q")).answers).toEqual([{ provider: "anthropic/m", answer: null, error }]);
+  });
+
+  it("hands the stop signal to the request itself", async () => {
+    let signal: AbortSignal | null | undefined;
+    const provider = ollamaProvider("http://localhost:1", "m", (_url, init) => {
+      signal = init?.signal;
+      return Promise.resolve(jsonResponse({ message: { content: "hi" } }));
+    });
+    await consult([provider], "ctx", "q");
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("asks nobody once it is cancelled", async () => {
+    let asked = 0;
+    const counting: Provider = { name: "counting", ask: () => Promise.resolve(String(++asked)) };
+    await consult([counting], "ctx", "q", { signal: AbortSignal.abort() });
+    expect(asked).toBe(0);
+  });
+});

@@ -29,14 +29,16 @@ export function createSnapshotService(
   const { cache, connectors, summarizer } = deps;
   const ingest = deps.ingest ?? null;
   // Config fields that change snapshot output — a change invalidates the cache.
-  const staticFingerprint = JSON.stringify({
+  // Read on every use: the user can turn a tool's chats on or off meanwhile,
+  // and a snapshot that has them must not be served once they are off.
+  const staticFingerprint = (): string => JSON.stringify({
     tokenBudget: config.tokenBudget,
     maxFileTokens: config.maxFileTokens,
     include: config.include,
     exclude: config.exclude,
     notionPageIds: config.notion.pageIds,
     ollama: config.ollama.summarize ? config.ollama.model : null,
-    connectors: connectors.map((c) => c.name),
+    connectors: connectors.filter((c) => c.isEnabled(config)).map((c) => c.name),
     vaults: config.vaults,
   });
 
@@ -71,7 +73,7 @@ export function createSnapshotService(
       `latestCached`) only ever has to reason about one string shape. */
   function fingerprintFor(hints: SnapshotHints | undefined): string {
     const effectiveHints = config.vaults.length === 0 ? null : hints ?? null;
-    return JSON.stringify({ staticFingerprint, hints: effectiveHints });
+    return JSON.stringify({ staticFingerprint: staticFingerprint(), hints: effectiveHints });
   }
 
   async function rebuildWith(hints: SnapshotHints | undefined, onEvent?: (event: BuildEvent) => void): Promise<ContextObject> {
@@ -126,7 +128,7 @@ export function createSnapshotService(
       // churn even though the exact fingerprint (which folds in hints)
       // changes on every ingest. Match on the static-config prefix only, so
       // any hints variant of the current config still resolves.
-      const fpPrefix = `{"staticFingerprint":${JSON.stringify(staticFingerprint)}`;
+      const fpPrefix = `{"staticFingerprint":${JSON.stringify(staticFingerprint())}`;
       return cache.latestByPrefix(config.root, Number.POSITIVE_INFINITY, fpPrefix);
     },
     recentSnapshots(limit = 20): { createdAt: number; tokensUsed: number }[] {

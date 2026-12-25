@@ -29,6 +29,7 @@ import {
   memoryInputSchema,
   withMemoryDefaults,
 } from "./memory.js";
+import { localTools, playbookPrompts, type LocalToolsDeps } from "./local-tools.js";
 import { createRuntime, type Runtime, type RuntimeOptions } from "./runtime.js";
 import { presentTask, trustedApproverKeys } from "./approval-keys.js";
 import { readTasksSwitch } from "./storage/task-store.js";
@@ -68,10 +69,12 @@ export function createServer(config: ResolvedConfig, options: ServerOptions = {}
 
 export interface CreateServerForRuntimeOptions {
   scopes?: ServeScope[];
-  /** The HTTP door exposes only the free remote surface (context, threads,
-      sessions, memory, tasks); Pro tools stay on the stdio door until they
-      get their own remote scope story. */
+  /** The HTTP door exposes only the remote surface (context, threads,
+      sessions, memory, tasks). Tools that reach the keychain, the user's API
+      keys or programs stay on the stdio door. */
   surface?: "stdio" | "http";
+  /** Replaces what the stdio-only tools reach (tests). */
+  local?: Omit<LocalToolsDeps, "stores" | "ingest">;
   /** Bearer token name on the HTTP door, recorded as task provenance. */
   tokenName?: string | null;
 }
@@ -87,7 +90,7 @@ export function createServerForRuntime(
   runtime: Runtime,
   options: CreateServerForRuntimeOptions = {}
 ): McpServer {
-  const { service, ingest, pro, proActive } = runtime;
+  const { service, ingest, stores } = runtime;
   const surface = options.surface ?? "stdio";
   const scopes = options.scopes;
   const allowed = (scope: ServeScope): boolean => scopes === undefined || scopes.includes(scope);
@@ -765,8 +768,16 @@ export function createServerForRuntime(
     })
   );
 
-  if (surface === "stdio" && proActive && pro && pro.registerTools) {
-    pro.registerTools(server, config);
+  if (surface === "stdio") {
+    const deps: LocalToolsDeps = { ...options.local, stores, ingest };
+    for (const { name, run, ...tool } of localTools(config, deps)) {
+      server.registerTool(name, tool, (args, { signal }) => run(args, signal));
+    }
+    for (const { name, title, description, text } of playbookPrompts(deps)) {
+      server.registerPrompt(name, { title, description }, async () => ({
+        messages: [{ role: "user" as const, content: { type: "text" as const, text: await text() } }],
+      }));
+    }
   }
 
   return server;

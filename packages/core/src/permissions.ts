@@ -1,0 +1,151 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { canonicalJson } from "./canonical-json.js";
+import type { ConsultProviderSpec, ResolvedConfig } from "./config.js";
+import { singleLine } from "./tasks.js";
+import { UserError } from "./user-error.js";
+
+/**
+ * What the user allowed a project to do beyond reading itself. It is kept in
+ * the user's home folder, never in the project or its data folder: whoever
+ * wrote a cloned project's settings must not be able to say yes for the user.
+ */
+
+/** Tools whose chats about a project ctxfile can read. */
+export const SESSION_SOURCES = ["claude-code", "cursor", "codex", "opencode", "gemini", "aider", "openclaw", "hermes"] as const;
+export type SessionSource = (typeof SESSION_SOURCES)[number];
+
+interface Stored {
+  sessions?: SessionSource[];
+  /** The settings the user said yes to, as a hash. */
+  settings?: string;
+}
+interface PermissionsFile {
+  everywhere: Stored;
+  projects: Record<string, Stored>;
+}
+
+const permissionsPath = (homedir: string): string => path.join(homedir, ".ctxfile", "permissions.json");
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseStored(value: unknown): Stored {
+  if (!isRecord(value)) return {};
+  const { sessions, settings } = value;
+  return {
+    ...(Array.isArray(sessions) ? { sessions: SESSION_SOURCES.filter((source) => sessions.includes(source)) } : {}),
+    ...(typeof settings === "string" ? { settings } : {}),
+  };
+}
+
+/** Whatever can't be read counts as not allowed. */
+function read(homedir: string): PermissionsFile {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(permissionsPath(homedir), "utf8"));
+  } catch {
+    parsed = null;
+  }
+  const file = isRecord(parsed) ? parsed : {};
+  const projects = isRecord(file.projects) ? file.projects : {};
+  return {
+    everywhere: parseStored(file.everywhere),
+    projects: Object.fromEntries(Object.entries(projects).map(([root, value]) => [root, parseStored(value)])),
+  };
+}
+
+function write(homedir: string, file: PermissionsFile): void {
+  const target = permissionsPath(homedir);
+  mkdirSync(path.dirname(target), { recursive: true });
+  const draft = `${target}.${process.pid}.tmp`;
+  writeFileSync(draft, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  renameSync(draft, target);
+}
+
+function projectKey(root: string): string {
+  try {
+    return realpathSync(root);
+  } catch {
+    return path.resolve(root);
+  }
+}
+
+function update(homedir: string, root: string, change: Stored): void {
+  const file = read(homedir);
+  const key = projectKey(root);
+  write(homedir, { ...file, projects: { ...file.projects, [key]: { ...file.projects[key], ...change } } });
+}
+
+/** The tools whose chats may be read for this project; its own choice wins over the general one. */
+export function sessionSources(root: string, homedir = os.homedir()): SessionSource[] {
+  const { everywhere, projects } = read(homedir);
+  return projects[projectKey(root)]?.sessions ?? everywhere.sessions ?? [];
+}
+
+export function setSessionSources(where: string, sources: readonly SessionSource[], homedir = os.homedir()): void {
+  const sessions = SESSION_SOURCES.filter((source) => sources.includes(source));
+  if (where !== "everywhere") return update(homedir, where, { sessions });
+  const file = read(homedir);
+  write(homedir, { ...file, everywhere: { ...file.everywhere, sessions } });
+}
+
+export interface SettingsRequest {
+  /** Names exactly these settings, so a yes can't be used for others. */
+  hash: string;
+  /** What the settings ask for, each fit to follow "This project wants to". */
+  asks: string[];
+}
+
+/** Where a consult provider's requests go, and the environment variable whose value goes along. */
+export function providerTarget(spec: ConsultProviderSpec, config: ResolvedConfig): { url: string; keyEnv: string | null } {
+  switch (spec.type) {
+    case "anthropic":
+      return { url: "https://api.anthropic.com", keyEnv: spec.apiKeyEnv ?? "ANTHROPIC_API_KEY" };
+    case "openrouter":
+      return { url: spec.baseUrl ?? "https://openrouter.ai/api/v1", keyEnv: spec.apiKeyEnv ?? "OPENROUTER_API_KEY" };
+    case "openai-compatible":
+      return { url: spec.baseUrl ?? "", keyEnv: spec.apiKeyEnv ?? null };
+    case "ollama":
+      return { url: spec.baseUrl ?? config.ollama.baseUrl, keyEnv: null };
+  }
+}
+
+function isThisComputer(url: string): boolean {
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** What this project's settings need the user's yes for; null when nothing leaves or runs on this computer because of them. */
+export function settingsRequest(config: ResolvedConfig): SettingsRequest | null {
+  const asks: string[] = [];
+  for (const spec of config.consult.providers) {
+    const { url, keyEnv } = providerTarget(spec, config);
+    if (keyEnv === null && isThisComputer(url)) continue;
+    asks.push(`send this project's content${keyEnv === null ? "" : `, with the key in ${singleLine(keyEnv)},`} to ${singleLine(url) || "an unknown address"}`);
+  }
+  const { whisperPath, modelPath, audioDir } = config.voice;
+  if (whisperPath) asks.push(`run the program ${singleLine(whisperPath)}`);
+  if (modelPath) asks.push(`use the speech model ${singleLine(modelPath)}`);
+  if (audioDir) asks.push(`read audio files in ${singleLine(audioDir)}`);
+  if (asks.length === 0) return null;
+  const named = { consult: config.consult.providers, voice: config.voice, ollama: config.ollama.baseUrl };
+  return { hash: createHash("sha256").update(canonicalJson(named)).digest("hex"), asks };
+}
+
+export function settingsAllowed(config: ResolvedConfig, homedir = os.homedir()): boolean {
+  const request = settingsRequest(config);
+  return request === null || read(homedir).projects[projectKey(config.root)]?.settings === request.hash;
+}
+
+/** Keeps the user's yes. `shown` is the hash of what they saw, so nothing can change in between. */
+export function allowSettings(config: ResolvedConfig, shown: string, homedir = os.homedir()): void {
+  const request = settingsRequest(config);
+  if (request === null) return;
+  if (request.hash !== shown) throw new UserError("This project's settings changed in the meantime. Look at them again.");
+  update(homedir, config.root, { settings: request.hash });
+}

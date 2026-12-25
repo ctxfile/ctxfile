@@ -221,7 +221,7 @@ describe("runtime vault registration", () => {
     const vault = mkdtempSync(path.join(os.tmpdir(), "cb-rt-vault-"));
     writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: vault, name: "wk" }] }));
     const config = loadConfig({ root: dir, env: {} });
-    const runtime = createRuntime(config, { cache: null, pro: null });
+    const runtime = createRuntime(config, { cache: null });
     expect(runtime.connectors.map((c) => c.name)).toContain("vault:wk");
     rmSync(dir, { recursive: true, force: true });
     rmSync(vault, { recursive: true, force: true });

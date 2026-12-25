@@ -1,0 +1,220 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/config.js";
+import type { Provider } from "../src/consult/providers.js";
+import { KeyUnavailableError } from "../src/memory/keychain.js";
+import { openEncryptedStores } from "../src/memory/stores.js";
+import { allowSettings, settingsRequest, setSessionSources } from "../src/permissions.js";
+import { createRuntime } from "../src/runtime.js";
+import { createServerForRuntime } from "../src/server.js";
+
+const LOCAL_TOOLS = [
+  "consult",
+  "distill_playbook",
+  "forget",
+  "get_playbook",
+  "list_playbooks",
+  "recall",
+  "remember",
+  "rm_playbook",
+  "transcribe_voice",
+];
+
+describe("the tools for this computer only", () => {
+  let home: string;
+  let root: string;
+  let clients: Client[];
+  const getKey = vi.fn(() => Promise.resolve(Buffer.alloc(32, 9)));
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(os.tmpdir(), "cb-local-home-"));
+    root = mkdtempSync(path.join(os.tmpdir(), "cb-local-"));
+    clients = [];
+    getKey.mockClear();
+    execFileSync("git", ["init", "-b", "main"], { cwd: root, stdio: "pipe" });
+  });
+  afterEach(async () => {
+    await Promise.all(clients.map((client) => client.close()));
+    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  interface Setup {
+    settings?: object;
+    ok?: boolean;
+    surface?: "stdio" | "http";
+    providers?: Provider[];
+    env?: NodeJS.ProcessEnv;
+    key?: () => Promise<Buffer>;
+    sessions?: boolean;
+  }
+  async function connect({ settings = {}, ok = false, surface = "stdio", providers, env = {}, key = getKey, sessions }: Setup = {}) {
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ ...settings, cacheDir: path.join(home, "data") }));
+    const config = loadConfig({ root, env: {} });
+    if (ok) allowSettings(config, settingsRequest(config)!.hash, home);
+    const runtime = createRuntime(config, {
+      homedir: home,
+      stores: openEncryptedStores(config.cacheDir, key),
+      summarizer: null,
+      ...(sessions === undefined ? {} : { sessions }),
+    });
+    const server = createServerForRuntime(config, runtime, {
+      surface,
+      local: { homedir: home, env, ...(providers ? { providers: () => providers } : {}) },
+    });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    const client = new Client({ name: "local-tools", version: "0" });
+    await client.connect(local);
+    clients.push(client);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args });
+      return { text: (result.content as { text: string }[])[0]?.text ?? "", failed: result.isError === true };
+    };
+    return { client, call, config, runtime };
+  }
+
+  it("offers all of them without a key, an account or an activation", async () => {
+    const { client } = await connect();
+    const names = (await client.listTools()).tools.map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining(LOCAL_TOOLS));
+    expect(new Set(names).size).toBe(names.length);
+    expect(getKey).not.toHaveBeenCalled();
+    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
+  });
+
+  it("offers none of them over HTTP, and no chats of other tools either", async () => {
+    writeFileSync(path.join(root, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### the velvet plan\n\nhello\n");
+    setSessionSources(root, ["aider"], home);
+    const here = await connect();
+    expect((await here.call("get_context")).text).toContain("velvet plan");
+    // Same data folder, so the snapshot with the chat in it is in the cache by now.
+    const remote = await connect({ surface: "http", sessions: false });
+    const names = (await remote.client.listTools()).tools.map(({ name }) => name);
+    expect(names.filter((name) => LOCAL_TOOLS.includes(name))).toEqual([]);
+    expect((await remote.call("get_context")).text).not.toContain("velvet plan");
+  });
+
+  it("shows the chats of another tool from the moment the user allows it, and no longer once they don't", async () => {
+    writeFileSync(path.join(root, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### the velvet plan\n\nhello\n");
+    const { call } = await connect();
+    expect((await call("get_context")).text).not.toContain("velvet plan");
+    setSessionSources(root, ["aider"], home);
+    expect((await call("get_context")).text).toContain("velvet plan");
+    setSessionSources(root, [], home);
+    expect((await call("get_context")).text).not.toContain("velvet plan");
+  });
+
+  it("remembers for one agent, finds it after a restart and forgets it", async () => {
+    const first = await connect();
+    const saved = await first.call("remember", { content: "We use Postgres", agentId: "claude", kind: "decision" });
+    const id = /remembered (\S+)/.exec(saved.text)?.[1];
+    first.runtime.stores.close();
+    const { call } = await connect();
+    expect((await call("recall", { query: "postgres", agentId: "claude" })).text).toContain("We use Postgres");
+    expect(JSON.parse((await call("recall", { query: "postgres", agentId: "codex" })).text)).toEqual([]);
+    expect((await call("forget", { id })).text).toBe(`forgot ${id}`);
+    expect(JSON.parse((await call("recall", { query: "", agentId: "claude" })).text)).toEqual([]);
+  });
+
+  it("asks for no key while nothing is stored", async () => {
+    const { call } = await connect();
+    expect((await call("recall", { query: "" })).text).toBe("[]");
+    expect((await call("forget", { id: "x" })).text).toBe("no memory with id x");
+    expect((await call("list_playbooks")).text).toContain("No playbooks yet");
+    expect((await call("get_playbook", { id: "x" })).failed).toBe(true);
+    expect((await call("rm_playbook", { id: "x" })).text).toBe("no playbook with id x");
+    expect(getKey).not.toHaveBeenCalled();
+    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
+    expect(existsSync(path.join(home, "data", "playbooks.db"))).toBe(false);
+  });
+
+  it("says that the keychain is locked, and works once it isn't", async () => {
+    const key = vi.fn(getKey).mockRejectedValueOnce(new KeyUnavailableError("Unlock your keychain and try again."));
+    const { call } = await connect({ key });
+    expect(await call("remember", { content: "x" })).toEqual({ text: "Unlock your keychain and try again.", failed: true });
+    expect((await call("remember", { content: "x" })).failed).toBe(false);
+  });
+
+  it("keeps what went wrong inside out of the answer", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { call } = await connect({ key: () => Promise.reject(new Error("EACCES /secret/place")) });
+    const { text, failed } = await call("remember", { content: "x" });
+    expect(failed).toBe(true);
+    expect(text).toBe("Encrypted memory can't be opened right now.");
+    expect(log.mock.calls.flat().join()).toContain("EACCES");
+    log.mockRestore();
+  });
+
+  describe("asking other models", () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const ask = vi.fn((_context: string, _question: string) => Promise.resolve("Use SQLite."));
+    const providers: Provider[] = [{ name: "a", ask }];
+    beforeEach(() => ask.mockClear());
+
+    it("sends nothing before the user said yes to this project's settings", async () => {
+      const { call } = await connect({ settings, providers });
+      const { text, failed } = await call("consult", { question: "Which database?" });
+      expect(failed).toBe(true);
+      expect(text).toContain("ctxfile allow");
+      expect((await call("distill_playbook")).text).toContain("ctxfile allow");
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("sends the project without its secrets after that", async () => {
+      writeFileSync(path.join(root, "README.md"), "# Demo\ntoken ghp_abcdefghijklmnopqrstuvwxyz0123456789\n");
+      const { call } = await connect({ settings, providers, ok: true });
+      expect((await call("consult", { question: "Which database?" })).text).toContain("Use SQLite.");
+      expect(ask).toHaveBeenCalledOnce();
+      expect(ask.mock.calls[0]![0]).toContain("# Demo");
+      expect(ask.mock.calls[0]![0]).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    });
+
+    it("says what is missing when no model is set up, or its key isn't there", async () => {
+      expect((await (await connect()).call("consult", { question: "q" })).text).toContain("consult.providers");
+      expect((await (await connect({ settings, ok: true })).call("consult", { question: "q" })).text).toContain("ANTHROPIC_API_KEY");
+    });
+  });
+
+  it("makes playbooks from saved sessions, keeps them and offers them as prompts without the key", async () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const distiller: Provider = { name: "a", ask: () => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it.") };
+    const first = await connect({ settings, ok: true, providers: [distiller] });
+    expect((await first.call("distill_playbook")).text).toContain("no saved sessions");
+    expect((await first.call("save_session", { thread: "Release", summary: "Tagged and published 1.0." })).failed).toBe(false);
+    expect((await first.call("distill_playbook")).text).toContain("Ship a release");
+    first.runtime.stores.close();
+
+    getKey.mockClear();
+    const { client, call } = await connect();
+    const prompt = (await client.listPrompts()).prompts.find(({ title }) => title === "Ship a release");
+    expect(prompt).toBeDefined();
+    expect(getKey).not.toHaveBeenCalled();
+    const { messages } = await client.getPrompt({ name: prompt!.name });
+    expect(messages[0]?.content).toMatchObject({ text: "Run the checks, then tag the release and publish it." });
+    const id = /\[([^\]]+)\]/.exec((await call("list_playbooks")).text)?.[1];
+    expect((await call("get_playbook", { id })).text).toContain("Run the checks");
+    expect((await call("rm_playbook", { id })).text).toBe(`removed ${id}`);
+    expect((await call("get_playbook", { id })).failed).toBe(true);
+  });
+
+  it("runs no program for a voice note before the user said yes, and says what is missing after", async () => {
+    writeFileSync(path.join(root, "note.wav"), "");
+    const ran = path.join(home, "ran");
+    const program = path.join(home, "whisper.sh");
+    writeFileSync(program, `#!/bin/sh\ntouch "${ran}"\necho "hello there"\n`, { mode: 0o755 });
+    const settings = { voice: { whisperPath: program } };
+    const note = { audioPath: path.join(root, "note.wav") };
+    expect((await (await connect({ settings })).call("transcribe_voice", note)).text).toContain("ctxfile allow");
+    expect(existsSync(ran)).toBe(false);
+    if (process.platform !== "win32") expect((await (await connect({ settings, ok: true })).call("transcribe_voice", note)).text).toBe("hello there");
+    const outside = path.join(home, "outside.wav");
+    writeFileSync(outside, "");
+    expect(await (await connect({ settings, ok: true })).call("transcribe_voice", { audioPath: outside })).toMatchObject({ failed: true });
+  });
+});

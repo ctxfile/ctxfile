@@ -208,7 +208,7 @@ describe("GET /api/internal/map", () => {
       recentSnapshots: () => [],
     };
     const config = { ...loadConfig({ root: dir, env: {} }), cacheDir: path.join(dir, "cache") };
-    server = createUiServer({ config, service, pro: null, proActive: false, token, ingest: withStore ? store : null, now: () => NOW, homedir: dir });
+    server = createUiServer({ config, service, token, ingest: withStore ? store : null, now: () => NOW, homedir: dir });
     const port = await listenOnAvailablePort(server, 0);
     return { url: `http://127.0.0.1:${port}/api/internal/map`, token };
   }

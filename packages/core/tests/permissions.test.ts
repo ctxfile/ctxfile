@@ -1,0 +1,165 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { capabilities } from "../src/capabilities.js";
+import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { createSessionConnectors } from "../src/connectors/sessions/index.js";
+import {
+  allowSettings,
+  SESSION_SOURCES,
+  sessionSources,
+  setSessionSources,
+  settingsAllowed,
+  settingsRequest,
+} from "../src/permissions.js";
+
+describe("what a project may do beyond reading itself", () => {
+  let home: string;
+  let root: string;
+  const file = () => path.join(home, ".ctxfile", "permissions.json");
+  const project = (settings: object = {}): ResolvedConfig => {
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
+    return loadConfig({ root, env: {} });
+  };
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(os.tmpdir(), "cb-perm-home-"));
+    root = mkdtempSync(path.join(os.tmpdir(), "cb-perm-"));
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  describe("reading the chats of other tools", () => {
+    it("is off until the user turns it on, here or everywhere", () => {
+      expect(sessionSources(root, home)).toEqual([]);
+      setSessionSources(root, ["codex", "claude-code"], home);
+      expect(sessionSources(root, home)).toEqual(["claude-code", "codex"]);
+      expect(sessionSources(path.join(root, "other"), home)).toEqual([]);
+      setSessionSources("everywhere", ["cursor"], home);
+      expect(sessionSources(path.join(root, "other"), home)).toEqual(["cursor"]);
+      setSessionSources(root, [], home);
+      expect(sessionSources(root, home)).toEqual([]);
+      if (process.platform !== "win32") expect(statSync(file()).mode & 0o777).toBe(0o600);
+    });
+
+    it("can't be turned on by a file in the project", () => {
+      expect(() => project({ sessions: { enabled: true } })).toThrow("invalid .ctxfile.json");
+    });
+
+    it("switches each connector while ctxfile runs", () => {
+      writeFileSync(path.join(root, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### hi\n\nhello\n");
+      const config = project();
+      const aider = createSessionConnectors(home).find(({ name }) => name.startsWith("aider"))!;
+      expect(aider.isEnabled(config)).toBe(false);
+      setSessionSources(root, ["aider"], home);
+      expect(aider.isEnabled(config)).toBe(true);
+      setSessionSources(root, ["codex"], home);
+      expect(aider.isEnabled(config)).toBe(false);
+      expect(createSessionConnectors(home)).toHaveLength(SESSION_SOURCES.length);
+    });
+
+    it("treats a damaged file as nothing allowed", () => {
+      mkdirSync(path.dirname(file()), { recursive: true });
+      for (const content of ["not json", "[]", '{"everywhere":{"sessions":["codex","../../etc"]}}', '{"projects":7}']) {
+        writeFileSync(file(), content);
+        expect(sessionSources(root, home)).toEqual(content.includes("codex") ? ["codex"] : []);
+      }
+    });
+  });
+
+  describe("settings that name services or programs", () => {
+    const service = { consult: { providers: [{ type: "openai-compatible", baseUrl: "https://models.example/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
+
+    it("needs no OK for a project that asks for nothing, or only for a model on this computer", () => {
+      expect(settingsRequest(project())).toBeNull();
+      const local = project({ consult: { providers: [{ type: "ollama", model: "qwen3:4b" }, { type: "openai-compatible", baseUrl: "http://127.0.0.1:1234/v1", model: "m" }] } });
+      expect(settingsRequest(local)).toBeNull();
+      expect(settingsAllowed(local, home)).toBe(true);
+    });
+
+    it("says in full what the project asks for", () => {
+      expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: "/tmp" } }))?.asks).toEqual([
+        "send this project's content, with the key in MY_KEY, to https://models.example/v1",
+        "run the program ./run-me",
+        "use the speech model m.bin",
+        `read audio files in ${path.resolve("/tmp")}`,
+      ]);
+      expect(settingsRequest(project({ consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x/y" }] } }))?.asks).toEqual([
+        "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
+        "send this project's content, with the key in OPENROUTER_API_KEY, to https://openrouter.ai/api/v1",
+      ]);
+    });
+
+    it.each(["http://127.0.0.1.example.com/v1", "http://localhost@example.com/v1", "nonsense"])("doesn't take %s for this computer", (baseUrl) => {
+      expect(settingsRequest(project({ consult: { providers: [{ type: "openai-compatible", baseUrl, model: "m" }] } }))).not.toBeNull();
+    });
+
+    it("asks even for this computer when a key goes along", () => {
+      const settings = { consult: { providers: [{ type: "openai-compatible", baseUrl: "http://localhost:1/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
+      expect(settingsRequest(project(settings))).not.toBeNull();
+    });
+
+    it("keeps an OK until the settings change", () => {
+      const config = project(service);
+      expect(settingsAllowed(config, home)).toBe(false);
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(settingsAllowed(config, home)).toBe(true);
+      const changed = project({ consult: { providers: [{ ...service.consult.providers[0], baseUrl: "https://other.example/v1" }] } });
+      expect(settingsAllowed(changed, home)).toBe(false);
+      expect(settingsAllowed(project(service), home)).toBe(true);
+    });
+
+    it("refuses an OK for something else than what was shown", () => {
+      const shown = settingsRequest(project(service))!.hash;
+      const now = project({ ...service, voice: { whisperPath: "./run-me" } });
+      expect(() => allowSettings(now, shown, home)).toThrow("changed");
+      expect(existsSync(file())).toBe(false);
+    });
+
+    it("is kept outside the project, even when the project moves its data folder", () => {
+      const config = project({ ...service, cacheDir: path.join(root, "data") });
+      mkdirSync(path.join(root, "data"));
+      writeFileSync(path.join(root, "data", "permissions.json"), JSON.stringify({ projects: { [root]: { settings: settingsRequest(config)!.hash } } }));
+      expect(settingsAllowed(config, home)).toBe(false);
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(readFileSync(file(), "utf8")).toContain(settingsRequest(config)!.hash);
+    });
+
+    it("shows no control characters from the project", () => {
+      const asks = settingsRequest(project({ voice: { whisperPath: "./a\u001b[2K\nrun nothing" } }))!.asks.join("");
+      expect(asks).not.toMatch(/[\u0000-\u001f\u007f]/);
+    });
+  });
+
+  describe("the state of each feature", () => {
+    const states = (config: ResolvedConfig, env: NodeJS.ProcessEnv = {}) =>
+      Object.fromEntries(Object.entries(capabilities(config, { homedir: home, env })).map(([name, { status }]) => [name, status]));
+
+    it("tells off, missing, waiting and ready apart", () => {
+      expect(states(project())).toEqual({ sessions: "off", memory: "ready", playbooks: "missing", consult: "missing", voice: "missing" });
+      setSessionSources(root, ["codex"], home);
+      const whisper = path.join(home, "whisper-cli");
+      const model = path.join(home, "model.bin");
+      writeFileSync(whisper, "", { mode: 0o755 });
+      writeFileSync(model, "");
+      const config = project({
+        consult: { providers: [{ type: "anthropic" }] },
+        voice: { whisperPath: whisper, modelPath: model },
+      });
+      expect(states(config, { ANTHROPIC_API_KEY: "test" })).toEqual({ sessions: "ready", memory: "ready", playbooks: "needs_ok", consult: "needs_ok", voice: "needs_ok" });
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(states(config)).toMatchObject({ playbooks: "missing", consult: "missing", voice: "ready" });
+      expect(states(config, { ANTHROPIC_API_KEY: "test" })).toMatchObject({ playbooks: "ready", consult: "ready", voice: "ready" });
+    });
+
+    it("says what to do about it, and never shows a key", () => {
+      const config = project({ consult: { providers: [{ type: "anthropic", apiKeyEnv: "MY_KEY" }] } });
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(capabilities(config, { homedir: home, env: {} }).consult.detail).toContain("MY_KEY");
+      expect(JSON.stringify(capabilities(config, { homedir: home, env: { MY_KEY: "sk-test-value" } }))).not.toContain("sk-test-value");
+    });
+  });
+});
