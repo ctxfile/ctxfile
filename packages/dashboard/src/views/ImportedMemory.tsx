@@ -58,7 +58,7 @@ export interface ImportedMemoryProps {
   onServerGone: () => void;
 }
 
-/** Free (core) imported memory: what assistants exported about the user,
+/** Imported memory: what assistants exported about the user,
     at global and project scope, with the approval queue for instructions. */
 export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
   const [data, setData] = useState<ImportedMemoryList | null>(null);
@@ -139,7 +139,7 @@ export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
           <h2 id="imported-memory-title" className="section-heading">
             Imported memory
           </h2>
-          <p className="view-sub">What ChatGPT, Claude, Grok and your other assistants know about you, reviewed here. Free.</p>
+          <p className="view-sub">What ChatGPT, Claude, Grok and your other assistants know about you, reviewed here.</p>
         </div>
         <div className="header-actions">
           {pendingCount > 0 && (

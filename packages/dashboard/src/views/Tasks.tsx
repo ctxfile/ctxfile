@@ -83,7 +83,7 @@ export interface TasksProps {
   onServerGone: () => void;
 }
 
-/** Free (core): the human side of cross-agent tasks. Agents post work for
+/** The human side of cross-agent tasks. Agents post work for
     each other on a thread; nothing an agent posts counts as approved, and no
     side effect happens, until the person says yes here (or on the CLI). */
 export function Tasks({ onServerGone }: TasksProps) {

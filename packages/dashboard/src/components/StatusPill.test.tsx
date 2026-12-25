@@ -9,7 +9,7 @@ describe("StatusPill", () => {
     ["skipped", "skipped"],
     ["error", "error"],
     ["running", "running"],
-    ["locked", "pro"],
+    ["pending", "pending"],
   ] as const)("renders the %s state with its default label", (status, label) => {
     render(<StatusPill status={status} />);
     const pill = screen.getByText(label);

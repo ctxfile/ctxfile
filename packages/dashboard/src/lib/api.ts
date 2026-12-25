@@ -7,8 +7,6 @@ import type {
   ConnectedClients,
   HandoffStats,
   ImportedMemoryList,
-  LicenseActivation,
-  LicenseState,
   MemoryMap,
   MemoryEntry,
   MemoryImportSummary,
@@ -22,18 +20,16 @@ import type {
   TaskView,
 } from "./types";
 
-/** Non-2xx response from the API; carries feature name on pro 403s. */
+/** Non-2xx response from the API. */
 export class ApiError extends Error {
   readonly status: number;
-  readonly feature?: string;
   /** Field-level problems on a 400 (e.g. a memory import that fails the schema). */
   readonly issues: ApiIssue[];
 
-  constructor(status: number, message: string, feature?: string, issues: ApiIssue[] = []) {
+  constructor(status: number, message: string, issues: ApiIssue[] = []) {
     super(message);
     this.name = "ApiError";
     this.status = status;
-    if (feature !== undefined) this.feature = feature;
     this.issues = issues;
   }
 }
@@ -54,6 +50,13 @@ export class ServerGoneError extends Error {
   }
 }
 
+/** What to tell the user: the server's own words when they are meant for people (409, 503), else `fallback`. */
+export function userMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && (err.status === 409 || err.status === 503)) return err.message;
+  console.error("ctxfile ui:", err);
+  return fallback;
+}
+
 export function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return { Authorization: `Bearer ${getToken() ?? ""}`, ...extra };
 }
@@ -69,16 +72,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ServerGoneError();
   }
   if (!res.ok) {
-    let body: { error?: unknown; feature?: unknown; issues?: unknown } = {};
+    let body: { error?: unknown; issues?: unknown } = {};
     try {
-      body = (await res.json()) as { error?: unknown; feature?: unknown; issues?: unknown };
+      body = (await res.json()) as { error?: unknown; issues?: unknown };
     } catch {
       // non-JSON error body; fall through to the generic message
     }
     throw new ApiError(
       res.status,
       typeof body.error === "string" ? body.error : `request failed (${res.status})`,
-      typeof body.feature === "string" ? body.feature : undefined,
       parseIssues(body.issues)
     );
   }
@@ -158,12 +160,9 @@ export const api = {
   handoffStats: (): Promise<HandoffStats> => request("/api/internal/handoff-stats"),
   connectedClients: (): Promise<ConnectedClients> => request("/api/internal/clients"),
 
-  license: (): Promise<LicenseState> => request("/api/internal/license"),
+  /** Whose chats ctxfile may read about this project; an empty list turns it off. */
+  setSessionTools: (on: string[]): Promise<{ on: string[] }> => postJson("/api/internal/permissions/sessions", { on }),
 
-  activateLicense: (key: string): Promise<LicenseActivation> =>
-    request("/api/internal/license", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key }),
-    }),
+  /** Allows what this project's settings name, exactly as the person saw it (hash). */
+  allowSettings: (hash: string): Promise<{ allowed: boolean }> => postJson("/api/internal/permissions/settings", { hash }),
 };

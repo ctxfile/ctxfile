@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { App } from "./App";
 import { installMockServer } from "./demo/mockServer";
+import { VIEWS } from "./lib/views";
 import { captureToken, resetTokenForTests } from "./lib/token";
 
 describe("App with the demo's answers", () => {
@@ -33,5 +34,24 @@ describe("App with the demo's answers", () => {
     expect(window.location.hash).toBe("#/map");
     fireEvent.keyDown(document.body, { key: "9" });
     expect(window.location.hash).toBe("#/tasks");
+  });
+
+  it("opens every page with its key, and none of them is locked or for sale", async () => {
+    render(<App demo />);
+    await screen.findByRole("heading", { level: 1 });
+    for (const view of VIEWS) {
+      fireEvent.keyDown(document.body, { key: view.shortcut });
+      expect(window.location.hash).toBe(`#/${view.id}`);
+      expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/licen[sc]e key|see pro|upgrade|subscription/i);
+    }
+  });
+
+  it("answers a question in the demo", async () => {
+    window.location.hash = "#/consult";
+    render(<App demo />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Consult question" }), { target: { value: "What is risky?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("replay window", {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });

@@ -7,25 +7,34 @@ export interface ConnectorStatus {
   durationMs: number;
 }
 
-export interface ProFeatures {
-  sessions: boolean;
-  memory: boolean;
-  consult: boolean;
-  voice: boolean;
+/** How a feature stands: it works, it is off, something is missing, or it waits for the user's OK. */
+export type CapabilityStatus = "ready" | "off" | "missing" | "needs_ok";
+
+export interface Capability {
+  status: CapabilityStatus;
+  /** One sentence written for the user. */
+  detail: string;
 }
 
-export interface LicenseInfo {
-  tier: string | null;
-  expiresAt: string | null;
-  customerId?: string | null;
+export type CapabilityName = "sessions" | "memory" | "playbooks" | "consult" | "voice";
+export type Capabilities = Record<CapabilityName, Capability>;
+
+/** Whose chats ctxfile can read, and which of them the user turned on. */
+export interface SessionAccess {
+  tools: string[];
+  on: string[];
 }
 
-export interface LicenseState {
-  installed: boolean;
-  active: boolean;
-  status: string | null;
-  features: ProFeatures;
-  licenseInfo: LicenseInfo | null;
+/** What the project's settings want to reach. */
+export interface SettingsRequest {
+  hash: string;
+  asks: string[];
+  allowed: boolean;
+}
+
+export interface Permissions {
+  sessions: SessionAccess;
+  settings: SettingsRequest | null;
 }
 
 export interface DashboardConfig {
@@ -56,7 +65,8 @@ export interface RecentSnapshot {
 export interface DashboardState {
   version: string;
   root: string;
-  license: LicenseState;
+  capabilities: Capabilities;
+  permissions: Permissions;
   config: DashboardConfig;
   latest: LatestSnapshot | null;
   recent: RecentSnapshot[];
@@ -171,12 +181,6 @@ export interface SnapshotJob {
   alreadyRunning: boolean;
 }
 
-export interface LicenseActivation {
-  stored: boolean;
-  detail: string;
-  restartRequired: boolean;
-}
-
 /** Live snapshot progress events broadcast on /api/internal/events. */
 export type BuildEvent =
   | { type: "connector:start"; name: string }
@@ -185,7 +189,7 @@ export type BuildEvent =
   | { type: "done"; generatedAt: string }
   | { type: "error"; message: string };
 
-/* ---------- imported memory (free, core) ---------- */
+/* ---------- imported memory ---------- */
 
 export type MemoryScope = "global" | "project";
 
@@ -253,7 +257,7 @@ export interface ApiIssue {
   message: string;
 }
 
-/* ---------- cross-agent tasks (free, core) ---------- */
+/* ---------- cross-agent tasks ---------- */
 
 export type TaskState =
   | "proposed"

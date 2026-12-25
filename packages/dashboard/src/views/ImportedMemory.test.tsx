@@ -204,11 +204,11 @@ describe("Import memory sheet", () => {
 });
 
 describe("Memory view", () => {
-  it("keeps imported memory free while the Pro section stays locked", async () => {
+  it("shows imported memory above what agents stored themselves", async () => {
     installFetch();
-    render(<Memory features={{ sessions: false, memory: false, consult: false, voice: false }} onServerGone={vi.fn()} />);
+    render(<Memory onServerGone={vi.fn()} />);
     expect(await screen.findByText("Be critical of my ideas")).toBeInTheDocument();
-    expect(screen.getByText("Agent memory · Pro")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Agent memory" })).toBeInTheDocument();
   });
 });
 

@@ -3,7 +3,7 @@ import { api, ApiError, ServerGoneError } from "./lib/api";
 import { useLocalStorage, useSnapshotRun } from "./lib/hooks";
 import { getToken } from "./lib/token";
 import type { DashboardState } from "./lib/types";
-import { VIEWS, hashForView, isLocked, viewFromHash, type ViewId } from "./lib/views";
+import { VIEWS, hashForView, viewFromHash, type ViewId } from "./lib/views";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BrandMark, Icon } from "./components/Icon";
@@ -137,13 +137,6 @@ function Shell({ demo }: { demo: boolean }) {
   }, [theme]);
   const toggleCollapsed = useCallback(() => setCollapsedStored((c) => (c === "true" ? "false" : "true")), [setCollapsedStored]);
 
-  const features = state?.license.features ?? {
-    sessions: false,
-    memory: false,
-    consult: false,
-    voice: false,
-  };
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -191,17 +184,11 @@ function Shell({ demo }: { demo: boolean }) {
     );
   }
 
-  const tierLabel = !state?.license.active
-    ? "Core"
-    : state.license.licenseInfo?.tier !== null && state.license.licenseInfo?.tier !== undefined
-      ? state.license.licenseInfo.tier.charAt(0).toUpperCase() + state.license.licenseInfo.tier.slice(1)
-      : "Pro";
-
   const paletteCommands: PaletteCommand[] = [
     ...VIEWS.map((v) => ({
       id: `view-${v.id}`,
       label: `Go to ${v.label}`,
-      hint: isLocked(v, features) ? "pro" : v.shortcut,
+      hint: v.shortcut,
       group: "Views",
       icon: v.id,
       keywords: v.description,
@@ -246,10 +233,8 @@ function Shell({ demo }: { demo: boolean }) {
       )}
       <Sidebar
         active={view}
-        features={features}
         onNavigate={setView}
         version={state?.version ?? null}
-        tier={tierLabel}
         collapsed={collapsed}
         onToggleCollapsed={toggleCollapsed}
         mobileOpen={mobileNavOpen}
@@ -276,15 +261,34 @@ function Shell({ demo }: { demo: boolean }) {
               ))}
             {view === "context" && <ContextExplorer onServerGone={reportServerGone} initialPath={contextPath} />}
             {view === "git" && <GitPanel onServerGone={reportServerGone} refreshKey={run.completedRuns} />}
-            {view === "sessions" && <Sessions features={features} onServerGone={reportServerGone} />}
-            {view === "memory" && <Memory features={features} onServerGone={reportServerGone} />}
+            {view === "sessions" &&
+              (state !== null ? (
+                <Sessions access={state.permissions.sessions} onAccessChanged={loadState} onServerGone={reportServerGone} />
+              ) : (
+                <ConnectingView />
+              ))}
+            {view === "memory" && <Memory onServerGone={reportServerGone} />}
             {view === "map" && <MapView root={state?.root} theme={theme} onNavigate={setView} onServerGone={reportServerGone} />}
             {view === "tasks" && <Tasks onServerGone={reportServerGone} />}
-            {view === "playbooks" && <Playbooks features={features} onServerGone={reportServerGone} />}
-            {view === "consult" && (
-              <Consult features={features} providers={state?.config.consult.providers ?? []} onServerGone={reportServerGone} />
-            )}
-            {view === "settings" && (state !== null ? <Settings state={state} onServerGone={reportServerGone} /> : <ConnectingView />)}
+            {view === "playbooks" && <Playbooks onServerGone={reportServerGone} />}
+            {view === "consult" &&
+              (state !== null ? (
+                <Consult
+                  capability={state.capabilities.consult}
+                  settings={state.permissions.settings}
+                  providers={state.config.consult.providers}
+                  onSettingsAllowed={loadState}
+                  onServerGone={reportServerGone}
+                />
+              ) : (
+                <ConnectingView />
+              ))}
+            {view === "settings" &&
+              (state !== null ? (
+                <Settings state={state} onNavigate={setView} onSettingsAllowed={loadState} onServerGone={reportServerGone} />
+              ) : (
+                <ConnectingView />
+              ))}
           </ErrorBoundary>
         </main>
       </div>

@@ -1,14 +1,10 @@
-import { VIEWS, isLocked, type ViewDef, type ViewId } from "../lib/views";
-import type { ProFeatures } from "../lib/types";
+import { VIEWS, type ViewDef, type ViewId } from "../lib/views";
 import { BrandMark, Icon, type IconName } from "./Icon";
 
 export interface SidebarProps {
   active: ViewId;
-  features: ProFeatures;
   onNavigate: (view: ViewId) => void;
   version: string | null;
-  /** "Core", "Pro", "Team"… shown in the foot. */
-  tier: string;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   /** Mobile drawer state; ignored on wide layouts. */
@@ -31,28 +27,25 @@ const VIEW_ICON: Record<ViewId, IconName> = {
 
 const GROUPS: { id: ViewDef["group"]; label: string }[] = [
   { id: "workspace", label: "Workspace" },
-  { id: "pro", label: "Pro" },
+  { id: "agents", label: "Agents" },
 ];
 
 export function Sidebar({
   active,
-  features,
   onNavigate,
   version,
-  tier,
   collapsed,
   onToggleCollapsed,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
   const renderItem = (view: ViewDef) => {
-    const locked = isLocked(view, features);
     const current = active === view.id;
     return (
       <button
         key={view.id}
         type="button"
-        className={`nav-item${current ? " is-active" : ""}${locked ? " is-locked" : ""}`}
+        className={`nav-item${current ? " is-active" : ""}`}
         aria-current={current ? "page" : undefined}
         aria-label={collapsed ? view.label : undefined}
         data-tip={collapsed ? view.label : undefined}
@@ -67,13 +60,9 @@ export function Sidebar({
         </span>
         <span className="nav-label">{view.label}</span>
         <span className="nav-trail">
-          {locked ? (
-            <Icon name="lock" size={12} className="nav-lock" />
-          ) : (
-            <kbd className="nav-kbd" aria-hidden="true">
-              {view.shortcut}
-            </kbd>
-          )}
+          <kbd className="nav-kbd" aria-hidden="true">
+            {view.shortcut}
+          </kbd>
         </span>
       </button>
     );
@@ -114,7 +103,6 @@ export function Sidebar({
         <div className="sidebar-foot">
           {VIEWS.filter((v) => v.group === "system").map(renderItem)}
           <div className="sidebar-meta">
-            <span className={`tier-chip tier-${tier.toLowerCase()}`}>{tier}</span>
             {version !== null && <span className="sidebar-version mono">v{version}</span>}
           </div>
           <button

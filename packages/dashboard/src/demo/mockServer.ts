@@ -12,11 +12,11 @@ import type {
   ConnectorStatus,
   ContextObject,
   ContextScope,
+  Capabilities,
   DashboardState,
   ConnectedClients,
   HandoffStats,
   ImportedMemory,
-  LicenseState,
   MemoryEntry,
   MemoryImportSummary,
   PlaybookEntry,
@@ -31,12 +31,23 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-const LICENSE: LicenseState = {
-  installed: true,
-  active: true,
-  status: "active",
-  features: { sessions: true, memory: true, consult: true, voice: false },
-  licenseInfo: { tier: "pro", expiresAt: iso(-200 * DAY), customerId: null },
+const TOOLS = ["claude-code", "cursor", "codex", "opencode", "gemini", "aider", "openclaw", "hermes"];
+let toolsOn = ["claude-code", "cursor", "codex"];
+
+const CAPABILITIES: Omit<Capabilities, "sessions"> = {
+  memory: { status: "ready", detail: "Encrypted on this computer." },
+  playbooks: { status: "ready", detail: "A model you set up turns saved sessions into prompts." },
+  consult: { status: "ready", detail: "2 of 2 models can be asked." },
+  voice: { status: "missing", detail: "Install whisper.cpp to turn voice notes into text on this computer." },
+};
+
+const SETTINGS_REQUEST = {
+  hash: "d".repeat(64),
+  asks: [
+    "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
+    "send this project's content, with the key in OPENROUTER_API_KEY, to https://openrouter.ai/api/v1",
+  ],
+  allowed: true,
 };
 
 const CONNECTORS: ConnectorStatus[] = [
@@ -61,7 +72,14 @@ function state(): DashboardState {
   return {
     version: VERSION,
     root: "/Users/you/projects/acme-checkout",
-    license: LICENSE,
+    capabilities: {
+      ...CAPABILITIES,
+      sessions:
+        toolsOn.length > 0
+          ? { status: "ready", detail: `Reading this project's chats from ${toolsOn.length} tools.` }
+          : { status: "off", detail: "ctxfile reads the chats of your other tools only after you turn it on." },
+    },
+    permissions: { sessions: { tools: TOOLS, on: toolsOn }, settings: SETTINGS_REQUEST },
     config: {
       tokenBudget: TOKEN_BUDGET,
       maxFileTokens: 4_000,
@@ -433,26 +451,20 @@ const ANSWERS: Record<string, string> = {
 function consultStream(question: string): Response {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode(":ok\n\n"));
-      const providers = Object.keys(ANSWERS);
-      let pending = providers.length;
-      providers.forEach((provider, index) => {
-        const text = (ANSWERS[provider] ?? "").replace("{question}", question);
-        const words = text.split(/(?<=\s)/);
-        let i = 0;
-        const tick = (): void => {
-          if (i >= words.length) {
-            controller.enqueue(encoder.encode(sseFrame("provider:done", { provider })));
-            pending -= 1;
-            if (pending === 0) controller.close();
-            return;
-          }
-          const chunk = words.slice(i, i + 3).join("");
-          i += 3;
-          controller.enqueue(encoder.encode(sseFrame("chunk", { provider, text: chunk })));
-          setTimeout(tick, 28 + index * 12);
-        };
-        setTimeout(tick, 300 + index * 500);
+      const send = (event: string, data: unknown): void => controller.enqueue(encoder.encode(sseFrame(event, data)));
+      const answers = Object.entries(ANSWERS).map(([provider, text]) => ({ provider, answer: text.replace("{question}", question), error: null }));
+      for (const { provider } of answers) send("provider:start", { provider });
+      answers.forEach((answer, index) => {
+        setTimeout(
+          () => {
+            send("provider:answer", answer);
+            if (index < answers.length - 1) return;
+            send("diff", { diff: `Consulted ${answers.length} provider(s): ${answers.length} answered, 0 failed.`, answers });
+            send("done", {});
+            controller.close();
+          },
+          900 + index * 700
+        );
       });
     },
   });
@@ -882,10 +894,12 @@ async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     playbooks = playbooks.filter((e) => e.id !== id);
     return json({ removed: playbooks.length < before });
   }
-  if (path === "/api/internal/license" && method === "GET") return json(LICENSE);
-  if (path === "/api/internal/license" && method === "POST") {
-    return json({ stored: true, detail: "Demo mode: keys are not stored here", restartRequired: false });
+  if (path === "/api/internal/permissions/sessions" && method === "POST") {
+    const { on } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { on?: string[] };
+    toolsOn = TOOLS.filter((tool) => on?.includes(tool));
+    return json({ on: toolsOn });
   }
+  if (path === "/api/internal/permissions/settings" && method === "POST") return json({ allowed: true });
   if (path === "/api/internal/consult" && method === "POST") {
     let question = "";
     try {

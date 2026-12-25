@@ -71,16 +71,15 @@ export async function streamSse(path: string, options: StreamSseOptions): Promis
     throw new ServerGoneError();
   }
   if (!res.ok) {
-    let parsed: { error?: unknown; feature?: unknown } = {};
+    let parsed: { error?: unknown } = {};
     try {
-      parsed = (await res.json()) as { error?: unknown; feature?: unknown };
+      parsed = (await res.json()) as { error?: unknown };
     } catch {
       // non-JSON error body
     }
     throw new ApiError(
       res.status,
-      typeof parsed.error === "string" ? parsed.error : `stream failed (${res.status})`,
-      typeof parsed.feature === "string" ? parsed.feature : undefined
+      typeof parsed.error === "string" ? parsed.error : `stream failed (${res.status})`
     );
   }
   const reader = res.body?.getReader();

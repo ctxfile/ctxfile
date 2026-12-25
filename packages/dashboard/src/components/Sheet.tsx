@@ -12,8 +12,8 @@ export interface SheetProps {
 }
 
 /** Modal dialog with a glass backdrop; Escape and the scrim close it. Portaled
-    to <body> so no ancestor stacking context (animated views, locked Pro
-    previews) can paint over it. */
+    to <body> so no ancestor stacking context (such as animated views)
+    can paint over it. */
 export function Sheet({ title, onClose, children, tone = "neutral", size = "sm" }: SheetProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<Element | null>(null);

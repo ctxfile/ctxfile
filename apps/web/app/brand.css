@@ -302,7 +302,7 @@ body :is(.btn-primary, .nav-cta):hover {
   background-color: var(--surface-1);
 }
 .tier-grid .tier[data-tier="pro"] {
-  background-image: linear-gradient(155deg, var(--pro-soft), transparent 58%);
+  background-image: linear-gradient(155deg, var(--amber-soft), transparent 58%);
 }
 
 /* Documentation and long-form reading. */

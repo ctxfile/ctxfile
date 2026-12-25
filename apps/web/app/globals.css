@@ -55,9 +55,9 @@
   --info-soft: rgba(122, 162, 255, 0.14);
   --redact: #b892ff;
   --redact-soft: rgba(184, 146, 255, 0.15);
-  --pro: #e3b25a;
-  --pro-soft: rgba(227, 178, 90, 0.14);
-  --pro-ink: #2b1e06;
+  --amber: #e3b25a;
+  --amber-soft: rgba(227, 178, 90, 0.14);
+  --amber-ink: #2b1e06;
   --sync: #4ec4e6;
   --sync-soft: rgba(78, 196, 230, 0.14);
 
@@ -65,7 +65,7 @@
   --lamp-warn: #ffb000;
   --lamp-err: #ff4b3e;
   --lamp-accent: #ff5714;
-  --lamp-pro: #ffc043;
+  --lamp-amber: #ffc043;
   --lamp-sync: #35d5f2;
   --lamp-off: rgba(128, 128, 118, 0.4);
 
@@ -145,9 +145,9 @@
   --info-soft: rgba(47, 95, 209, 0.11);
   --redact: #6a3ecb;
   --redact-soft: rgba(106, 62, 203, 0.11);
-  --pro: #8a6210;
-  --pro-soft: rgba(138, 98, 16, 0.13);
-  --pro-ink: #fff6e4;
+  --amber: #8a6210;
+  --amber-soft: rgba(138, 98, 16, 0.13);
+  --amber-ink: #fff6e4;
   --sync: #076887;
   --sync-soft: rgba(13, 127, 166, 0.11);
 
@@ -369,7 +369,7 @@ svg {
 .tier[data-tier="pro"] .tier-cta {
   background: linear-gradient(180deg, #f0c66a, #d8a13c);
   border-color: rgba(43, 30, 6, 0.35);
-  color: var(--pro-ink);
+  color: var(--amber-ink);
   box-shadow: 0 8px 24px rgba(227, 178, 90, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
@@ -906,8 +906,8 @@ section {
 }
 
 .connector-row[data-state="locked"] .row-light {
-  background: var(--lamp-pro);
-  box-shadow: 0 0 7px 1px color-mix(in srgb, var(--lamp-pro) 45%, transparent);
+  background: var(--lamp-amber);
+  box-shadow: 0 0 7px 1px color-mix(in srgb, var(--lamp-amber) 45%, transparent);
 }
 
 @keyframes lamp-blink {
@@ -953,9 +953,9 @@ section {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
-  color: var(--pro);
-  background: var(--pro-soft);
-  border: 1px solid color-mix(in srgb, var(--pro) 40%, transparent);
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
   border-radius: var(--radius-xs);
   padding: 1.5px 7px;
   vertical-align: middle;
@@ -1295,9 +1295,9 @@ section {
 }
 
 .tier[data-tier="pro"] {
-  border-color: color-mix(in srgb, var(--pro) 45%, var(--line));
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
   background:
-    linear-gradient(180deg, var(--pro-soft), transparent 40%),
+    linear-gradient(180deg, var(--amber-soft), transparent 40%),
     var(--surface-1);
   overflow: visible;
 }
@@ -1329,7 +1329,7 @@ section {
 }
 
 .tier[data-tier="pro"] .price {
-  color: var(--pro);
+  color: var(--amber);
 }
 
 .tier .price small {
@@ -1370,7 +1370,7 @@ section {
 }
 
 .tier[data-tier="pro"] li::before {
-  border-color: var(--pro);
+  border-color: var(--amber);
 }
 
 .tier[data-tier="sync"] li::before {
@@ -1391,7 +1391,7 @@ section {
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--pro-ink);
+  color: var(--amber-ink);
   background: linear-gradient(180deg, #f0c66a, #d8a13c);
   border-radius: var(--radius-pill);
   padding: 5px 12px;
@@ -2075,8 +2075,8 @@ footer {
 }
 
 .led[data-tone="pro"] {
-  background: var(--lamp-pro);
-  box-shadow: 0 0 8px var(--lamp-pro);
+  background: var(--lamp-amber);
+  box-shadow: 0 0 8px var(--lamp-amber);
 }
 
 .led[data-tone="sync"] {
@@ -2886,7 +2886,7 @@ footer {
 .pbdemo-card[data-on="true"] {
   opacity: 1;
   transform: none;
-  border-color: var(--pro);
+  border-color: var(--amber);
 }
 
 .pbdemo-card-title {

@@ -2,30 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { IDLE_RUN, type LiveRun } from "../lib/hooks";
 import type { DashboardState } from "../lib/types";
+import { dashboardState } from "../test-state";
 import { TopBar } from "./TopBar";
 
-function state(overrides: Partial<DashboardState> = {}): DashboardState {
-  return {
-    version: "0.4.1",
-    root: "/Users/dev/projects/ctxfile",
-    license: { installed: false, active: false, status: null, features: { sessions: false, memory: false, consult: false, voice: false }, licenseInfo: null },
-    config: {
-      tokenBudget: 50_000,
-      maxFileTokens: 2_000,
-      cacheMaxAgeMs: 60_000,
-      include: [],
-      exclude: [],
-      notion: { configured: false, pageCount: 0 },
-      ollama: { summarize: false, model: null, baseUrl: "http://127.0.0.1:11434" },
-      consult: { providers: [] },
-      voice: { configured: false },
-      telemetry: { enabled: false },
-    },
+const state = (overrides: Partial<DashboardState> = {}): DashboardState =>
+  dashboardState({
     latest: { generatedAt: new Date(Date.now() - 30_000).toISOString(), tokensUsed: 10, tokenBudget: 50_000, connectors: [] },
-    recent: [],
     ...overrides,
-  };
-}
+  });
 
 function renderBar(run: LiveRun = IDLE_RUN, s: DashboardState | null = state()) {
   const props = {

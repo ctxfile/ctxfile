@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ServerGoneError } from "../lib/api";
+import { api, ServerGoneError, userMessage } from "../lib/api";
 import { formatRelative, initials, splitPath } from "../lib/format";
 import type { GitState } from "../lib/types";
 import { EmptyState } from "../components/EmptyState";
@@ -61,7 +61,7 @@ export function GitPanel({ onServerGone, refreshKey = 0 }: GitPanelProps) {
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ServerGoneError) onServerGone();
-        setError(err instanceof Error ? err.message : "failed to load git state");
+        setError(userMessage(err, "Could not load the git state. Try again."));
         setLoading(false);
       });
     return () => {

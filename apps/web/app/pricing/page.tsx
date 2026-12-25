@@ -54,7 +54,7 @@ export default function Pricing() {
           </div>
 
           <div className="tier spot" data-tier="pro">
-            <h2 style={{ color: "var(--pro)" }}>Pro</h2>
+            <h2 style={{ color: "var(--amber)" }}>Pro</h2>
             <p className="price">
               $12 <small>/ month</small>
             </p>

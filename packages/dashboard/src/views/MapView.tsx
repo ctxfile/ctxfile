@@ -59,7 +59,7 @@ export interface MapViewProps {
   onServerGone: () => void;
 }
 
-/** Free (core): everything the agents remember on this computer, as a place to walk around in. */
+/** Everything the agents remember on this computer, as a place to walk around in. */
 export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps) {
   const { map: loaded, problem, load } = useMemoryMap(onServerGone);
   const map = loaded ?? nothing;

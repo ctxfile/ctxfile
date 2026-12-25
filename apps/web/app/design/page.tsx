@@ -44,7 +44,7 @@ const SIGNAL_TOKENS: Token[] = [
   { varName: "--err", dark: "#ff5c50", light: "#bf2f24", role: "Errors, destructive" },
   { varName: "--info", dark: "#7aa2ff", light: "#2f5fd1", role: "Neutral information" },
   { varName: "--redact", dark: "#b892ff", light: "#6a3ecb", role: "Redaction counts" },
-  { varName: "--pro", dark: "#e3b25a", light: "#8a6210", role: "Pro tier" },
+  { varName: "--amber", dark: "#e3b25a", light: "#8a6210", role: "Waiting, stale" },
   { varName: "--sync", dark: "#4ec4e6", light: "#076887", role: "Sync tier, vault" },
 ];
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, ServerGoneError } from "../lib/api";
+import { api, ServerGoneError, userMessage } from "../lib/api";
 import { formatCompact, formatDateTime, formatRelative, splitPath } from "../lib/format";
 import { useCopy } from "../lib/hooks";
 import { looksLikeMarkdown } from "../lib/markdown";
@@ -78,7 +78,7 @@ export function ContextExplorer({ onServerGone, initialPath = null }: ContextExp
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ServerGoneError) onServerGone();
-        setError(err instanceof Error ? err.message : "failed to load context");
+        setError(userMessage(err, "Could not load the context. Try again."));
         setLoading(false);
       });
     return () => {
