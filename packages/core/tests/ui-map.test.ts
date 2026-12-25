@@ -3,12 +3,13 @@ import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadOrCreateApprovalKey } from "../src/approval-keys.js";
 import { loadConfig } from "../src/config.js";
 import type { SnapshotService } from "../src/engine/service.js";
 import { ingestInputSchema } from "../src/ingest.js";
 import { GLOBAL_MEMORY_ROOT, memoryInputSchema } from "../src/memory.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
-import { postTaskSchema } from "../src/tasks.js";
+import { postTaskSchema, type TaskRecord } from "../src/tasks.js";
 import { arrange, type Unplaced } from "../src/ui/memory-map-layout.js";
 import { memoryMap, type MapPoint, type MemoryMap } from "../src/ui/memory-map.js";
 import { createUiServer, listenOnAvailablePort } from "../src/ui/server.js";
@@ -52,7 +53,9 @@ function post(root: string, title: string, assignee: string, thread: string): vo
   const result = store.tasks.post(root, input, { kind: "agent", harness: "grok", door: "post_task", client: null, token: null }, { now: NOW });
   if (!result.ok) throw new Error(result.error);
 }
-const build = (homedir = dir): MemoryMap => memoryMap(store.mapRows(NOW), { cacheDir: path.join(dir, "cache"), homedir });
+const asStored = (task: TaskRecord): TaskRecord => task;
+const rows = (now = NOW, present = asStored) => store.mapRows(now, present);
+const build = (homedir = dir): MemoryMap => memoryMap(rows(), { cacheDir: path.join(dir, "cache"), homedir, now: NOW });
 function named(map: MemoryMap, title: string): MapPoint {
   const point = map.points.find((item) => item.title === title);
   if (point === undefined) throw new Error(`nothing on the map is called ${title}`);
@@ -111,9 +114,9 @@ describe("memory map: what is on it", () => {
     const shop = folder("shop");
     post(shop, "Old work", "any", "Checkout");
     const later = NOW + 60 * 24 * HOUR;
-    expect(store.mapRows(NOW).tasks).toHaveLength(1);
-    expect(store.mapRows(later).tasks).toHaveLength(0);
-    expect(store.mapRows(NOW).tasks[0]?.task.state).toBe("proposed");
+    expect(rows().tasks).toHaveLength(1);
+    expect(rows(later).tasks).toHaveLength(0);
+    expect(rows().tasks[0]?.task.state).toBe("proposed");
   });
 
   it("leaves private and deleted threads out, with everything in them", () => {
@@ -132,11 +135,11 @@ describe("memory map: what is on it", () => {
   it("never shows a secret, even one an older version saved", () => {
     const shop = folder("shop");
     const key = `sk-ant-${"a1B2c3D4".repeat(6)}`;
-    const rows = store.mapRows(NOW);
-    rows.threads.push({ id: 1, root: shop, title: `Rotate ${key}`, at: NOW });
-    rows.entries.push({ id: 1, threadId: 1, harness: "claude-code", sessionId: "s", summary: `The key is ${key}`, decisions: [`Use ${key}`], at: NOW });
-    rows.facts.push({ id: 1, root: shop, text: `Key: ${key}`, status: "active", sources: [], at: NOW });
-    const text = JSON.stringify(memoryMap(rows, { cacheDir: dir, homedir: dir }));
+    const found = rows();
+    found.threads.push({ id: 1, root: shop, title: `Rotate ${key}`, at: NOW });
+    found.entries.push({ id: 1, threadId: 1, harness: "claude-code", sessionId: "s", summary: `The key is ${key}`, decisions: [`Use ${key}`], at: NOW });
+    found.facts.push({ id: 1, root: shop, text: `Key: ${key}`, status: "active", sources: [], at: NOW });
+    const text = JSON.stringify(memoryMap(found, { cacheDir: dir, homedir: dir, now: NOW }));
     expect(text).toContain("REDACTED");
     expect(text).not.toContain("a1B2c3D4");
   });
@@ -219,6 +222,24 @@ describe("GET /api/internal/map", () => {
     expect(res.status).toBe(200);
     const map = (await res.json()) as MemoryMap;
     expect(map.points.filter(({ kind }) => kind === "project").map(({ title }) => title).sort()).toEqual(["blog", "shop"]);
+  });
+
+  it("trusts an approval only when this computer can verify it, like the Tasks page", async () => {
+    const shop = folder("shop");
+    post(shop, "Mine", "claude-code", "Checkout");
+    post(shop, "Forged", "claude-code", "Checkout");
+    const { url, token } = await start(true);
+    // The real key is the one the server uses. The other one comes from nowhere.
+    const keys = { Mine: loadOrCreateApprovalKey(path.join(dir, "cache")), Forged: loadOrCreateApprovalKey(path.join(dir, "elsewhere")) };
+    for (const { task } of rows().tasks) {
+      const key = keys[task.title as keyof typeof keys];
+      const signer = { key_id: key.keyId, public_key: key.publicKey, sign: key.sign };
+      expect(store.tasks.humanAction(shop, task.task_id, { kind: "approve" }, { now: NOW, via: "dashboard", signer }).ok).toBe(true);
+    }
+    const map = (await (await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).json()) as MemoryMap;
+    expect(named(map, "Mine").note).toBe("Task for Claude, not started");
+    expect(named(map, "Mine").waiting).toBeUndefined();
+    expect(named(map, "Forged")).toMatchObject({ waiting: true, note: "Task for Claude, waiting for you" });
   });
 
   it("says so when the local store is off", async () => {

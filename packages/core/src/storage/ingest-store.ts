@@ -967,7 +967,7 @@ export class IngestStore {
     return 1;
   }
 
-  mapRows(now = Date.now()): MapRows {
+  mapRows(now: number, present: (task: TaskRecord) => TaskRecord): MapRows {
     const threads = this.db
       .prepare("SELECT id, root, title, last_active AS at FROM threads WHERE deleted = 0 AND private = 0 ORDER BY last_active DESC, id DESC")
       .all() as MapRows["threads"];
@@ -985,7 +985,7 @@ export class IngestStore {
       threads,
       entries: entries.map((row) => ({ ...row, decisions: parseList(row.decisions) })),
       facts: facts.map((row) => ({ ...row, sources: parseList(row.sources) })),
-      tasks: this.tasks.listEverywhere(now).map(({ root, task }) => ({ root, at: task.updated_at, task })),
+      tasks: this.tasks.listEverywhere(now, present).map(({ root, task }) => ({ root, at: task.updated_at, task })),
     };
   }
 

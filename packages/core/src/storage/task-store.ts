@@ -271,7 +271,7 @@ export class TaskStore {
 
   /** Open tasks in every project, newest first. Only reads: expiry is applied
       to the result, never saved. Tasks on private or deleted threads stay out. */
-  listEverywhere(now = Date.now()): { root: string; task: TaskRecord }[] {
+  listEverywhere(now: number, present: (task: TaskRecord) => TaskRecord): { root: string; task: TaskRecord }[] {
     const rows = this.db
       .prepare(
         `SELECT k.root, k.task_id, k.doc, k.synced_version, k.updated_at FROM tasks k
@@ -284,7 +284,7 @@ export class TaskStore {
     return rows.flatMap((row) => {
       const task = this.parse(row);
       if (!task || task.deleted) return [];
-      const current = normalizeTask(task, now);
+      const current = present(normalizeTask(task, now));
       return isOpenState(current.state) ? [{ root: row.root, task: current }] : [];
     });
   }

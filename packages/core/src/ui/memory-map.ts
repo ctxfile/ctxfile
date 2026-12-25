@@ -5,6 +5,7 @@ import { redactContent } from "../redact.js";
 import type { MapRows } from "../storage/ingest-store.js";
 import type { TaskRecord } from "../tasks.js";
 import { arrange, type Unplaced } from "./memory-map-layout.js";
+import { isWaitingOnYou } from "./task-view.js";
 
 /** The one place in the middle, then everything ctxfile remembers and who it came from. */
 export type MapKind = "core" | "project" | "thread" | "decision" | "fact" | "task" | "agent";
@@ -56,10 +57,8 @@ const FAMILIES: [RegExp, MapAgent][] = [
 /** The Mac app saves everyone's messages itself, and names the speaker in the entry. */
 const MAC_APP = "custom:ctxfile-mac";
 const TASK_STATES: Partial<Record<TaskRecord["state"], string>> = {
-  proposed: "waiting for you",
   pending: "not started",
   claimed: "being worked on",
-  awaiting_approval: "waiting for you",
 };
 
 function line(text: string, limit: number): string {
@@ -119,6 +118,7 @@ export interface MapPlaces {
   /** Where ctxfile keeps its data. The Mac app's chats without a project live inside it. */
   cacheDir: string;
   homedir: string;
+  now: number;
 }
 
 function isFolder(root: string): boolean {
@@ -231,13 +231,13 @@ export function memoryMap(rows: MapRows, places: MapPlaces): MemoryMap {
     if (task.posted_by.harness !== null) agents.tie(author(task.posted_by.harness), id);
     const who = task.assignee === "any" ? undefined : author(task.assignee);
     agents.tie(who, id);
-    const waiting = task.state === "proposed" || task.state === "awaiting_approval";
+    const waiting = isWaitingOnYou(task, places.now);
     return {
       id,
       kind: "task",
       title: line(task.title, 60),
       text: line(task.title, 600),
-      note: `Task for ${who?.name ?? "any agent"}, ${TASK_STATES[task.state] ?? task.state}`,
+      note: `Task for ${who?.name ?? "any agent"}, ${waiting ? "waiting for you" : (TASK_STATES[task.state] ?? task.state)}`,
       ...(waiting ? { waiting: true } : {}),
       at,
       home: byTitle.get(`${root}\0${task.thread.toLowerCase()}`) ?? homes.get(root),

@@ -323,7 +323,10 @@ export function createUiServer(deps: UiServerDeps): Server {
     if (route === "GET /api/internal/map") {
       const store = deps.ingest ?? null;
       if (!store) sendJson(res, 503, { error: "The map is unavailable in this run (the local store is off)." });
-      else sendJson(res, 200, memoryMap(store.mapRows(clock()), { cacheDir: deps.config.cacheDir, homedir: deps.homedir ?? os.homedir() }));
+      else {
+        const now = clock();
+        sendJson(res, 200, memoryMap(store.mapRows(now, presenter(store)), { cacheDir: deps.config.cacheDir, homedir: deps.homedir ?? os.homedir(), now }));
+      }
       return;
     }
 
