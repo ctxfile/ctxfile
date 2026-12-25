@@ -20,15 +20,9 @@ export function isWithin(child: string, parent: string): boolean {
   return beneath(child, parent) || beneath(realPath(child), realPath(parent));
 }
 
-const loosely = (name: string): string => name.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase();
+const loosely = (name: string): string => name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
 
-function subfolders(dir: string): string[] {
-  try {
-    return readdirSync(dir);
-  } catch {
-    return [];
-  }
-}
+const MAX_DEPTH = 64;
 
 function isFolder(file: string): boolean {
   try {
@@ -42,17 +36,28 @@ function isFolder(file: string): boolean {
  * Whether another folder on this computer turns into the same name as `root`
  * once its separators and punctuation become dashes, as in x/my-app and
  * x/my/app. Only folders whose name begins like the root's are looked into.
+ * True as well when that can't be told.
  */
 export function hasNamesake(root: string): boolean {
   const own = realPath(root);
   const { root: top } = path.parse(path.resolve(root));
-  const look = (dir: string, rest: string): boolean =>
-    subfolders(dir).some((entry) => {
+  const wanted = path.relative(top, path.resolve(root)).split(path.sep).map(loosely).filter((name) => name !== "").join("-");
+  const found = new Set<string>();
+  const look = (dir: string, rest: string, depth: number): void => {
+    if (depth > MAX_DEPTH) throw new Error("too deep to tell");
+    for (const entry of readdirSync(dir)) {
       const name = loosely(entry);
-      if (name !== rest && !rest.startsWith(`${name}-`)) return false;
+      if (name !== "" && name !== rest && !rest.startsWith(`${name}-`)) continue;
       const folder = path.join(dir, entry);
-      if (!isFolder(folder)) return false;
-      return name === rest ? realPath(folder) !== own : look(folder, rest.slice(name.length + 1));
-    });
-  return look(top, loosely(path.relative(top, path.resolve(root))));
+      if (!isFolder(folder)) continue;
+      if (name === rest) found.add(realPath(folder));
+      else look(folder, name === "" ? rest : rest.slice(name.length + 1), depth + 1);
+    }
+  };
+  try {
+    look(top, wanted, 0);
+  } catch {
+    return true;
+  }
+  return found.size !== 1 || !found.has(own);
 }
