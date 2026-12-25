@@ -36,8 +36,8 @@ describe("the dashboard's local features", () => {
   });
 
   async function start(settings: object = {}, providers?: Provider[]): Promise<void> {
-    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ ...settings, cacheDir: path.join(home, "data") }));
-    config = loadConfig({ root, env: {} });
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
+    config = loadConfig({ root, env: {}, homedir: home });
     stores = openEncryptedStores(config.cacheDir, getKey);
     const service = createSnapshotService(config, { cache: null, connectors: [], summarizer: null });
     server = createUiServer({ config, service, token, homedir: home, stores, env: {}, ...(providers ? { providers: () => providers } : {}) });

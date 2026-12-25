@@ -128,16 +128,15 @@ describe("auto-capture guardrails (pause, private, debounce)", () => {
 
   beforeAll(async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), "cb-guard-"));
-    cacheDir = path.join(dir, "cache");
     writeFileSync(path.join(dir, "README.md"), "# Fixture");
-    // Hermetic cacheDir + a 5-minute debounce window via project config.
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir, behavior: { debounceMinutes: 5 } }));
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ behavior: { debounceMinutes: 5 } }));
+    const config = loadConfig({ root: dir, env: {} });
+    cacheDir = config.cacheDir;
     // Auto-capture is off until consent is recorded; these guardrail tests
     // model a post-'ctxfile init' install where the user opted in.
     writeBehaviorState(cacheDir, { autoCapture: true, paused: false, consentAt: new Date().toISOString() });
     execFileSync("git", ["init", "-b", "main"], { cwd: dir, stdio: "pipe" });
 
-    const config = loadConfig({ root: dir, env: {} });
     store = new IngestStore(path.join(dir, "ingest.db"));
     const server = createServer(config, { cache: null, ingest: store });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

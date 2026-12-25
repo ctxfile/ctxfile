@@ -109,15 +109,13 @@ describe("paths in the config", () => {
       return loadConfig({ root: dir, env: {} });
     };
     try {
-      const home = load({ cacheDir: "~/data", voice: { whisperPath: "~/bin/whisper", modelPath: "~/m.bin", audioDir: "~/notes" } });
-      expect(home.cacheDir).toBe(path.join(os.homedir(), "data"));
+      const home = load({ voice: { whisperPath: "~/bin/whisper", modelPath: "~/m.bin", audioDir: "~/notes" } });
       expect(home.voice).toEqual({
         whisperPath: path.join(os.homedir(), "bin", "whisper"),
         modelPath: path.join(os.homedir(), "m.bin"),
         audioDir: path.join(os.homedir(), "notes"),
       });
-      const here = load({ cacheDir: "data", voice: { whisperPath: "whisper-cli", modelPath: "m.bin", audioDir: "notes" }, vaults: [{ path: "vault" }] });
-      expect(here.cacheDir).toBe(path.join(dir, "data"));
+      const here = load({ voice: { whisperPath: "whisper-cli", modelPath: "m.bin", audioDir: "notes" }, vaults: [{ path: "vault" }] });
       expect(here.voice).toEqual({ whisperPath: "whisper-cli", modelPath: path.join(dir, "m.bin"), audioDir: path.join(dir, "notes") });
       expect(here.vaults[0]!.path).toBe(path.join(dir, "vault"));
     } finally {

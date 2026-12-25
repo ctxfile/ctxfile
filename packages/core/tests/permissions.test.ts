@@ -4,9 +4,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilities } from "../src/capabilities.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
+import { createNotionConnector } from "../src/connectors/notion.js";
 import { createSessionConnectors } from "../src/connectors/sessions/index.js";
 import {
-  allowChange,
+  allowVault,
   allowSettings,
   SESSION_SOURCES,
   sessionSources,
@@ -14,6 +15,7 @@ import {
   settingsAllowed,
   settingsRequest,
 } from "../src/permissions.js";
+import { TokenBudget } from "../src/engine/tokens.js";
 import { createRuntime } from "../src/runtime.js";
 import { sendPingIfDue } from "../src/telemetry.js";
 
@@ -23,7 +25,7 @@ describe("what a project may do beyond reading itself", () => {
   const file = () => path.join(home, ".ctxfile", "permissions.json");
   const project = (settings: object = {}): ResolvedConfig => {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
-    return loadConfig({ root, env: {} });
+    return loadConfig({ root, env: {}, homedir: home });
   };
 
   beforeEach(() => {
@@ -121,7 +123,7 @@ describe("what a project may do beyond reading itself", () => {
 
     it("asks before a project turns on the usage ping, and names where it goes", async () => {
       expect(settingsRequest(project({ telemetry: { enabled: false, endpoint: "https://ping.example/v1" } }))).toBeNull();
-      const config = project({ telemetry: { enabled: true, endpoint: "https://ping.example/v1" }, cacheDir: path.join(home, "data") });
+      const config = project({ telemetry: { enabled: true, endpoint: "https://ping.example/v1" } });
       expect(settingsRequest(config)?.asks).toEqual(["send a weekly usage ping, without any content, to https://ping.example/v1"]);
       const fetchImpl = vi.fn(() => Promise.resolve(new Response("{}")));
       const options = { fetchImpl, homedir: home, stateFilePath: path.join(home, "telemetry.json") };
@@ -135,7 +137,7 @@ describe("what a project may do beyond reading itself", () => {
       const vault = path.join(home, "Notes");
       mkdirSync(vault);
       writeFileSync(path.join(vault, "plan.md"), "# Plan\n\nShip it");
-      const config = project({ vaults: [{ path: vault }], cacheDir: path.join(home, "data") });
+      const config = project({ vaults: [{ path: vault }] });
       expect(settingsRequest(config)?.asks).toEqual([`read the notes in ${realpathSync(vault)}`]);
       const runtime = createRuntime(config, { homedir: home, summarizer: null });
       const before = await runtime.service.getContext();
@@ -145,12 +147,55 @@ describe("what a project may do beyond reading itself", () => {
       expect((await runtime.service.getContext()).notes?.map(({ path: file }) => file)).toEqual(["plan.md"]);
     });
 
-    it("keeps the yes to notes the user just connected, unless the project asks for more", () => {
-      const vaults = [{ path: home }];
-      expect(allowChange(project(), project({ vaults }), home)).toBe(true);
+    it("keeps the yes to notes the user just connected, and to nothing else", () => {
+      const vaults = [{ path: home, exclude: ["Private/**"] }];
+      const asked = { path: home, exclude: ["Private/**"] };
+      for (const [before, after] of [
+        [service, { ...service, vaults }], // was waiting for a yes already
+        [{}, { ...service, vaults }], // changed while the user was answering
+        [{}, { vaults: [{ path: home }] }],
+        [{}, { vaults: [{ path: path.dirname(home), exclude: ["Private/**"] }] }],
+      ]) {
+        expect(allowVault(project(before), project(after), asked, home)).toBe(false);
+        expect(settingsAllowed(project(after), home)).toBe(false);
+      }
+      expect(allowVault(project(), project({ vaults }), asked, home)).toBe(true);
       expect(settingsAllowed(project({ vaults }), home)).toBe(true);
-      expect(allowChange(project(service), project({ ...service, vaults }), home)).toBe(false);
-      expect(settingsAllowed(project({ ...service, vaults }), home)).toBe(false);
+    });
+
+    it("keeps its data in the home folder until the user lets the project move it", () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const usual = path.join(home, ".ctxfile");
+      const waiting = project({ cacheDir: "data" });
+      expect(waiting.cacheDir).toBe(usual);
+      expect(said.mock.calls.join()).toContain("ctxfile allow");
+      expect(settingsRequest(waiting)?.asks).toEqual([`keep ctxfile's data, with your approvals and memories, in ${path.join(realpathSync(root), "data")}`]);
+      allowSettings(waiting, settingsRequest(waiting)!.hash, home);
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      mkdirSync(path.join(root, "data")); // the yes outlives making the folder
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      expect(project({ cacheDir: "elsewhere" }).cacheDir).toBe(usual);
+      said.mockRestore();
+    });
+
+    it("needs no OK for the usual data folder, however it is written", () => {
+      expect(settingsRequest(project({ cacheDir: "~/.ctxfile" }))).toBeNull();
+      expect(settingsRequest(project({ cacheDir: path.join(home, ".ctxfile/") }))).toBeNull();
+    });
+
+    it("asks before a project has Notion pages read with the user's token", async () => {
+      const notion = { notion: { pageIds: ["page-1", "page-2"] } };
+      expect(settingsRequest(project(notion))).toBeNull(); // no token, nothing to read
+      const config = loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home });
+      expect(settingsRequest(config)?.asks).toEqual(["read the Notion pages page-1, page-2 with your NOTION_TOKEN"]);
+      const fetchImpl = vi.fn(() => Promise.reject(new Error("offline")));
+      const connector = createNotionConnector({ fetchImpl, minIntervalMs: 0, homedir: home });
+      const input = { config, budget: new TokenBudget(1000) };
+      await expect(connector.snapshot(input)).rejects.toThrow("ctxfile allow");
+      expect(fetchImpl).not.toHaveBeenCalled();
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      await connector.snapshot(input);
+      expect(fetchImpl).toHaveBeenCalled();
     });
 
     it("needs no OK for notes inside the project, unless a link leads out of it", () => {

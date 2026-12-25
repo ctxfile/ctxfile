@@ -40,7 +40,8 @@ export default function Privacy() {
             <tr>
               <td>notion</td>
               <td>
-                <code>NOTION_TOKEN</code> env var set <em>and</em> <code>notion.pageIds</code> listed in config
+                <code>NOTION_TOKEN</code> env var set, <code>notion.pageIds</code> listed in config, and your OK with{" "}
+                <code>ctxfile allow</code>
               </td>
               <td>Notion&apos;s API, fetching only the pages you named</td>
             </tr>

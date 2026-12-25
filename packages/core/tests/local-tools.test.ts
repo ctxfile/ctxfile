@@ -54,8 +54,8 @@ describe("the tools for this computer only", () => {
     sessions?: boolean;
   }
   async function connect({ settings = {}, ok = false, surface = "stdio", providers, env = {}, key = getKey, sessions }: Setup = {}) {
-    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ ...settings, cacheDir: path.join(home, "data") }));
-    const config = loadConfig({ root, env: {} });
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
+    const config = loadConfig({ root, env: {}, homedir: home });
     if (ok) allowSettings(config, settingsRequest(config)!.hash, home);
     const runtime = createRuntime(config, {
       homedir: home,

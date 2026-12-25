@@ -10,6 +10,17 @@ export function realPath(file: string): string {
   }
 }
 
+/** The true path of something that may not exist yet: links are followed as far as it does. */
+export function futurePath(file: string): string {
+  const parent = path.dirname(file);
+  if (parent === file) return file;
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return path.join(futurePath(parent), path.basename(file));
+  }
+}
+
 function beneath(child: string, parent: string): boolean {
   const rel = path.relative(parent, child);
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);

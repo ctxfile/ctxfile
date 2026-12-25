@@ -42,7 +42,7 @@ import {
 import { sendPingIfDue } from "./telemetry.js";
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
 import { ACCESS_USAGE, explainRetiredCommand, runAllow, runCleanup, runSessions } from "./cli-access.js";
-import { allowChange, serveAsks, settingsAllowed } from "./permissions.js";
+import { allowVault, serveAsks, settingsAllowed } from "./permissions.js";
 import { UserError } from "./user-error.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
@@ -351,7 +351,7 @@ async function maybeOfferVault(config: ResolvedConfig, configPath: string, nonIn
     console.error(
       `ctxfile: vault connected in .ctxfile.json${excludes.length > 0 ? ` (excluded by default: ${excludes.join(", ")})` : ""}. Tune include/exclude there any time.`
     );
-    if (!allowChange(config, loadConfig({ root: config.root, configPath }))) {
+    if (!allowVault(config, loadConfig({ root: config.root, configPath }), { path: vaultPath, exclude: excludes })) {
       console.error("ctxfile: this project's settings ask for more than that. Run 'ctxfile allow' to look at it and to turn the vault on.");
     }
   } else if (result === "exists") {

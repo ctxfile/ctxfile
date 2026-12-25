@@ -40,7 +40,7 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
   const connectors = options.connectors ?? [
     fileConnector,
     gitConnector,
-    createNotionConnector(),
+    createNotionConnector({ homedir: options.homedir }),
     ...createVaultConnectors(config, options.homedir),
     ...(options.sessions === false ? [] : createSessionConnectors(options.homedir)),
   ];

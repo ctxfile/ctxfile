@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -35,7 +35,6 @@ describe("task tools over MCP (Grok posts, ChatGPT picks it up)", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "cb-task-tools-"));
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache") }));
     config = loadConfig({ root: dir, env: {} });
     store = new IngestStore(path.join(config.cacheDir, "ingest.db"));
   });
@@ -176,7 +175,6 @@ describe("ctxfile tasks (the human side)", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "cb-tasks-cli-"));
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache") }));
     config = loadConfig({ root: dir, env: {} });
   });
 

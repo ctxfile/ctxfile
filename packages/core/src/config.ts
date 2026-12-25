@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSection } from "./export.js";
+import { futurePath } from "./paths.js";
+import { settingsAllowed } from "./permissions.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
     Tokens configured with an explicit scope list never gain new scopes on
@@ -127,14 +129,14 @@ export interface VaultSpec {
   exclude: string[];
 }
 
-function expandHome(p: string): string {
-  if (p === "~") return os.homedir();
-  if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+function expandHome(p: string, homedir: string): string {
+  if (p === "~") return homedir;
+  if (p.startsWith("~/")) return path.join(homedir, p.slice(2));
   return p;
 }
 
-/** A path from a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
-const fromProject = (root: string, p: string): string => path.resolve(root, expandHome(p));
+/** Reads a path in a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
+type PathReader = (p: string) => string;
 
 /** Warn-only guard (spec §1): pointing a vault at a known-sensitive root is
     legal (explicit config is consent) but almost always a mistake. */
@@ -156,13 +158,13 @@ function warnIfSensitiveVaultPath(resolved: string): void {
 }
 
 function resolveVaults(
-  root: string,
+  readPath: PathReader,
   entries: { path: string; name?: string; include?: string[]; exclude?: string[] }[]
 ): VaultSpec[] {
   const specs: VaultSpec[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    const resolved = fromProject(root, entry.path);
+    const resolved = readPath(entry.path);
     const name = entry.name ?? path.basename(resolved);
     if (seen.has(name)) {
       throw new Error(`invalid .ctxfile.json: duplicate vault name "${name}" (names must be unique; set "name" explicitly)`);
@@ -193,7 +195,10 @@ export interface ResolvedConfig {
   root: string;
   tokenBudget: number;
   maxFileTokens: number;
+  /** Where ctxfile keeps its data: ~/.ctxfile, or another folder the user agreed to. */
   cacheDir: string;
+  /** Another data folder this project's settings name, agreed to or not. */
+  askedCacheDir: string | null;
   cacheMaxAgeMs: number;
   include: string[];
   exclude: string[];
@@ -214,6 +219,8 @@ export interface LoadConfigOptions {
   root?: string;
   configPath?: string;
   env?: NodeJS.ProcessEnv;
+  /** Where the user's data and permissions are kept (tests). */
+  homedir?: string;
 }
 
 /**
@@ -276,6 +283,11 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     fileConfig = parsed.data;
   }
 
+  const homedir = opts.homedir ?? os.homedir();
+  const readPath: PathReader = (p) => path.resolve(root, expandHome(p, homedir));
+  const usualDir = path.join(homedir, ".ctxfile");
+  const askedDir = fileConfig.cacheDir === undefined ? usualDir : readPath(fileConfig.cacheDir);
+
   const notionToken = env.NOTION_TOKEN?.trim() || null;
   const pageIds = notionToken ? (fileConfig.notion?.pageIds ?? []) : [];
 
@@ -286,7 +298,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
   // the vault connector itself would re-walk the whole project subtree.
   // Vault == root exactly can't be carved out either way — every markdown
   // file legitimately belongs to both walks — so that case is warn-only.
-  const vaults = resolveVaults(root, fileConfig.vaults ?? []).map((v) => {
+  const vaults = resolveVaults(readPath, fileConfig.vaults ?? []).map((v) => {
     if (v.path === root) {
       console.error(
         `ctxfile: warning: vault "${v.name}" path is identical to the project root (${root}); every markdown file will appear as both a key file and a note.`
@@ -307,11 +319,12 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     .filter((v) => v.path.startsWith(root + path.sep))
     .map((v) => `${path.relative(root, v.path).split(path.sep).join("/")}/**`);
 
-  return {
+  const config: ResolvedConfig = {
     root,
     tokenBudget: fileConfig.tokenBudget ?? 50_000,
     maxFileTokens: fileConfig.maxFileTokens ?? 4_000,
-    cacheDir: fromProject(root, fileConfig.cacheDir ?? "~/.ctxfile"),
+    cacheDir: usualDir,
+    askedCacheDir: futurePath(askedDir) === futurePath(usualDir) ? null : askedDir,
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
     exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
@@ -324,9 +337,9 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     },
     voice: {
       // A bare name is looked up on the PATH (see whisperProgram).
-      whisperPath: fileConfig.voice?.whisperPath ? expandHome(fileConfig.voice.whisperPath) : null,
-      modelPath: fileConfig.voice?.modelPath ? fromProject(root, fileConfig.voice.modelPath) : null,
-      audioDir: fileConfig.voice?.audioDir ? fromProject(root, fileConfig.voice.audioDir) : null,
+      whisperPath: fileConfig.voice?.whisperPath ? expandHome(fileConfig.voice.whisperPath, homedir) : null,
+      modelPath: fileConfig.voice?.modelPath ? readPath(fileConfig.voice.modelPath) : null,
+      audioDir: fileConfig.voice?.audioDir ? readPath(fileConfig.voice.audioDir) : null,
     },
     consult: { providers: fileConfig.consult?.providers ?? [] },
     telemetry: {
@@ -356,4 +369,8 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       })),
     },
   };
+  if (config.askedCacheDir === null) return config;
+  if (settingsAllowed(config, homedir)) return { ...config, cacheDir: config.askedCacheDir };
+  console.error("ctxfile: this project's settings name another data folder. Until you say yes with 'ctxfile allow', ctxfile keeps using ~/.ctxfile.");
+  return config;
 }

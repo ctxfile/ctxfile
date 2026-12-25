@@ -30,8 +30,8 @@ export const ACCESS_USAGE = `sessions (chats you had about this project in your 
 
 allow:
   Show what this project's .ctxfile.json asks for beyond the project (services, programs,
-  notes elsewhere, the usage ping, who may connect to ctxfile serve), and say yes to it
-  (asks to confirm). Nothing of it happens before that
+  Notion pages, notes elsewhere, another data folder, the usage ping, who may connect to
+  ctxfile serve), and say yes to it (asks to confirm). None of it happens before that
 
 cleanup [--yes]:
   Show the license and add-on files of the former paid version; --yes removes them.
@@ -88,6 +88,7 @@ export async function runAllow(argv: string[], { homedir, confirm = confirmOnTer
   }
   allowSettings(config, request.hash, homedir);
   out("ctxfile: allowed. If these settings change, ctxfile asks again.");
+  if (config.askedCacheDir !== null) out("ctxfile: restart ctxfile where it is running, so it uses the new data folder.");
 }
 
 export async function runSessions(argv: string[], { homedir, confirm = confirmOnTerminal, out = say }: AccessDeps = {}): Promise<void> {

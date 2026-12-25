@@ -109,7 +109,7 @@ export default function Configuration() {
             <tr>
               <td>cacheDir</td>
               <td>~/.ctxfile</td>
-              <td>Where the local SQLite snapshot cache lives.</td>
+              <td>Where ctxfile keeps its data on this computer. Another folder needs <code>ctxfile allow</code>, and is used from the next start.</td>
             </tr>
             <tr>
               <td>cacheMaxAgeMs</td>
@@ -130,7 +130,7 @@ export default function Configuration() {
               <td>notion.pageIds</td>
               <td>[]</td>
               <td>
-                Explicit Notion page IDs to ingest. Only active when <code>NOTION_TOKEN</code> is also set.
+                Explicit Notion page IDs to ingest. Only active when <code>NOTION_TOKEN</code> is also set and you said yes with <code>ctxfile allow</code>.
               </td>
             </tr>
             <tr>

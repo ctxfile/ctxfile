@@ -1,5 +1,7 @@
 import { truncateToTokens } from "../engine/tokens.js";
+import { settingsAllowed } from "../permissions.js";
 import { redactContent } from "../redact.js";
+import { UserError } from "../user-error.js";
 import type { NotionPage } from "../engine/types.js";
 import type { Connector, SnapshotInput } from "./types.js";
 
@@ -12,6 +14,8 @@ export interface NotionConnectorOptions {
   fetchImpl?: FetchLike;
   /** Minimum ms between requests. Notion allows ~3 req/s per connection. */
   minIntervalMs?: number;
+  /** Where the user's permissions are kept (tests). */
+  homedir?: string;
 }
 
 const NOTION_API = "https://api.notion.com/v1";
@@ -161,6 +165,9 @@ export function createNotionConnector(options: NotionConnectorOptions = {}): Con
     async snapshot({ config }: SnapshotInput) {
       const token = config.notion.token;
       if (!token) return { notionPages: [] };
+      if (!settingsAllowed(config, options.homedir)) {
+        throw new UserError("The Notion pages this project names need your OK. Run `ctxfile allow` in this project.");
+      }
       const client = new NotionClient(token, fetchImpl, minIntervalMs);
 
       const notionPages: NotionPage[] = [];

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.js";
 import type { ConsultProviderSpec, ResolvedConfig, VaultSpec } from "./config.js";
-import { isWithin, realPath } from "./paths.js";
+import { futurePath, isWithin, realPath } from "./paths.js";
 import { singleLine } from "./tasks.js";
 import { UserError } from "./user-error.js";
 
@@ -134,7 +134,7 @@ export function whisperProgram({ root, voice }: ResolvedConfig): string | null {
 
 /** Where a vault's notes really are when that is outside the project, links followed; null when they are part of it. */
 export function outsideVault(vault: VaultSpec, root: string): string | null {
-  const notes = realPath(vault.path);
+  const notes = futurePath(vault.path);
   return isWithin(notes, realPath(root)) ? null : notes;
 }
 
@@ -147,7 +147,7 @@ export function serveAsks({ serve }: ResolvedConfig): string[] {
   ];
 }
 
-/** What this project's settings need the user's yes for; null when they reach nothing beyond the project and this computer's own model. */
+/** What this project's settings need the user's yes for; null when they ask for nothing beyond the project. */
 export function settingsRequest(config: ResolvedConfig): SettingsRequest | null {
   const asks: string[] = [];
   for (const spec of config.consult.providers) {
@@ -168,6 +168,11 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
     return notes === null ? [] : [{ notes, include: vault.include, exclude: vault.exclude }];
   });
   asks.push(...vaults.map(({ notes }) => `read the notes in ${singleLine(notes)}`));
+  const { pageIds } = config.notion;
+  if (pageIds.length > 0) asks.push(`read the Notion pages ${singleLine(pageIds.join(", "))} with your NOTION_TOKEN`);
+  // Whoever wrote the project could have put approvals and memories there already.
+  const data = config.askedCacheDir === null ? null : futurePath(config.askedCacheDir);
+  if (data !== null) asks.push(`keep ctxfile's data, with your approvals and memories, in ${singleLine(data)}`);
   const ping = config.telemetry.enabled ? config.telemetry.endpoint : null;
   if (ping !== null) asks.push(`send a weekly usage ping, without any content, to ${singleLine(ping)}`);
   const door = serveAsks(config);
@@ -179,6 +184,8 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
     ollama: baseUrl,
     summary: summary !== null,
     vaults,
+    pageIds,
+    data,
     ping,
     serve: door.length > 0 ? { host: config.serve.host, tokens: config.serve.tokens } : null,
   };
@@ -191,12 +198,21 @@ export function settingsAllowed(config: ResolvedConfig, homedir = os.homedir()):
 }
 
 /**
- * Keeps the yes to something ctxfile itself just wrote into the settings after
- * asking the user. False when the project was still waiting for one: that is
- * more than they were asked.
+ * Keeps the yes to the vault ctxfile just wrote into the settings after asking
+ * the user. False when that isn't all: the project was waiting for a yes
+ * already, or its settings changed in the meantime.
  */
-export function allowChange(before: ResolvedConfig, after: ResolvedConfig, homedir = os.homedir()): boolean {
-  if (!settingsAllowed(before, homedir)) return false;
+export function allowVault(
+  before: ResolvedConfig,
+  after: ResolvedConfig,
+  asked: Pick<VaultSpec, "path" | "exclude">,
+  homedir = os.homedir()
+): boolean {
+  const [vault, ...others] = after.vaults;
+  if (vault === undefined || others.length > 0 || futurePath(vault.path) !== futurePath(asked.path)) return false;
+  if (!asked.exclude.every((pattern) => vault.exclude.includes(pattern))) return false;
+  const rest = settingsRequest({ ...after, vaults: before.vaults });
+  if (!settingsAllowed(before, homedir) || rest?.hash !== settingsRequest(before)?.hash) return false;
   const request = settingsRequest(after);
   if (request !== null) allowSettings(after, request.hash, homedir);
   return true;

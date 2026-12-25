@@ -41,7 +41,8 @@ export default function Connectors() {
       <p>
         Off until you set the <code>NOTION_TOKEN</code> environment variable <strong>and</strong> list explicit{" "}
         <code>notion.pageIds</code> in config. It fetches only the pages you named (no workspace crawling) and
-        each page is processed in isolation, redacted like everything else.
+        each page is processed in isolation, redacted like everything else. Say yes to them
+        once with <code>ctxfile allow</code>.
       </p>
 
       <h2>ollama summarizer: opt-in</h2>

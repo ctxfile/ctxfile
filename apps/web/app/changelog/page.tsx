@@ -35,12 +35,13 @@ export default function Changelog() {
                 </li>
                 <li>
                   <code>ctxfile allow</code> shows what a project&apos;s settings ask for: model providers, programs,
-                  notes outside the project, the usage ping, and who may connect to <code>ctxfile serve</code>. None
-                  of it happens before you say yes. If you already use one of these, run it once.
+                  Notion pages, notes outside the project, another data folder, the usage ping, and who may connect
+                  to <code>ctxfile serve</code>. None of it happens before you say yes. If you already use one of
+                  these, run it once.
                 </li>
                 <li>
                   In <code>.ctxfile.json</code>, <code>~</code> now means your home folder in every path, and a
-                  relative path starts at the project. If <code>cacheDir</code> had a <code>~</code>, your earlier data
+                  relative path starts at the project. If your <code>cacheDir</code> had a <code>~</code>, earlier data
                   is in a folder named <code>~</code> where ctxfile was started.
                 </li>
                 <li>

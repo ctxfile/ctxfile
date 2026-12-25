@@ -4,13 +4,18 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createNotionConnector, type FetchLike } from "../src/connectors/notion.js";
+import { allowSettings, settingsRequest } from "../src/permissions.js";
 import { TokenBudget } from "../src/engine/tokens.js";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "cb-notion-"));
 writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["page1"] } }));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const configWithToken = () => loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+const configWithToken = () => {
+  const config = loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+  allowSettings(config, settingsRequest(config)!.hash);
+  return config;
+};
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -194,7 +199,7 @@ describe("createNotionConnector", () => {
   it("isolates a failing page without losing the others", async () => {
     const twoPageConfig = () => {
       writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["bad", "page1"] } }));
-      return loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+      return configWithToken();
     };
     const fetchImpl: FetchLike = async (url) => {
       const u = String(url);

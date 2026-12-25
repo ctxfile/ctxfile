@@ -20,11 +20,10 @@ describe("telemetry ping", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  // cacheDir points into the temp dir so the ping never reads the real
-  // ~/.ctxfile store (which would add usage counts from other runs).
+  // A home folder per test, so no usage counts from other runs come along.
   function configWith(telemetry?: { enabled: boolean; endpoint?: string }) {
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache"), ...(telemetry ? { telemetry } : {}) }));
-    const config = loadConfig({ root: dir, env: {} });
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify(telemetry ? { telemetry } : {}));
+    const config = loadConfig({ root: dir, env: {}, homedir: dir });
     const request = settingsRequest(config);
     if (request) allowSettings(config, request.hash, dir); // the yes is asked for in permissions.test.ts
     return config;
