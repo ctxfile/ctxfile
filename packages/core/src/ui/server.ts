@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { loadOrCreateApprovalKey, presentTask, trustedApproverKeys, type ApprovalKey } from "../approval-keys.js";
 import type { ResolvedConfig } from "../config.js";
@@ -25,6 +26,7 @@ import {
   type TaskRecord,
 } from "../tasks.js";
 import { VERSION } from "../version.js";
+import { memoryMap } from "./memory-map.js";
 import { hostAllowed, tokenMatches } from "./security.js";
 import { isWaitingOnYou, taskView, type TaskView } from "./task-view.js";
 
@@ -68,7 +70,7 @@ export interface UiServerDeps {
 }
 
 /** The slice of the ingest store the dashboard uses. */
-export type UiIngestStore = Pick<IngestStore, "tasks" | "gateCounts" | "trustedApproverKeyIds" | "listClients">;
+export type UiIngestStore = Pick<IngestStore, "tasks" | "gateCounts" | "trustedApproverKeyIds" | "listClients" | "mapRows">;
 
 export interface TaskCountsView {
   open: number;
@@ -315,6 +317,13 @@ export function createUiServer(deps: UiServerDeps): Server {
       const store = deps.ingest ?? null;
       if (!store) sendJson(res, 503, { error: "The connected-agents list is unavailable in this run (the local store is off)." });
       else sendJson(res, 200, { clients: store.listClients(deps.config.root) });
+      return;
+    }
+
+    if (route === "GET /api/internal/map") {
+      const store = deps.ingest ?? null;
+      if (!store) sendJson(res, 503, { error: "The map is unavailable in this run (the local store is off)." });
+      else sendJson(res, 200, memoryMap(store.mapRows(clock()), { cacheDir: deps.config.cacheDir, homedir: deps.homedir ?? os.homedir() }));
       return;
     }
 

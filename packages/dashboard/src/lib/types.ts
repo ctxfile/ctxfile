@@ -383,3 +383,36 @@ export interface HandoffStats {
   handoffs_resumed_cross_vendor_30d: number;
   resumes_with_prompt_30d: number;
 }
+
+/** The memory map (`GET /api/internal/map`). The server works out the places,
+    so every screen shows the same arrangement. */
+export type MapKind = "core" | "project" | "thread" | "decision" | "fact" | "task" | "agent";
+export type MapAgent = "chatgpt" | "claude" | "gemini" | "grok" | "muse";
+
+export interface MapPoint {
+  id: string;
+  kind: MapKind;
+  title: string;
+  /** Where it came from, already worded. */
+  note: string;
+  /** The words themselves, when the title is only a name for them. */
+  text?: string;
+  /** Set when it is one of the agents there is an icon for. */
+  agent?: MapAgent;
+  /** Waiting for the person, such as a fact to approve. */
+  waiting?: boolean;
+  at?: number;
+  place: [number, number, number];
+  size: number;
+  root?: string;
+}
+
+export interface MemoryMap {
+  /** The middle comes first. */
+  points: MapPoint[];
+  /** Pairs of places in the list above. Whatever a point belongs to comes first. */
+  links: [number, number][];
+  reach: number;
+  /** Older things left out to keep the map readable. */
+  hidden: number;
+}

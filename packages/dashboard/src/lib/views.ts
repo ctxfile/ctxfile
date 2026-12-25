@@ -6,6 +6,7 @@ export type ViewId =
   | "git"
   | "sessions"
   | "memory"
+  | "map"
   | "tasks"
   | "playbooks"
   | "consult"
@@ -31,6 +32,8 @@ export const VIEWS: readonly ViewDef[] = [
   { id: "git", label: "Git", description: "Branch, changes, commits, diff summary", group: "workspace", shortcut: "3" },
   // Free: imported memory lives here; the Pro encrypted store is a section inside.
   { id: "memory", label: "Memory", description: "Imported memory, plus encrypted Pro memory", group: "workspace", shortcut: "4" },
+  // Free: the same memory in 3D, across every project on this computer. Shortcut 0 so 1–9 keep their keys.
+  { id: "map", label: "Map", description: "Everything your agents remember, in 3D", group: "workspace", shortcut: "0" },
   // Free: the human side of cross-agent tasks. Shortcut 9 so 1–8 keep their keys.
   { id: "tasks", label: "Tasks", description: "Approve work agents leave for each other", group: "workspace", shortcut: "9" },
   { id: "sessions", label: "Sessions", description: "Agent session digests, redacted", group: "pro", shortcut: "5", pro: "sessions" },

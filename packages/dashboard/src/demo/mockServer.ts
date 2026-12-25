@@ -6,6 +6,7 @@
  * the same contract, so the demo shows exactly what a local install renders.
  */
 
+import memoryMap from "./memory-map.json";
 import { VERSION } from "../../../core/src/version";
 import type {
   ConnectorStatus,
@@ -835,6 +836,9 @@ function tasksRoute(path: string, method: string, parsed: URL, init?: RequestIni
 
 /* ------------------------------------------------------------------ router */
 
+/** Made by the real server from sample sessions. Its times are how long ago something happened. */
+const demoMap = { ...memoryMap, points: memoryMap.points.map((point) => ("at" in point ? { ...point, at: START - (point.at ?? 0) } : point)) };
+
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -870,6 +874,7 @@ async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     memory = memory.filter((e) => e.id !== id);
     return json({ forgotten: memory.length < before });
   }
+  if (path === "/api/internal/map" && method === "GET") return json(demoMap);
   if (path === "/api/internal/playbooks" && method === "GET") return json({ entries: playbooks });
   if (path.startsWith("/api/internal/playbooks/") && method === "DELETE") {
     const id = decodeURIComponent(path.slice("/api/internal/playbooks/".length));

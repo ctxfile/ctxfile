@@ -1,0 +1,37 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { App } from "./App";
+import { installMockServer } from "./demo/mockServer";
+import { captureToken, resetTokenForTests } from "./lib/token";
+
+describe("App with the demo's answers", () => {
+  beforeEach(() => {
+    window.location.hash = "";
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network in tests"))));
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    installMockServer();
+    captureToken({ hash: `#token=${"t".repeat(43)}`, pathname: "/", search: "" } as Location, { replaceState: () => undefined } as unknown as History);
+  });
+  afterEach(() => {
+    resetTokenForTests();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the map with the 0 key and shows the sample memory", async () => {
+    render(<App demo />);
+    fireEvent.keyDown(document.body, { key: "0" });
+    expect(await screen.findByRole("button", { name: "8 threads" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/map");
+    // Keys that switch pages stay quiet while someone is typing.
+    fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search memory" }), { key: "1" });
+    expect(window.location.hash).toBe("#/map");
+    fireEvent.keyDown(document.body, { key: "9" });
+    expect(window.location.hash).toBe("#/tasks");
+  });
+});

@@ -269,6 +269,26 @@ export class TaskStore {
     return out;
   }
 
+  /** Open tasks in every project, newest first. Only reads: expiry is applied
+      to the result, never saved. Tasks on private or deleted threads stay out. */
+  listEverywhere(now = Date.now()): { root: string; task: TaskRecord }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT k.root, k.task_id, k.doc, k.synced_version, k.updated_at FROM tasks k
+         WHERE k.deleted = 0 AND NOT EXISTS (
+           SELECT 1 FROM threads t
+           WHERE t.root = k.root AND lower(t.title) = lower(k.thread_title) AND (t.private = 1 OR t.deleted = 1))
+         ORDER BY k.updated_at DESC`
+      )
+      .all() as TaskRow[];
+    return rows.flatMap((row) => {
+      const task = this.parse(row);
+      if (!task || task.deleted) return [];
+      const current = normalizeTask(task, now);
+      return isOpenState(current.state) ? [{ root: row.root, task: current }] : [];
+    });
+  }
+
   /** An agent's update_task, atomic across processes. `present` is the
       reader's trust filter (presentTask with its trusted keys): the state
       machine decides on the verified view, and the stored approval fields are

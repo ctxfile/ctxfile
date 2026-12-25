@@ -45,6 +45,15 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: /playbooks/i })).toHaveClass("is-locked");
   });
 
+  it("offers the memory map to everyone, with its own key", () => {
+    const props = renderSidebar({ features: { sessions: false, memory: false, consult: false, voice: false } });
+    const map = screen.getByRole("button", { name: /^map/i });
+    expect(map).not.toHaveClass("is-locked");
+    expect(map).toHaveTextContent("0");
+    fireEvent.click(map);
+    expect(props.onNavigate).toHaveBeenCalledWith("map");
+  });
+
   it("navigates and closes the mobile drawer on click", () => {
     const props = renderSidebar({ mobileOpen: true });
     fireEvent.click(screen.getByRole("button", { name: /^git/i }));

@@ -15,6 +15,7 @@ import {
   type ThreadSyncPayload,
 } from "../sync/payload.js";
 import { MemoryStore, type MemoryImportResult } from "./memory-store.js";
+import type { TaskRecord } from "../tasks.js";
 import { TaskStore } from "./task-store.js";
 
 /**
@@ -52,6 +53,15 @@ export interface GateCounts {
   handoffs_resumed_cross_vendor_30d: number;
   /** Resumes in the last 30 days that returned a suggested_first_prompt. */
   resumes_with_prompt_30d: number;
+}
+
+/** What the memory map is made of, from every project on this computer.
+    Newest first, and without anything from a private or deleted thread. */
+export interface MapRows {
+  threads: { id: number; root: string; title: string; at: number }[];
+  entries: { id: number; threadId: number; harness: string; sessionId: string; summary: string; decisions: string[]; at: number }[];
+  facts: { id: number; root: string; text: string; status: string; sources: string[]; at: number }[];
+  tasks: { root: string; at: number; task: TaskRecord }[];
 }
 
 export interface IngestResult {
@@ -955,6 +965,28 @@ export class IngestStore {
         existing.id
       );
     return 1;
+  }
+
+  mapRows(now = Date.now()): MapRows {
+    const threads = this.db
+      .prepare("SELECT id, root, title, last_active AS at FROM threads WHERE deleted = 0 AND private = 0 ORDER BY last_active DESC, id DESC")
+      .all() as MapRows["threads"];
+    const entries = this.db
+      .prepare(
+        `SELECT s.id, s.thread_id AS threadId, s.harness, s.session_id AS sessionId, s.summary, s.key_decisions AS decisions, s.updated_at AS at
+         FROM ingest_sessions s JOIN threads t ON t.id = s.thread_id AND t.root = s.root
+         WHERE s.deleted = 0 AND t.deleted = 0 AND t.private = 0 ORDER BY s.updated_at DESC, s.id DESC`
+      )
+      .all() as (Omit<MapRows["entries"][number], "decisions"> & { decisions: string })[];
+    const facts = this.db
+      .prepare("SELECT id, root, text, status, sources, updated_at AS at FROM memories WHERE deleted = 0 ORDER BY updated_at DESC, id DESC")
+      .all() as (Omit<MapRows["facts"][number], "sources"> & { sources: string })[];
+    return {
+      threads,
+      entries: entries.map((row) => ({ ...row, decisions: parseList(row.decisions) })),
+      facts: facts.map((row) => ({ ...row, sources: parseList(row.sources) })),
+      tasks: this.tasks.listEverywhere(now).map(({ root, task }) => ({ root, at: task.updated_at, task })),
+    };
   }
 
   close(): void {

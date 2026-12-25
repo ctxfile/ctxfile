@@ -101,7 +101,7 @@ export function Overview({ state, run, onRunSnapshot, onOpenContext }: OverviewP
         <section className="grid-3">
           <Hint icon="context" title="Context, browsable" body="Every key file, the plan, and git state as one inspectable object." />
           <Hint icon="shield" title="Redacted before storage" body="Secrets and denied paths never reach the snapshot." />
-          <Hint icon="command" title="Keyboard first" body="Press ⌘K for the palette, R to snapshot, 1–9 to switch views." />
+          <Hint icon="command" title="Keyboard first" body="Press ⌘K for the palette, R to snapshot, 0–9 to switch views." />
         </section>
       </div>
     );

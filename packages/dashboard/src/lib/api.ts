@@ -9,6 +9,7 @@ import type {
   ImportedMemoryList,
   LicenseActivation,
   LicenseState,
+  MemoryMap,
   MemoryEntry,
   MemoryImportSummary,
   MemoryPromptMode,
@@ -105,6 +106,7 @@ export const api = {
   snapshot: (): Promise<SnapshotJob> => request("/api/internal/snapshot", { method: "POST" }),
 
   memory: (): Promise<{ entries: MemoryEntry[] }> => request("/api/internal/memory"),
+  map: (): Promise<MemoryMap> => request("/api/internal/map"),
   playbooks: (): Promise<{ entries: PlaybookEntry[] }> => request("/api/internal/playbooks"),
   rmPlaybook: (id: string): Promise<{ removed: boolean }> =>
     request(`/api/internal/playbooks/${encodeURIComponent(id)}`, { method: "DELETE" }),

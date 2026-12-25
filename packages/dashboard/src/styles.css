@@ -5253,6 +5253,363 @@ mark {
   contain-intrinsic-size: auto 80px;
 }
 
+/* ---------- map ----------
+   Always dark, whatever the theme: it is light in the dark. */
+
+.map {
+  position: relative;
+  height: 100%;
+  min-height: 440px;
+  overflow: hidden;
+  isolation: isolate;
+  container: map / inline-size;
+  color: var(--text);
+  background: linear-gradient(var(--bg-2), var(--bg));
+  animation: map-in var(--dur-slow) var(--ease) both;
+}
+@keyframes map-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.map__scene {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.map__scene:active {
+  cursor: grabbing;
+}
+.map__scene[data-over="point"] {
+  cursor: pointer;
+}
+.map__scene:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+.map__scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.map__name {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  color: var(--text);
+  text-shadow: 0 0 3px var(--bg), 0 1px 7px var(--bg), 0 0 12px var(--bg);
+  will-change: transform, opacity;
+}
+.map__name[data-strong] {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+/* Everything on top of the scene lets clicks through where there is nothing to press. */
+.map__top,
+.map__legend,
+.map__empty {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+.map__top > *,
+.map__legend button,
+.map__empty button {
+  pointer-events: auto;
+}
+.map__top {
+  top: 22px;
+  left: 26px;
+  bottom: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(360px, calc(100% - 52px));
+}
+.map__top h1 {
+  pointer-events: none;
+}
+.map__find {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.map__find .search,
+.map__find .btn {
+  background: var(--glass-strong);
+}
+.map__find .search {
+  flex: 1;
+  min-width: 0;
+}
+.map__find .btn:hover:not(:disabled) {
+  background: var(--surface-solid-2);
+}
+.map ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map__results,
+.map__card,
+.map__problem {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-md);
+  animation: mod-in var(--dur-slow) var(--ease) both;
+}
+.map__results {
+  width: 100%;
+  min-height: 0;
+  max-height: 460px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+.map__results > p {
+  padding: 10px;
+  color: var(--text-2);
+}
+.map__results li button,
+.map__ties li button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  color: var(--text);
+  transition: background var(--dur-fast);
+}
+.map__ties li button {
+  min-height: 36px;
+  font-size: var(--fs-md);
+}
+.map__results li button:hover,
+.map__ties li button:hover {
+  background: var(--surface-2);
+}
+.map__results span,
+.map__ties span {
+  min-width: 0;
+}
+.map__results strong,
+.map__results small,
+.map__ties span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map__results strong {
+  font-size: var(--fs-md);
+  font-weight: 550;
+}
+.map__results small {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.map__problem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 9px 9px 14px;
+  border-color: var(--err);
+  font-size: var(--fs-md);
+}
+
+.map__symbol {
+  flex: none;
+  color: var(--text-2);
+}
+img.map__symbol {
+  border-radius: var(--radius-xs);
+}
+.map__symbol--project,
+.map__symbol--core {
+  color: var(--accent-2);
+}
+.map__symbol--thread {
+  color: var(--syn-number);
+}
+.map__symbol--decision {
+  color: var(--syn-key);
+}
+.map__symbol--fact {
+  color: var(--pro);
+}
+.map__symbol--task {
+  color: var(--text);
+}
+
+.map__card {
+  position: absolute;
+  z-index: 2;
+  top: 22px;
+  right: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 13px;
+  width: 330px;
+  max-height: calc(100% - 44px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 15px;
+}
+.map__card:focus {
+  outline: none;
+}
+.map__card header {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.map__card header > div {
+  flex: 1;
+  min-width: 0;
+}
+.map__card header span,
+.map__note {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.map__card h2 {
+  margin-top: 1px;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+.map__card .btn {
+  align-self: flex-start;
+}
+.map__words {
+  font-size: var(--fs-md);
+  line-height: var(--lh);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.map__words--fact,
+.map__words--decision {
+  font-size: var(--fs-lg);
+  color: var(--text);
+}
+.map__note span {
+  display: block;
+  margin-top: 2px;
+}
+.map .map__ties {
+  margin: 0 -6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.map__ties .map__more {
+  color: var(--text-2);
+}
+
+.map__legend {
+  left: 26px;
+  right: 26px;
+  bottom: 20px;
+}
+.map__legend > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.map__legend p {
+  margin-top: 9px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.map__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  transition: opacity var(--dur), background var(--dur);
+}
+.map__kind:hover {
+  background: var(--surface-3);
+}
+.map__kind[aria-pressed="false"] {
+  opacity: 0.45;
+}
+
+.map__empty {
+  inset: auto 0 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 0 24px;
+  text-align: center;
+}
+.map__empty h2 {
+  font-size: var(--fs-2xl);
+}
+.map__empty p {
+  max-width: 48ch;
+  color: var(--text-2);
+}
+
+/* Without room beside the scene, the card comes up from the bottom. Same width as in MapScene.tsx. */
+@container map (max-width: 759px) {
+  .map__card {
+    top: auto;
+    right: 10px;
+    bottom: 10px;
+    left: 10px;
+    width: auto;
+    max-height: 46%;
+  }
+  .map__top {
+    top: 14px;
+    left: 16px;
+    width: calc(100% - 32px);
+  }
+  .map__legend {
+    left: 16px;
+    right: 16px;
+    bottom: 14px;
+  }
+}
+@media (pointer: coarse) {
+  .map__kind,
+  .map__ties li button {
+    min-height: 44px;
+  }
+}
+
 /* ---------- reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
@@ -5260,7 +5617,11 @@ mark {
   .sheet-backdrop,
   .sheet-panel,
   .palette,
-  .toast {
+  .toast,
+  .map,
+  .map__results,
+  .map__card,
+  .map__problem {
     animation: none;
   }
 

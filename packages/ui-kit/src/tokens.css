@@ -10,7 +10,9 @@
 
    Every colour is a token. Components never hard-code a hex. */
 
-:root {
+/* Naming the dark theme lets one part of a light page stay dark. */
+:root,
+[data-theme="dark"] {
   /* canvas */
   --bg: #09090b;
   --bg-2: #0e0e11;
