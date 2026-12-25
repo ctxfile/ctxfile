@@ -53,12 +53,14 @@ function useMemoryMap(onServerGone: () => void) {
 export interface MapViewProps {
   /** The project this dashboard was opened for. */
   root?: string;
+  /** The map is a night sky in the dark theme and a day sky in the light one. */
+  theme: "dark" | "light";
   onNavigate: (view: ViewId) => void;
   onServerGone: () => void;
 }
 
 /** Free (core): everything the agents remember on this computer, as a place to walk around in. */
-export function MapView({ root, onNavigate, onServerGone }: MapViewProps) {
+export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps) {
   const { map: loaded, problem, load } = useMemoryMap(onServerGone);
   const map = loaded ?? nothing;
   const still = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -113,7 +115,6 @@ export function MapView({ root, onNavigate, onServerGone }: MapViewProps) {
     <section
       ref={page}
       className="map"
-      data-theme="dark"
       aria-label="Map"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -127,6 +128,7 @@ export function MapView({ root, onNavigate, onServerGone }: MapViewProps) {
         matches={matches}
         card={!!point}
         still={still}
+        day={theme === "light"}
         label={`Map of memory: ${parts.map(({ kind, count }) => `${count} ${counted(count, kind)}`).join(", ") || "nothing saved yet"}`}
         onChoose={choose}
       />

@@ -14,7 +14,7 @@ struct Scene {
   up: vec4f,       // xyz, half height of the view at distance 1
   ahead: vec4f,    // xyz, pixels per unit at distance 1
   core: vec4f,     // how dimmed it is, how scattered its grains are, how many it has, pixels across
-  view: vec4f,     // how far away the thing in view is, the width of a line, unused, unused
+  view: vec4f,     // how far away the thing in view is, the width of a line, and how much it is day: 0 in the dark theme, 1 in the light one
   groups: vec4f,   // grains per project, grains per thread, the first thread, grains per link
   bodies: array<Body, 5>,
 }
@@ -82,10 +82,23 @@ fn noise(p: vec3f) -> f32 {
 // The core draws in as it dims, and the logo inside it follows.
 fn logo_size() -> f32 { return 0.50 * mix(1.0, 0.80, s.core.x); }
 
-fn dusk(d: vec3f) -> vec3f {
+fn dusk(d: vec3f, day: f32) -> vec3f {
   let y = d.y;
-  let color = mix(vec3f(0.066, 0.022, 0.042), vec3f(0.012, 0.026, 0.062), smoothstep(-0.03, 0.20, y));
-  return mix(color, vec3f(0.004, 0.011, 0.030), smoothstep(0.14, 0.55, y));
+  let low = mix(vec3f(0.066, 0.022, 0.042), vec3f(0.012, 0.026, 0.062), smoothstep(-0.03, 0.20, y));
+  let night = mix(low, vec3f(0.004, 0.011, 0.030), smoothstep(0.14, 0.55, y));
+  let noon = mix(vec3f(0.93, 0.835, 0.77), vec3f(0.86, 0.88, 0.915), smoothstep(-0.03, 0.22, y));
+  return mix(night, mix(noon, vec3f(0.77, 0.845, 0.935), smoothstep(0.16, 0.65, y)), day);
+}
+// At night everything drawn adds light. By day the same light turns into pigment that covers the page,
+// deep enough in tone to stand out from it.
+fn paint(light: vec3f) -> vec4f {
+  let day = s.view.z;
+  let strong = max(light.r, max(light.g, light.b));
+  var tone = clamp(light / max(strong, 0.0001), vec3f(0.0), vec3f(1.0));
+  tone = pow(tone, vec3f(1.0 + 3.0 * min(tone.r, min(tone.g, tone.b))));
+  tone *= min(1.0, 0.40 / max(dot(tone, vec3f(0.2126, 0.7152, 0.0722)), 0.0001));
+  let cover = 1.0 - exp(-strong * 7.0);
+  return vec4f(mix(light, tone * cover, day), cover * day);
 }
 // Things further away than what is in view sink into the dusk.
 fn depth_light(w: f32) -> f32 { return (1.0 - smoothstep(0.75, 2.3, w / s.view.x)) * 0.85 + 0.15; }
@@ -126,14 +139,22 @@ fn glows(origin: vec3f, d: vec3f) -> vec3f {
   }
   return color;
 }
+// A glow adds to the dark. By day it tints what it falls on.
+fn lit(base: vec3f, glow: vec3f, day: f32) -> vec3f {
+  let strong = max(glow.r, max(glow.g, glow.b));
+  let tint = mix(vec3f(1.0), glow / max(strong, 0.0001), (1.0 - exp(-strong * 2.6)) * 0.72);
+  return mix(base + glow, base * tint, day);
+}
 @fragment fn backdrop(in: Screen) -> @location(0) vec4f {
+  let day = s.view.z;
   let ndc = vec2f(in.at.x * 2.0 - 1.0, 1.0 - in.at.y * 2.0);
   let eye = s.eye.xyz;
   let t = s.eye.w;
   let d = normalize(s.ahead.xyz + s.right.xyz * ndc.x * s.right.w + s.up.xyz * ndc.y * s.up.w);
   let haze = noise(vec3f(d.xy * 2.6, t * 0.03)) + 0.5 * noise(vec3f(d.xy * 6.0 + 4.0, t * 0.04));
   // The map looks down from high up, where the band of dusk along the horizon would fill the sky.
-  var color = dusk(vec3f(d.x, abs(d.y) * 2.4 + 0.05, d.z)) * (1.0 + 0.28 * haze) + glows(eye, d);
+  let sky = dusk(vec3f(d.x, abs(d.y) * 2.4 + 0.05, d.z), day) * (1.0 + mix(0.28, 0.022, day) * haze);
+  var color = lit(sky, glows(eye, d), day);
   if (d.y < -0.001) {
     let reach = (WATER - eye.y) / d.y;
     let hit = eye + d * reach;
@@ -145,7 +166,9 @@ fn glows(origin: vec3f, d: vec3f) -> vec3f {
     var bounce = reflect(d, normal);
     bounce.y = abs(bounce.y);
     let shine = 0.30 + 0.70 * pow(1.0 - saturate1(dot(-d, normal)), 3.0);
-    let water = vec3f(0.002, 0.007, 0.018) + (dusk(bounce) * 0.8 + glows(hit, bounce) * 2.6) * shine;
+    let dark = vec3f(0.002, 0.007, 0.018) + dusk(bounce, 0.0) * 0.8 * shine;
+    let bright = mix(vec3f(0.40, 0.52, 0.64), dusk(bounce, 1.0), 0.35 + 0.65 * shine);
+    let water = lit(mix(dark, bright, day), glows(hit, bounce) * 2.6 * shine, day);
     color = mix(color, water, 1.0 - smoothstep(14.0, 40.0, reach));
   }
   return vec4f(color, 1.0);
@@ -174,7 +197,7 @@ fn put(p: vec3f, size: f32, color: vec3f, v: u32) -> Dot {
 }
 @fragment fn grain(in: Dot) -> @location(0) vec4f {
   let d = saturate1(1.0 - length(in.at));
-  return vec4f(in.color * d * d * 1.8, 0.0);
+  return paint(in.color * d * d * 1.8);
 }
 
 // The middle of the map: what every project shares.
@@ -201,7 +224,7 @@ fn put(p: vec3f, size: f32, color: vec3f, v: u32) -> Dot {
   var light = select(0.27 * rim, 0.46 * (1.0 - 0.75 * smoothstep(0.1, 0.9, depth)), inside) * (0.5 + 0.9 * h.z);
   // Grains thin out over the logo, so it reads as the thing they are wrapped around.
   let across = vec2f(dot(p, s.right.xyz), dot(p, s.up.xyz)) / logo_size();
-  light *= mix(1.0, 0.42, dim) * mix(0.18, 1.0, smoothstep(0.75, 1.45, length(across * vec2f(1.15, 1.0))));
+  light *= mix(1.0, 0.42, dim) * mix(mix(0.18, 0.015, s.view.z), 1.0, smoothstep(0.75, 1.45, length(across * vec2f(1.15, 1.0))));
   return put(p, 0.013 + 0.017 * h.z * h.z, color * light, v);
 }
 
@@ -268,7 +291,7 @@ fn link_point(link: Link, along: f32) -> vec3f {
   let color = mix(link.first.rgb, link.last.rgb, u) * link.start.w * ends * 0.42 * depth_light(here.w);
   return Dot(vec4f(moved, here.zw), vec2f(side, 0.0), select(color, vec3f(0.0), here.w < 0.1));
 }
-@fragment fn line(in: Dot) -> @location(0) vec4f { return vec4f(in.color * (1.0 - in.at.x * in.at.x), 0.0); }
+@fragment fn line(in: Dot) -> @location(0) vec4f { return paint(in.color * (1.0 - in.at.x * in.at.x)); }
 
 // Grains that travel along the links of whatever is chosen, from where it came from to where it went.
 @vertex fn link_grain(@builtin(vertex_index) v: u32, @builtin(instance_index) grain: u32) -> Dot {
@@ -351,7 +374,7 @@ struct Sign {
   // Waiting for the person: a ripple that keeps asking.
   let wave = fract(t * 0.45 + in.life.y * 0.37);
   color += in.life.z * EMBER * 1.3 * (1.0 - smoothstep(0.05, 0.05 + soft, abs(r - 1.1 - wave * 1.8))) * (1.0 - wave);
-  return vec4f(color * in.tint.w, 0.0);
+  return paint(color * in.tint.w);
 }
 `;
 
@@ -417,6 +440,9 @@ fn icon_shape(p: vec3f, n: u32) -> f32 {
     icon_shape(p + e.yyx, in.n) - icon_shape(p - e.yyx, in.n)) + vec3f(0.0, 0.0, 0.00001));
   // Just inside the outline, so the artwork's own antialiasing never tints the sides.
   var albedo = textureSampleLevel(icons, smooth_clamp, icon_place(p.xy - normal.xy * 0.03), in.n, 0.0).rgb;
+  // On a light page the white marks wear black, as their makers draw them there.
+  let day = s.view.z;
+  let ink = mix(albedo, vec3f(0.014, 0.016, 0.022), smoothstep(0.45, 0.80, min(albedo.r, min(albedo.g, albedo.b))));
   // White reflects far more than any color here, and would drown its own shading in glow.
   albedo *= mix(1.0, 0.66, smoothstep(0.55, 1.0, min(albedo.r, min(albedo.g, albedo.b))));
 
@@ -428,9 +454,14 @@ fn icon_shape(p: vec3f, n: u32) -> f32 {
   let front = saturate1(dot(n, view));
   let edge = pow(1.0 - front, 4.0);
   var color = albedo * (0.10 + 0.52 * key * key + 0.16 * front);
-  color += albedo * warm * saturate1(dot(n, normalize(-body.place.xyz))) * 0.50;
-  color += dusk(reflect(-view, n)) * (0.12 + 4.0 * edge) + warm * edge * 0.08;
-  color += pow(saturate1(dot(n, normalize(lamp + view))), 70.0) * 0.22;
+  let warmed = saturate1(dot(n, normalize(-body.place.xyz)));
+  color += albedo * warm * warmed * 0.50;
+  color += dusk(reflect(-view, n), 0.0) * (0.12 + 4.0 * edge) + warm * edge * 0.08;
+  let sparkle = pow(saturate1(dot(n, normalize(lamp + view))), 70.0);
+  color += sparkle * 0.22;
+  let noon = ink * (0.56 + 0.44 * key + 0.10 * front) + ink * warm * warmed * 0.18
+    + dusk(reflect(-view, n), 1.0) * (0.03 + 0.40 * edge) + sparkle * 0.35;
+  color = mix(color, noon, day);
   let alpha = shown * solid;
   return vec4f(color * alpha, alpha);
 }
@@ -491,9 +522,11 @@ fn logo_shape(p: vec3f) -> f32 {
   // Metal just out of the fire: white-gold on its face, ember down its sides.
   let front = smoothstep(0.35, 0.95, abs(normal.z));
   let hot = mix(GOLD, vec3f(1.0, 0.76, 0.46), 0.55 + 0.45 * p.y);
-  let color = mix(EMBER * (0.16 + 0.5 * key), hot * (0.34 + 0.26 * key), front);
+  let color = mix(EMBER * (0.16 + 0.5 * key), hot * (0.34 + 0.26 * key), front) * mix(1.0, 0.5, s.core.x);
+  // By day it is the solid middle of the core: enamel in the core's own color.
+  let noon = vec3f(0.80, 0.125, 0.018) * mix(0.42 + 0.30 * key, 0.74 + 0.40 * key, front) + pow(key, 24.0) * 0.10;
   let alpha = shown * (1.0 - s.core.y);
-  return vec4f(color * mix(1.0, 0.5, s.core.x) * alpha, alpha);
+  return vec4f(mix(color, noon, s.view.z) * alpha, alpha);
 }
 `;
 
@@ -503,7 +536,7 @@ export const post = /* wgsl */ `
 @group(0) @binding(1) var first: texture_2d<f32>;
 @group(0) @binding(2) var second: texture_2d<f32>;
 @group(0) @binding(3) var third: texture_2d<f32>;
-// Direction in texture coordinates, and the blur's sigma in texels.
+// Direction in texture coordinates, the blur's sigma in texels, and for the glow and the grade how much it is day.
 @group(0) @binding(4) var<uniform> blur: vec4f;
 
 struct Screen {
@@ -528,7 +561,11 @@ fn shrink(at: vec2f) -> vec3f {
 @fragment fn smaller(in: Screen) -> @location(0) vec4f { return vec4f(shrink(in.at), 1.0); }
 @fragment fn bright(in: Screen) -> @location(0) vec4f {
   let c = shrink(in.at);
-  return vec4f(c * smoothstep(0.10, 0.75, max(c.r, max(c.g, c.b))), 1.0);
+  let most = max(c.r, max(c.g, c.b));
+  // By day it is color that spreads: what a pigment takes out of the white around it.
+  var taken = most - c;
+  taken *= smoothstep(0.16, 0.60, max(taken.r, max(taken.g, taken.b)));
+  return vec4f(mix(c * smoothstep(0.10, 0.75, most), taken, blur.w), 1.0);
 }
 @fragment fn soften(in: Screen) -> @location(0) vec4f {
   var sum = textureSampleLevel(first, smooth_clamp, in.at, 0.0).rgb;
@@ -545,11 +582,15 @@ fn shrink(at: vec2f) -> vec3f {
   return vec4f(sum / weight, 1.0);
 }
 @fragment fn grade(in: Screen) -> @location(0) vec4f {
-  var c = textureSampleLevel(first, smooth_clamp, in.at, 0.0).rgb;
-  c += textureSampleLevel(second, smooth_clamp, in.at, 0.0).rgb * 0.60 + textureSampleLevel(third, smooth_clamp, in.at, 0.0).rgb * 0.80;
+  let day = blur.w;
+  let plain = textureSampleLevel(first, smooth_clamp, in.at, 0.0).rgb;
+  let near = textureSampleLevel(second, smooth_clamp, in.at, 0.0).rgb;
+  let wide = textureSampleLevel(third, smooth_clamp, in.at, 0.0).rgb;
+  var c = plain + near * 0.60 + wide * 0.80;
   c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  c = mix(c, clamp(plain * (1.0 - near * 0.10 - wide * 0.42), vec3f(0.0), vec3f(1.0)), day);
   let v = in.at - 0.5;
-  c *= 1.0 - dot(v, v) * 0.35;
+  c *= 1.0 - dot(v, v) * mix(0.35, 0.10, day);
   c = clamp(c, vec3f(0.0), vec3f(1.0));
   c = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
   // Dither hides banding in the dark gradients.

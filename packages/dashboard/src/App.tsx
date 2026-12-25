@@ -278,7 +278,7 @@ function Shell({ demo }: { demo: boolean }) {
             {view === "git" && <GitPanel onServerGone={reportServerGone} refreshKey={run.completedRuns} />}
             {view === "sessions" && <Sessions features={features} onServerGone={reportServerGone} />}
             {view === "memory" && <Memory features={features} onServerGone={reportServerGone} />}
-            {view === "map" && <MapView root={state?.root} onNavigate={setView} onServerGone={reportServerGone} />}
+            {view === "map" && <MapView root={state?.root} theme={theme} onNavigate={setView} onServerGone={reportServerGone} />}
             {view === "tasks" && <Tasks onServerGone={reportServerGone} />}
             {view === "playbooks" && <Playbooks features={features} onServerGone={reportServerGone} />}
             {view === "consult" && (

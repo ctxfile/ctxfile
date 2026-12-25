@@ -18,6 +18,16 @@ const chance = (seed: number) => {
 /** Linear light to what a canvas expects. */
 const css = (color: V3) => `rgb(${color.map((part) => Math.round(255 * (part <= 0.0031308 ? part * 12.92 : 1.055 * part ** (1 / 2.4) - 0.055))).join(" ")})`;
 
+/** Light on a dark sky becomes ink on a light one: the same color, deep enough in tone to stand out. */
+export function pigment(color: V3): V3 {
+  const strong = Math.max(...color, 0.0001);
+  const deeper = 1 + (3 * Math.min(...color)) / strong;
+  const tone = color.map((part) => (part / strong) ** deeper);
+  const [red = 0, green = 0, blue = 0] = tone;
+  const less = Math.min(1, 0.4 / Math.max(0.2126 * red + 0.7152 * green + 0.0722 * blue, 0.0001));
+  return [red * less, green * less, blue * less];
+}
+
 interface Grain {
   at: V3;
   size: number;
@@ -44,8 +54,9 @@ const ring: Grain[] = Array.from({ length: 80 }, (_, index) => {
 });
 const shapes = { core: ball(COUNTS.core, 4), project: ball(COUNTS.project, 3), thread: ball(COUNTS.thread, 3) };
 
-/** Cuts an icon out of its picture, using the distance to its outline in the other half. */
-export function cutOut(pixels: Uint8ClampedArray): Uint8ClampedArray<ArrayBuffer> {
+/** Cuts an icon out of its picture, using the distance to its outline in the other half.
+    On a light sky the white marks wear black, as their makers draw them there. */
+export function cutOut(pixels: Uint8ClampedArray, day = false): Uint8ClampedArray<ArrayBuffer> {
   const result = new Uint8ClampedArray(ICON * ICON * 4);
   const pixel = 2.6 / ICON;
   for (let y = 0; y < ICON; y++) {
@@ -53,20 +64,23 @@ export function cutOut(pixels: Uint8ClampedArray): Uint8ClampedArray<ArrayBuffer
       const from = (y * ICON * 2 + x) * 4;
       const code = from + ICON * 4;
       const far = (((pixels[code] ?? 0) * 256 + (pixels[code + 1] ?? 0)) / 65535) * 4 - 2;
-      result.set([pixels[from] ?? 0, pixels[from + 1] ?? 0, pixels[from + 2] ?? 0, clamp(0.5 - far / pixel, 0, 1) * 255], (y * ICON + x) * 4);
+      const color = [pixels[from] ?? 0, pixels[from + 1] ?? 0, pixels[from + 2] ?? 0];
+      const black = day ? smooth(178, 230, Math.min(...color)) : 0;
+      result.set([...color.map((part) => part + (24 - part) * black), clamp(0.5 - far / pixel, 0, 1) * 255], (y * ICON + x) * 4);
     }
   }
   return result;
 }
 
-function iconFor(picture: ImageBitmap): HTMLCanvasElement | undefined {
+type Icon = HTMLCanvasElement | undefined;
+function iconFor(picture: ImageBitmap, day: boolean): Icon {
   const canvas = document.createElement("canvas");
   canvas.width = ICON * 2;
   canvas.height = ICON;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return undefined;
   context.drawImage(picture, 0, 0);
-  const cut = cutOut(context.getImageData(0, 0, ICON * 2, ICON).data);
+  const cut = cutOut(context.getImageData(0, 0, ICON * 2, ICON).data, day);
   canvas.width = ICON;
   context.putImageData(new ImageData(cut, ICON, ICON), 0, 0);
   return canvas;
@@ -102,6 +116,9 @@ interface Sheet {
   height: number;
   unit: number;
   density: number;
+  /** Light becomes ink halfway between night and day. It fades out before that and back in after it. */
+  day: boolean;
+  strength: number;
 }
 interface Spot {
   x: number;
@@ -118,8 +135,13 @@ function spot({ camera, width, height }: Sheet, at: V3): Spot {
 }
 const placeOf = ({ stage }: Sheet, index: number): V3 => stage.places[index] ?? [0, 0, 0];
 const lightOf = ({ stage }: Sheet, index: number) => stage.lights[index] ?? 0;
+const inkOf = ({ day }: Sheet, color: V3) => css(day ? pigment(color) : color);
+/** Light adds up. Ink covers. */
+const layered = ({ day }: Sheet) => (day ? "source-over" : "lighter");
 
-function glow({ context }: Sheet, at: { x: number; y: number }, radius: number, color: string, light: number) {
+function glow({ context, day, strength }: Sheet, at: { x: number; y: number }, radius: number, color: string, shine: number) {
+  // Around ink there is only a tint.
+  const light = shine * strength * (day ? 0.3 : 1);
   if (radius <= 0 || light <= 0.004) return;
   const shade = context.createRadialGradient(at.x, at.y, 0, at.x, at.y, radius);
   shade.addColorStop(0, color);
@@ -130,21 +152,28 @@ function glow({ context }: Sheet, at: { x: number; y: number }, radius: number, 
   context.fillRect(at.x - radius, at.y - radius, radius * 2, radius * 2);
 }
 
+const horizon = [
+  { stop: 0, night: [12, 26, 44], noon: [222, 230, 240] },
+  { stop: 0.55, night: [16, 26, 43], noon: [231, 235, 240] },
+  { stop: 1, night: [26, 20, 32], noon: [206, 217, 228] },
+];
+const motes = { night: ["rgb(255 190 110)", "rgb(120 180 255)"], day: ["rgb(196 98 32)", "rgb(48 104 190)"] };
+
 function backdrop(sheet: Sheet) {
-  const { context, width, height, stage, density } = sheet;
+  const { context, width, height, stage, density, day, strength } = sheet;
   context.globalCompositeOperation = "source-over";
   context.globalAlpha = 1;
-  const dusk = context.createLinearGradient(0, 0, 0, height);
-  for (const [stop, color] of [[0, "#0c1a2c"], [0.55, "#101a2b"], [1, "#1a1420"]] as const) dusk.addColorStop(stop, color);
-  context.fillStyle = dusk;
+  const sky = context.createLinearGradient(0, 0, 0, height);
+  for (const { stop, night, noon } of horizon) sky.addColorStop(stop, `rgb(${night.map((part, index) => Math.round(part + ((noon[index] ?? part) - part) * stage.day)).join(" ")})`);
+  context.fillStyle = sky;
   context.fillRect(0, 0, width, height);
-  context.globalCompositeOperation = "lighter";
+  context.globalCompositeOperation = layered(sheet);
   for (let index = 0; index < COUNTS.dust; index++) {
     const [a, b, c] = [chance(index + 7.1), chance(index + 7.4), chance(index + 7.8)];
     const at = spot(sheet, [a * 12 - 6 + Math.sin(stage.time * 0.11 + b * 30) * 0.3, b * 9.5 - 1.5, c * 14 - 10]);
     if (!at.ahead) continue;
-    context.globalAlpha = 0.22 * (0.5 + 0.5 * Math.sin(stage.time * (0.4 + b) + a * 60));
-    context.fillStyle = c < 0.5 ? "rgb(255 190 110)" : "rgb(120 180 255)";
+    context.globalAlpha = strength * 0.22 * (0.5 + 0.5 * Math.sin(stage.time * (0.4 + b) + a * 60));
+    context.fillStyle = motes[day ? "day" : "night"][c < 0.5 ? 0 : 1] ?? "";
     const size = (1 + a) * density;
     context.fillRect(at.x, at.y, size, size);
   }
@@ -168,9 +197,9 @@ function cloud(sheet: Sheet, { at, size, grains, color, heart, light: shine, spi
   if (!middle.ahead || shine <= 0.01 || middle.x < -radius * 2 || middle.x > sheet.width + radius * 2) return;
   const [cos, sin] = [Math.cos(spin), Math.sin(spin)];
   const { right, up, forward } = camera;
-  const strong = shine * middle.depth * Math.sqrt(skip);
+  const strong = shine * middle.depth * Math.sqrt(skip) * sheet.strength;
   for (const inside of [true, false]) {
-    const light = sprite(css(inside ? heart : color));
+    const light = sprite(inkOf(sheet, inside ? heart : color));
     for (let index = 0; index < grains.length; index += skip) {
       const grain = grains[index];
       if (!grain || grain.inside !== inside) continue;
@@ -188,7 +217,7 @@ function cloud(sheet: Sheet, { at, size, grains, color, heart, light: shine, spi
 }
 
 function core(sheet: Sheet) {
-  const { context, stage, unit } = sheet;
+  const { context, stage, unit, day, strength } = sheet;
   const middle = spot(sheet, [0, 0, 0]);
   if (!middle.ahead) return;
   const dim = 1 - 0.5 * Math.min(lightOf(sheet, 0), 1);
@@ -199,8 +228,8 @@ function core(sheet: Sheet) {
   // The ctxfile logo: a page with its corner turned down.
   const scale = 0.44 * size;
   context.globalCompositeOperation = "source-over";
-  context.globalAlpha = (1 - apart) * (1.25 - 0.5 * dim);
-  context.strokeStyle = context.fillStyle = "rgb(255 196 128)";
+  context.globalAlpha = Math.min((1 - apart) * (1.25 - 0.5 * dim), 1) * strength;
+  context.strokeStyle = context.fillStyle = day ? "rgb(222 88 28)" : "rgb(255 196 128)";
   context.lineWidth = 0.236 * scale;
   context.lineJoin = context.lineCap = "round";
   const line = (points: [number, number][]) => points.forEach(([x, y], index) => context[index ? "lineTo" : "moveTo"](middle.x + x * scale, middle.y - y * scale));
@@ -212,11 +241,11 @@ function core(sheet: Sheet) {
   context.beginPath();
   context.arc(middle.x - 0.029 * scale, middle.y + 0.235 * scale, 0.247 * scale, 0, turn);
   context.fill();
-  context.globalCompositeOperation = "lighter";
+  context.globalCompositeOperation = layered(sheet);
 }
 
 function links(sheet: Sheet) {
-  const { context, stage, density } = sheet;
+  const { context, stage, density, strength } = sheet;
   for (const { from, to, light, flow } of stage.links) {
     const [start, end] = [stage.map.points[from], stage.map.points[to]];
     if (light <= 0.004 || !start || !end) continue;
@@ -227,10 +256,10 @@ function links(sheet: Sheet) {
     const [first, turnAt, last] = [spot(sheet, a), spot(sheet, [middle[0] + lift[0] * bend, middle[1] + lift[1] * bend, middle[2] + lift[2] * bend]), spot(sheet, b)];
     if (!first.ahead || !turnAt.ahead || !last.ahead) continue;
     const shade = context.createLinearGradient(first.x, first.y, last.x, last.y);
-    shade.addColorStop(0, css(tint(start)));
-    shade.addColorStop(1, css(tint(end)));
+    shade.addColorStop(0, inkOf(sheet, tint(start)));
+    shade.addColorStop(1, inkOf(sheet, tint(end)));
     context.strokeStyle = context.fillStyle = shade;
-    context.globalAlpha = Math.min(light * 0.6 * turnAt.depth, 1);
+    context.globalAlpha = Math.min(light * 0.6 * turnAt.depth, 1) * strength;
     context.lineWidth = (0.9 + 0.7 * flow) * density;
     context.beginPath();
     context.moveTo(first.x, first.y);
@@ -240,7 +269,7 @@ function links(sheet: Sheet) {
     for (let dot = 0; dot < 7; dot++) {
       const u = (chance(dot + from * 3 + to) + stage.time * (0.1 + 0.1 * chance(dot + 0.5))) % 1;
       const [p, q, r] = [(1 - u) ** 2, 2 * u * (1 - u), u * u];
-      context.globalAlpha = flow * smooth(0, 0.15, u) * (1 - smooth(0.85, 1, u));
+      context.globalAlpha = strength * flow * smooth(0, 0.15, u) * (1 - smooth(0.85, 1, u));
       context.beginPath();
       context.arc(p * first.x + q * turnAt.x + r * last.x, p * first.y + q * turnAt.y + r * last.y, 1.5 * density, 0, turn);
       context.fill();
@@ -259,7 +288,7 @@ function bodies(sheet: Sheet) {
     const [at, light, color] = [placeOf(sheet, index), lightOf(sheet, index), tint(point)];
     const project = point.kind === "project";
     const middle = spot(sheet, at);
-    if (middle.ahead) glow(sheet, middle, point.size * sheet.unit * middle.scale * 2, css(color), 0.32 * light * middle.depth);
+    if (middle.ahead) glow(sheet, middle, point.size * sheet.unit * middle.scale * 2, inkOf(sheet, color), 0.32 * light * middle.depth);
     const same = { at, size: point.size, color, heart: [1, 0.86, 0.66] as V3, light: light * (project ? 1 : 0.9), spin: stage.time * 0.16 + index, skip };
     cloud(sheet, { ...same, grains: project ? shapes.project : shapes.thread });
     if (project) cloud(sheet, { ...same, grains: ring, skip: 1, light: light * 0.7 });
@@ -268,16 +297,16 @@ function bodies(sheet: Sheet) {
 
 /** Each kind has its own shape, so color is never the only difference. */
 function signs(sheet: Sheet) {
-  const { context, stage, unit, density } = sheet;
+  const { context, stage, unit, density, strength } = sheet;
   for (const index of stage.groups.signs) {
     const point = stage.map.points[index];
     const middle = spot(sheet, placeOf(sheet, index));
     const light = lightOf(sheet, index) * middle.depth;
     if (!point || !middle.ahead || light <= 0.01) continue;
     const size = Math.max(point.size * unit * middle.scale, 1.6 * density);
-    const color = css(tint(point));
+    const color = inkOf(sheet, tint(point));
     glow(sheet, middle, size * 2.4, color, 0.4 * light);
-    context.globalAlpha = Math.min(light, 1);
+    context.globalAlpha = Math.min(light, 1) * strength;
     context.fillStyle = context.strokeStyle = color;
     context.beginPath();
     if (point.kind === "decision") {
@@ -305,45 +334,46 @@ function signs(sheet: Sheet) {
 }
 
 /** Waiting for the person: it keeps asking. */
-function ripple({ context, density }: Sheet, { x, y }: Spot, size: number, wave: number, light: number) {
-  context.globalAlpha = Math.min(light, 1) * (1 - wave);
-  context.strokeStyle = "rgb(255 130 60)";
+function ripple({ context, density, day, strength }: Sheet, { x, y }: Spot, size: number, wave: number, light: number) {
+  context.globalAlpha = Math.min(light, 1) * (1 - wave) * strength;
+  context.strokeStyle = day ? "rgb(214 76 20)" : "rgb(255 130 60)";
   context.lineWidth = 1.4 * density;
   context.beginPath();
   context.arc(x, y, size * (1.1 + wave * 1.8), 0, turn);
   context.stroke();
 }
 
-function marks(sheet: Sheet, icons: (HTMLCanvasElement | undefined)[]) {
-  const { context, stage, unit } = sheet;
+function marks(sheet: Sheet, icons: Record<"night" | "day", Icon[]>) {
+  const { context, stage, unit, day, strength } = sheet;
   const all = stage.groups.marks.map((index) => ({ index, middle: spot(sheet, placeOf(sheet, index)) }));
   // The nearest goes on last.
   for (const { index, middle } of all.sort((a, b) => a.middle.scale - b.middle.scale)) {
     const point = stage.map.points[index];
-    const icon = point?.agent && icons[cast.indexOf(point.agent)];
+    const place = point?.agent ? cast.indexOf(point.agent) : -1;
+    const icon = icons[day ? "day" : "night"][place];
     if (!point || !icon || !middle.ahead) continue;
     const light = Math.min(lightOf(sheet, index), 1);
     const size = point.size * unit * middle.scale;
-    glow(sheet, middle, size * 2.2, css(tint(point)), 0.28 * light);
+    glow(sheet, middle, size * 2.2, inkOf(sheet, tint(point)), 0.28 * light);
     context.globalCompositeOperation = "source-over";
-    context.globalAlpha = 0.35 + 0.65 * light;
+    context.globalAlpha = (0.35 + 0.65 * light) * strength;
     // It sways like a solid object would.
     const sway = Math.cos(Math.sin((stage.time * 0.4 + index) * 0.8 + index) * 0.45);
     const across = size * 1.3 * sway;
     context.drawImage(icon, middle.x - across, middle.y - size * 1.3, across * 2, size * 2.6);
-    context.globalCompositeOperation = "lighter";
+    context.globalCompositeOperation = layered(sheet);
   }
 }
 
 function choice(sheet: Sheet) {
-  const { context, stage, unit, density } = sheet;
+  const { context, stage, unit, density, day, strength } = sheet;
   const point = stage.map.points[stage.chosen ?? -1];
   if (!point || stage.chosen === undefined) return;
   const middle = spot(sheet, placeOf(sheet, stage.chosen));
   if (!middle.ahead) return;
   const size = (point.size * (point.kind === "project" ? 2.1 : 1.6) * (1.9 - 0.9 * stage.ring) + 0.02) * unit * middle.scale;
-  context.globalAlpha = stage.ring * 0.75;
-  context.strokeStyle = "rgb(255 236 214)";
+  context.globalAlpha = stage.ring * 0.75 * strength;
+  context.strokeStyle = day ? "rgb(98 74 56)" : "rgb(255 236 214)";
   context.lineWidth = 1.4 * density;
   for (let part = 0; part < 3; part++) {
     const from = (part * turn) / 3 - stage.time * 0.19;
@@ -361,7 +391,7 @@ export async function flatPainter(canvas: HTMLCanvasElement): Promise<Painter | 
     console.error("The agent icons could not be loaded", error);
     return [];
   });
-  const icons = pictures.map(iconFor);
+  const icons = { night: pictures.map((picture) => iconFor(picture, false)), day: pictures.map((picture) => iconFor(picture, true)) };
   return {
     limit: 4_096,
     resize(width, height) {
@@ -370,7 +400,8 @@ export async function flatPainter(canvas: HTMLCanvasElement): Promise<Painter | 
     },
     paint(stage, camera, density) {
       const { width, height } = canvas;
-      const sheet: Sheet = { context, stage, camera, width, height, density, unit: height / (2 * TALL) / camera.distance };
+      const turned = { day: stage.day >= 0.5, strength: Math.abs(1 - 2 * stage.day) };
+      const sheet: Sheet = { context, stage, camera, width, height, density, unit: height / (2 * TALL) / camera.distance, ...turned };
       backdrop(sheet);
       links(sheet);
       core(sheet);

@@ -35,6 +35,8 @@ export interface MapStage {
   /** What is drawn in the same way, by its place in the map. */
   groups: { projects: number[]; balls: number[]; signs: number[]; marks: number[] };
   time: number;
+  /** How much it is day: 0 in the dark theme, 1 in the light one, and between them while one turns into the other. */
+  day: number;
   chosen?: number;
   hovered?: number;
   /** When set, only these stay lit. */
@@ -68,7 +70,7 @@ const small = (point: MapPoint) => point.kind === "decision" || point.kind === "
 const order: Record<MapPoint["kind"], number> = { core: 0, project: 0.08, thread: 0.2, agent: 0.32, decision: 0.38, fact: 0.38, task: 0.38 };
 const rank: Record<MapPoint["kind"], number> = { core: 0, project: 10, thread: 4, agent: 12, decision: 0, fact: 0, task: 0 };
 
-export function createMapStage(): MapStage {
+export function createMapStage(day = 0): MapStage {
   const view = (): View => ({ target: [0, 0.3, 0], yaw: 0.35, pitch: 0.3, distance: 9, aside: [0, 0] });
   return {
     map: { points: [], links: [], reach: 1, hidden: 0 },
@@ -77,6 +79,7 @@ export function createMapStage(): MapStage {
     links: [],
     groups: { projects: [], balls: [], signs: [], marks: [] },
     time: 0,
+    day,
     covered: [0, 0],
     ring: 0,
     arrival: 0,
@@ -92,6 +95,13 @@ export function createMapStage(): MapStage {
     held: -100,
     started: false,
   };
+}
+
+/** The next step of the way between night and day. */
+export function daylight(now: number, goal: number, elapsed: number, still: boolean): number {
+  // A map that wasn't on screen has nothing to turn from.
+  if (still || elapsed > 0.5 || Math.abs(goal - now) < 0.002) return goal;
+  return now + (goal - now) * (1 - Math.exp(-elapsed * 7));
 }
 
 /** Everything tied to a point: what it belongs to, what hangs from it, and the agents behind it. */

@@ -4,7 +4,7 @@ import { flatPainter } from "./flat";
 import { gpuPainter, openStudio } from "./gpu";
 import type { Painter } from "./look";
 import { count, createPace, sharpness } from "./pace";
-import { advanceMap, choose, createMapStage, mapCamera, nameMap, orbit, pick, show, zoom, type MapStage } from "./stage";
+import { advanceMap, choose, createMapStage, daylight, mapCamera, nameMap, orbit, pick, show, zoom, type MapStage } from "./stage";
 
 /** Fingers cover more than a pointer does. */
 const REACH = { mouse: 13, touch: 24 };
@@ -22,6 +22,8 @@ interface MapSceneProps {
   /** A card is showing. The map moves out of its way: to the left, or up when there is no room beside it. */
   card: boolean;
   still: boolean;
+  /** The light theme. The scene turns from night to day when it changes. */
+  day: boolean;
   label: string;
   /** Nothing when the click hit empty space. */
   onChoose: (index?: number) => void;
@@ -31,8 +33,14 @@ interface Size {
   height: number;
 }
 
-async function openPainter(canvas: HTMLCanvasElement, plain: boolean): Promise<{ painter?: Painter; lost?: Promise<unknown> }> {
+interface Opening {
+  plain: boolean;
+  /** False once the map was closed again. The canvas may already belong to a newer one by then. */
+  wanted: () => boolean;
+}
+async function openPainter(canvas: HTMLCanvasElement, { plain, wanted }: Opening): Promise<{ painter?: Painter; lost?: Promise<unknown> }> {
   const studio = plain ? undefined : await openStudio();
+  if (!wanted()) return {};
   const painter = studio && gpuPainter(studio, canvas);
   return painter ? { painter, lost: studio.device.lost } : { painter: await flatPainter(canvas) };
 }
@@ -41,7 +49,7 @@ async function openPainter(canvas: HTMLCanvasElement, plain: boolean): Promise<{
 export function MapScene(props: MapSceneProps) {
   const { map, label, onChoose } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [stage] = useState<MapStage>(createMapStage);
+  const [stage] = useState(() => createMapStage(props.day ? 1 : 0));
   const latest = useRef(props);
   const size = useRef<Size>({ width: 1, height: 1 });
   const names = useRef(new Map<number, HTMLSpanElement>());
@@ -56,11 +64,12 @@ export function MapScene(props: MapSceneProps) {
 
   const step = useCallback(
     (elapsed: number) => {
-      const { chosen, matches, card, still: calm } = latest.current;
+      const { chosen, matches, card, still: calm, day } = latest.current;
       const { width, height } = size.current;
       if (chosen !== stage.chosen) choose(stage, chosen);
       stage.matches = matches;
       stage.covered = !card ? [0, 0] : width < CARD.beside ? [0, CARD.height] : [CARD.width / width, 0];
+      stage.day = daylight(stage.day, day ? 1 : 0, elapsed, calm);
       advanceMap(stage, elapsed, width / height, calm);
       const camera = mapCamera(stage);
       const next = nameMap(stage, { camera, width, height, elapsed, most: width < 700 ? 12 : 22 });
@@ -119,7 +128,7 @@ export function MapScene(props: MapSceneProps) {
     const watcher = new ResizeObserver(fit);
     watcher.observe(room);
     fit();
-    void openPainter(view, losses > 2).then(({ painter: opened, lost }) => {
+    void openPainter(view, { plain: losses > 2, wanted: () => !closed }).then(({ painter: opened, lost }) => {
       if (closed) {
         opened?.close();
         return;

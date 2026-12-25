@@ -5254,7 +5254,7 @@ mark {
 }
 
 /* ---------- map ----------
-   Always dark, whatever the theme: it is light in the dark. */
+   A night sky in the dark theme and a day sky in the light one. The page turns along with the scene. */
 
 .map {
   position: relative;
@@ -5263,9 +5263,14 @@ mark {
   overflow: hidden;
   isolation: isolate;
   container: map / inline-size;
+  --map-sky: #0b1322;
   color: var(--text);
-  background: linear-gradient(var(--bg-2), var(--bg));
+  background: var(--map-sky);
   animation: map-in var(--dur-slow) var(--ease) both;
+  transition: color var(--dur-slow), background-color var(--dur-slow);
+}
+[data-theme="light"] .map {
+  --map-sky: #e6ebf1;
 }
 @keyframes map-in {
   from {
@@ -5313,7 +5318,8 @@ mark {
   font-size: var(--fs-sm);
   line-height: 1;
   color: var(--text);
-  text-shadow: 0 0 3px var(--bg), 0 1px 7px var(--bg), 0 0 12px var(--bg);
+  text-shadow: 0 0 3px var(--map-sky), 0 1px 7px var(--map-sky), 0 0 12px var(--map-sky);
+  transition: color var(--dur-slow), text-shadow var(--dur-slow);
   will-change: transform, opacity;
 }
 .map__name[data-strong] {
@@ -5378,6 +5384,7 @@ mark {
   backdrop-filter: blur(var(--glass-blur));
   box-shadow: var(--shadow-md);
   animation: mod-in var(--dur-slow) var(--ease) both;
+  transition: background-color var(--dur-slow), border-color var(--dur-slow);
 }
 .map__results {
   width: 100%;

@@ -47,6 +47,8 @@ interface Frame {
   under: GPUBindGroup;
   bloom: Step[];
   grade: GPUBindGroup;
+  /** Where the filters that look different by day read how much of it there is. */
+  day: GPUBuffer[];
   textures: GPUTexture[];
   buffers: GPUBuffer[];
 }
@@ -56,11 +58,12 @@ interface Pipeline {
   vertex: string;
   fragment: string;
   format?: GPUTextureFormat;
-  blend?: "add" | "over";
+  /** Covers what is behind it as far as it is solid. Light isn't solid, so it adds up. */
+  blend?: boolean;
 }
 
 function createPipeline(device: GPUDevice, { code, layout, vertex, fragment, format = LIGHT, blend }: Pipeline): GPURenderPipeline {
-  const mix = { srcFactor: "one", dstFactor: blend === "over" ? "one-minus-src-alpha" : "one" } as const;
+  const mix = { srcFactor: "one", dstFactor: "one-minus-src-alpha" } as const;
   return device.createRenderPipeline({
     layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
     vertex: { module: code, entryPoint: vertex },
@@ -137,8 +140,8 @@ export function createStudio(device: GPUDevice, pictures: ImageBitmap[], format:
       ],
     });
   const [dots, shapes, solids] = [code(grains), code(signs), code(marks)];
-  const light = (vertex: string, fragment = "grain", module = dots) => createPipeline(device, { code: module, layout, vertex, fragment, blend: "add" });
-  const solid = (vertex: string, fragment: string) => createPipeline(device, { code: solids, layout, vertex, fragment, blend: "over" });
+  const light = (vertex: string, fragment = "grain", module = dots) => createPipeline(device, { code: module, layout, vertex, fragment, blend: true });
+  const solid = (vertex: string, fragment: string) => createPipeline(device, { code: solids, layout, vertex, fragment, blend: true });
   return {
     device,
     format,
@@ -166,7 +169,8 @@ export function createStudio(device: GPUDevice, pictures: ImageBitmap[], format:
 function createFrame(studio: Studio, width: number, height: number): Frame {
   const { device, filterLayout, sampler, filter } = studio;
   const textures: GPUTexture[] = [];
-  const blurs: GPUBuffer[] = [];
+  const buffers: GPUBuffer[] = [];
+  const day: GPUBuffer[] = [];
   const target = (scale: number) => {
     const size: [number, number] = [Math.max(1, Math.ceil(width * scale)), Math.max(1, Math.ceil(height * scale))];
     const texture = device.createTexture({ size, format: LIGHT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
@@ -178,10 +182,11 @@ function createFrame(studio: Studio, width: number, height: number): Frame {
   const light = target(1);
   const [quarter, quarterTurn, soft] = [target(1 / 4), target(1 / 4), target(1 / 4)];
   const [small, smallTurn, wide] = [target(1 / 16), target(1 / 16), target(1 / 16)];
-  const group = (views: GPUTextureView[], blur: number[] = [0, 0, 1, 0]) => {
+  const group = (views: GPUTextureView[], blur?: number[]) => {
     const numbers = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(numbers, 0, new Float32Array(blur));
-    blurs.push(numbers);
+    device.queue.writeBuffer(numbers, 0, new Float32Array(blur ?? [0, 0, 1, 0]));
+    buffers.push(numbers);
+    if (!blur) day.push(numbers);
     return device.createBindGroup({
       layout: filterLayout,
       entries: [
@@ -209,8 +214,9 @@ function createFrame(studio: Studio, width: number, height: number): Frame {
       ...blurred(small, smallTurn, wide, Math.max((9 * unit) / 4, 0.5)),
     ],
     grade: group([light.view, soft.view, wide.view]),
+    day,
     textures,
-    buffers: blurs,
+    buffers,
   };
 }
 
@@ -263,7 +269,7 @@ function sceneNumbers(stage: MapStage, camera: Camera, width: number, density: n
   scene.set(camera.projection, 0);
   scene.set([...camera.eye, time, ...camera.right, across, ...camera.up, tall, ...camera.forward, width / (2 * across)], 16);
   scene.set([1 - 0.5 * bright(0), 1 - gathered(stage), detail.core, width], 32);
-  scene.set([camera.distance, density, 0, 0, per.project, per.thread, groups.projects.length, detail.flow], 36);
+  scene.set([camera.distance, density, stage.day, 0, per.project, per.thread, groups.projects.length, detail.flow], 36);
   const sky = new Float32Array(scene);
   const lamps = [...groups.projects].sort((a, b) => bright(b) - bright(a));
   cast.forEach((_, slot) => {
@@ -303,6 +309,7 @@ function render(studio: Studio, frame: Frame, target: GPUTextureView, picture: {
   if (links.shown) queue.writeBuffer(numbers.links, 0, links.numbers);
   queue.writeBuffer(numbers.scene, 0, scene);
   queue.writeBuffer(numbers.sky, 0, sky);
+  for (const filters of frame.day) queue.writeBuffer(filters, 12, new Float32Array([stage.day]));
 
   const encoder = device.createCommandEncoder();
   cover(encoder, { into: frame.sky, pipeline: draw.backdrop, group: studio.sky });

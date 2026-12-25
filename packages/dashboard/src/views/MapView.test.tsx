@@ -51,7 +51,7 @@ afterEach(() => {
 
 function open(props: Partial<MapViewProps> = {}) {
   const spies = { onNavigate: vi.fn(), onServerGone: vi.fn() };
-  render(<MapView root="/Users/you/projects/acme-checkout" {...spies} {...props} />);
+  render(<MapView root="/Users/you/projects/acme-checkout" theme="dark" {...spies} {...props} />);
   return spies;
 }
 /** Lets the scene draw for a while. */

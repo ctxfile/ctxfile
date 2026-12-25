@@ -4,7 +4,7 @@ import type { MemoryMap } from "../lib/types";
 import { place } from "./camera";
 import { itemNumbers, linkNumbers } from "./gpu";
 import { count, createPace } from "./pace";
-import { advanceMap, choose, createMapStage, family, gathered, mapCamera, nameMap, orbit, pick, show, zoom, type MapStage } from "./stage";
+import { advanceMap, choose, createMapStage, daylight, family, gathered, mapCamera, type MapStage, nameMap, orbit, pick, show, zoom } from "./stage";
 
 const map = sample as MemoryMap;
 const [width, height] = [1120, 800];
@@ -76,6 +76,22 @@ describe("map: movement", () => {
     expect(stage.chosen).toBeUndefined();
     choose(stage, 9_999);
     expect(stage.chosen).toBeUndefined();
+  });
+
+  it("turns from night to day in about half a second, and at once when nothing should move", () => {
+    let day = 0;
+    const steps: number[] = [];
+    for (let frame = 0; frame < 60; frame++) {
+      day = daylight(day, 1, 1 / 60, false);
+      steps.push(day);
+    }
+    expect(steps[5]).toBeLessThan(0.6);
+    expect(steps[30]).toBeGreaterThan(0.95);
+    expect(steps.every((step, index) => index === 0 || step >= (steps[index - 1] ?? 0))).toBe(true);
+    expect(day).toBe(1);
+    expect(daylight(0, 1, 1 / 60, true)).toBe(1);
+    // After a while in the background there is nothing to turn from.
+    expect(daylight(1, 0, 3, false)).toBe(0);
   });
 
   it("never goes under the water, upside down or out of reach", () => {
