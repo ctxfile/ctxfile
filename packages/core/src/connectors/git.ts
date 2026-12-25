@@ -44,7 +44,7 @@ export const gitConnector: Connector = {
         message: redact(c.message),
         author: redact(c.author_name),
       })),
-      diffSummary: redact(truncateToTokens(diffSummary.trim(), DIFF_SUMMARY_MAX_TOKENS).text),
+      diffSummary: truncateToTokens(redact(diffSummary.trim()), DIFF_SUMMARY_MAX_TOKENS).text,
     };
 
     return { gitState };

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -200,5 +200,18 @@ describe("hermes session connector", () => {
     const result = await snapshot();
     expect(result.sessions?.[0]?.digest).toContain("[REDACTED:api-key]");
     expect(result.sessions?.[0]?.digest).not.toContain("sk-ABCDEFGHIJKLMNOP1234");
+  });
+
+  it("takes no other project whose path only looks alike to a pattern", async () => {
+    const parent = projectRoot;
+    projectRoot = path.join(parent, "my_app");
+    mkdirSync(projectRoot);
+    const messages = [{ role: "user", content: "hello", timestamp: 1 }];
+    seedDb([
+      { id: "twin", cwd: path.join(parent, "myXapp", "src"), startedAt: 2, messages },
+      { id: "mine", cwd: path.join(projectRoot, "src"), startedAt: 1, messages },
+    ]);
+    expect((await snapshot()).sessions?.map(({ sessionId }) => sessionId)).toEqual(["mine"]);
+    projectRoot = parent;
   });
 });

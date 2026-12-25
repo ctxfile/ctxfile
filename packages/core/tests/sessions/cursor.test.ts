@@ -145,4 +145,16 @@ describe("cursor session connector", () => {
     const result = await snapshot({ includeGlobalComposer: true });
     expect(result.sessions).toEqual([]);
   });
+
+  it("reads nothing when two project folders get the same name, because it can't tell whose chats they are", async () => {
+    // Cursor turns both x/my-app and x/my/app into x-my-app, and its transcripts don't say where they ran.
+    const parent = projectRoot;
+    projectRoot = path.join(parent, "my-app");
+    mkdirSync(projectRoot);
+    writeTranscript("t1", transcriptLine("user", "the velvet plan"));
+    expect((await snapshot()).sessions).toHaveLength(1);
+    mkdirSync(path.join(parent, "my", "app"), { recursive: true });
+    expect((await snapshot()).sessions).toEqual([]);
+    projectRoot = parent;
+  });
 });

@@ -112,12 +112,18 @@ export function providerTarget(spec: ConsultProviderSpec, config: ResolvedConfig
   }
 }
 
-function isThisComputer(url: string): boolean {
+export function isThisComputer(url: string): boolean {
   try {
     return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
   } catch {
     return false;
   }
+}
+
+/** The program under voice.whisperPath: a name to look up, or a full path, read from the project's folder. */
+export function whisperProgram({ root, voice }: ResolvedConfig): string | null {
+  if (!voice.whisperPath) return null;
+  return /[\\/]/.test(voice.whisperPath) ? path.resolve(root, voice.whisperPath) : voice.whisperPath;
 }
 
 /** What this project's settings need the user's yes for; null when nothing leaves or runs on this computer because of them. */
@@ -128,12 +134,16 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
     if (keyEnv === null && isThisComputer(url)) continue;
     asks.push(`send this project's content${keyEnv === null ? "" : `, with the key in ${singleLine(keyEnv)},`} to ${singleLine(url) || "an unknown address"}`);
   }
-  const { whisperPath, modelPath, audioDir } = config.voice;
-  if (whisperPath) asks.push(`run the program ${singleLine(whisperPath)}`);
+  const { baseUrl, summarize } = config.ollama;
+  const summary = summarize && !isThisComputer(baseUrl) ? `send this project's content to ${singleLine(baseUrl)}` : null;
+  if (summary !== null && !asks.includes(summary)) asks.push(summary);
+  const program = whisperProgram(config);
+  const { modelPath, audioDir } = config.voice;
+  if (program) asks.push(`run the program ${singleLine(program)}`);
   if (modelPath) asks.push(`use the speech model ${singleLine(modelPath)}`);
   if (audioDir) asks.push(`read audio files in ${singleLine(audioDir)}`);
   if (asks.length === 0) return null;
-  const named = { consult: config.consult.providers, voice: config.voice, ollama: config.ollama.baseUrl };
+  const named = { consult: config.consult.providers, voice: config.voice, ollama: baseUrl, summary: summary !== null };
   return { hash: createHash("sha256").update(canonicalJson(named)).digest("hex"), asks };
 }
 

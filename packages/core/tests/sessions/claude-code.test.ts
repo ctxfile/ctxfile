@@ -10,11 +10,13 @@ function line(obj: unknown): string {
   return JSON.stringify(obj) + "\n";
 }
 
-const userTurn = (text: string, timestamp: string) =>
-  line({ type: "user", timestamp, message: { role: "user", content: text } });
+let cwd: string;
+const userTurn = (text: string, timestamp: string, where = cwd) =>
+  line({ type: "user", cwd: where, timestamp, message: { role: "user", content: text } });
 const assistantTurn = (text: string, timestamp: string) =>
   line({
     type: "assistant",
+    cwd,
     timestamp,
     message: { role: "assistant", content: [{ type: "text", text }, { type: "tool_use", name: "Bash" }] },
   });
@@ -26,6 +28,7 @@ describe("claude code session connector", () => {
 
   beforeEach(() => {
     projectRoot = mkdtempSync(path.join(os.tmpdir(), "cb-cc-root-"));
+    cwd = projectRoot;
     claudeDir = mkdtempSync(path.join(os.tmpdir(), "cb-cc-home-"));
     sessionsDir = path.join(claudeDir, "projects", encodeProjectPath(projectRoot));
     mkdirSync(sessionsDir, { recursive: true });
@@ -114,5 +117,24 @@ describe("claude code session connector", () => {
     writeFileSync(path.join(sessionsDir, "good.jsonl"), userTurn("hello", "2026-07-09T10:00:00.000Z"));
     const result = await snapshot();
     expect(result.sessions!.map((s) => s.sessionId)).toEqual(["good"]);
+  });
+
+  it("leaves out sessions of another project whose folder gets the same name", async () => {
+    // Claude Code turns both /x/my-app and /x/my.app into -x-my-app.
+    const time = "2026-07-09T10:00:00.000Z";
+    writeFileSync(path.join(sessionsDir, "twin.jsonl"), userTurn("the velvet plan", time, projectRoot.replace("cb-cc-root", "cb.cc.root")));
+    writeFileSync(path.join(sessionsDir, "unknown.jsonl"), line({ type: "user", timestamp: time, message: { role: "user", content: "the velvet plan" } }));
+    writeFileSync(path.join(sessionsDir, "mine.jsonl"), userTurn("started below the root", time, path.join(projectRoot, "packages")));
+    const { sessions } = await snapshot();
+    expect(sessions?.map(({ sessionId }) => sessionId)).toEqual(["mine"]);
+  });
+
+  it("looks past newer sessions of the other project to find its own", async () => {
+    const time = "2026-07-09T10:00:00.000Z";
+    const mine = path.join(sessionsDir, "mine.jsonl");
+    writeFileSync(mine, userTurn("mine", time));
+    utimesSync(mine, new Date(0), new Date(0));
+    for (const name of ["a", "b", "c"]) writeFileSync(path.join(sessionsDir, `${name}.jsonl`), userTurn("theirs", time, "/elsewhere"));
+    expect((await snapshot()).sessions?.map(({ sessionId }) => sessionId)).toEqual(["mine"]);
   });
 });

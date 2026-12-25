@@ -170,7 +170,7 @@ export function createNotionConnector(options: NotionConnectorOptions = {}): Con
         try {
           const page = await client.getPage(pageId);
           const lines = await client.getBlockText(pageId, 0, "");
-          const { text } = redactContent(truncateToTokens(lines.join("\n"), PAGE_MAX_TOKENS).text);
+          const { text } = truncateToTokens(redactContent(lines.join("\n")).text, PAGE_MAX_TOKENS);
           notionPages.push({
             id: page.id,
             // Titles are ingested content too — redact them.

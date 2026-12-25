@@ -194,4 +194,18 @@ describe("opencode session connector", () => {
     const result = await snapshot();
     expect(result.sessions?.[0]?.digest).toContain("[REDACTED:api-key]");
   });
+
+  it("takes no other project whose path only looks alike to a pattern", async () => {
+    const parent = projectRoot;
+    projectRoot = path.join(parent, "my_app");
+    mkdirSync(projectRoot);
+    const messages = (id: string) => [{ id: `m-${id}`, role: "user", created: 1, parts: [{ id: `p-${id}`, type: "text", text: "hello" }] }];
+    seedDb([
+      { id: "twin", directory: path.join(parent, "myXapp", "src"), timeCreated: 2, messages: messages("twin") },
+      { id: "mine", directory: path.join(projectRoot, "src"), timeCreated: 1, messages: messages("mine") },
+      { id: "win", directory: `${projectRoot}\\lib`, timeCreated: 0, messages: messages("win") },
+    ]);
+    expect((await snapshot()).sessions?.map(({ sessionId }) => sessionId)).toEqual(["mine", "win"]);
+    projectRoot = parent;
+  });
 });

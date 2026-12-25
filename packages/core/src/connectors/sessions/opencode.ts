@@ -97,16 +97,18 @@ export function createOpenCodeConnector(options: OpenCodeConnectorOptions = {}):
         db = new Database(copyPath, { readonly: true });
 
         const root = config.root;
+        // Compared letter by letter: in a LIKE pattern, my_app would match myXapp too.
+        const below = `${root.replace(/\\/g, "/")}/`;
         const sessionRows = db
           .prepare(
             `SELECT s.id, s.time_created, s.time_updated FROM session s
              WHERE s.parent_id IS NULL
-               AND (s.directory = ? OR s.directory LIKE ? || '/%'
+               AND (s.directory = ? OR substr(REPLACE(s.directory, '\\', '/'), 1, length(?)) = ?
                     OR s.project_id IN (SELECT p.id FROM project p WHERE p.worktree = ?))
              ORDER BY COALESCE(s.time_updated, s.time_created) DESC
              LIMIT ?`
           )
-          .all(root, root, root, maxSessions) as SessionRow[];
+          .all(root, below, below, root, maxSessions) as SessionRow[];
 
         const messageStmt = db.prepare(
           "SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created ASC, id ASC"

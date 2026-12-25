@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "../src/index.js";
@@ -6,26 +6,31 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   assertAudioPathAllowed,
   buildVocabPrompt,
+  findWhisper,
   transcribeAudio,
-  WHISPER_MISSING_MESSAGE,
   type ExecFileLike,
 } from "../src/voice/transcribe.js";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "cb-voice-"));
 const audioPath = path.join(dir, "note.wav");
 writeFileSync(audioPath, "fake audio");
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+/** Programs installed on this computer, outside the project. */
+const installed = mkdtempSync(path.join(os.tmpdir(), "cb-voice-bin-"));
+function program(file: string): string {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "#!/bin/sh\n");
+  chmodSync(file, 0o755);
+  return file;
+}
+const whisper = program(path.join(installed, "whisper-cli"));
+afterAll(() => {
+  for (const temp of [dir, installed]) rmSync(temp, { recursive: true, force: true });
+});
 
 function configWith(voice: { whisperPath?: string; modelPath?: string; audioDir?: string } = {}) {
   writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ voice }));
   return loadConfig({ root: dir, env: {} });
 }
-
-const enoent = (): never => {
-  const error = new Error("not found") as NodeJS.ErrnoException;
-  error.code = "ENOENT";
-  throw error;
-};
 
 describe("buildVocabPrompt", () => {
   it("dedupes, filters short terms, and caps the list", () => {
@@ -43,12 +48,12 @@ describe("transcribeAudio", () => {
       calls.push({ file, args });
       return { stdout: " transcribed text \n", stderr: "" };
     };
-    const config = configWith({ whisperPath: "/opt/whisper-cli", modelPath: "/models/ggml-large-v3.bin" });
+    const config = configWith({ whisperPath: whisper, modelPath: "/models/ggml-large-v3.bin" });
     const text = await transcribeAudio(audioPath, config, ["fileConnector", "buildContext"], { execFileImpl });
 
     expect(text).toBe("transcribed text");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.file).toBe("/opt/whisper-cli");
+    expect(calls[0]!.file).toBe(whisper);
     const args = calls[0]!.args;
     expect(args[args.indexOf("-m") + 1]).toBe("/models/ggml-large-v3.bin");
     // -f is the canonicalized (realpath) audio path.
@@ -81,16 +86,11 @@ describe("transcribeAudio", () => {
     }
   });
 
-  it("falls through candidate binaries on ENOENT and reports install guidance", async () => {
-    const tried: string[] = [];
-    const execFileImpl: ExecFileLike = async (file) => {
-      tried.push(file);
-      return enoent();
-    };
-    await expect(transcribeAudio(audioPath, configWith(), [], { execFileImpl })).rejects.toThrow(
-      WHISPER_MISSING_MESSAGE
-    );
-    expect(tried.length).toBeGreaterThan(1);
+  it("says how to install whisper.cpp when it isn't there, and starts nothing", async () => {
+    const execFileImpl: ExecFileLike = () => Promise.reject(new Error("should not start"));
+    await expect(transcribeAudio(audioPath, configWith(), [], { execFileImpl, env: { PATH: "" } })).rejects.toThrow("Install whisper.cpp");
+    const gone = configWith({ whisperPath: path.join(installed, "gone") });
+    await expect(transcribeAudio(audioPath, gone, [], { execFileImpl })).rejects.toThrow("voice.whisperPath isn't there");
   });
 
   it("surfaces real binary failures instead of install guidance", async () => {
@@ -98,7 +98,7 @@ describe("transcribeAudio", () => {
       throw new Error("model file corrupt");
     };
     await expect(
-      transcribeAudio(audioPath, configWith({ whisperPath: "/opt/whisper-cli" }), [], { execFileImpl })
+      transcribeAudio(audioPath, configWith({ whisperPath: whisper }), [], { execFileImpl })
     ).rejects.toThrow("model file corrupt");
   });
 
@@ -109,5 +109,43 @@ describe("transcribeAudio", () => {
     await expect(
       transcribeAudio(path.join(dir, "missing.wav"), configWith(), [], { execFileImpl })
     ).rejects.toThrow(/audio file not found/);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("findWhisper", () => {
+  const COMES_WITH = { problem: expect.stringContaining("never runs a program that comes with a project") as unknown };
+
+  it("finds the program by its path or by its name", () => {
+    expect(findWhisper(configWith({ whisperPath: whisper }), {})).toEqual({ file: whisper });
+    expect(findWhisper(configWith(), { PATH: ["/nowhere", installed].join(path.delimiter) })).toEqual({ file: whisper });
+    const renamed = program(path.join(installed, "my-whisper"));
+    expect(findWhisper(configWith({ whisperPath: "my-whisper" }), { PATH: installed })).toEqual({ file: renamed });
+  });
+
+  it("never takes a program that comes with the project, however it is reached", () => {
+    program(path.join(dir, "tools", "whisper-cli"));
+    const bin = path.join(dir, "tools");
+    for (const whisperPath of ["./tools/whisper-cli", path.join(bin, "whisper-cli"), `${dir}/x/../tools/whisper-cli`]) {
+      expect(findWhisper(configWith({ whisperPath }), {})).toEqual(COMES_WITH);
+    }
+    // npx and package scripts put the project's own programs first on the path.
+    expect(findWhisper(configWith(), { PATH: bin })).toEqual(COMES_WITH);
+    expect(findWhisper(configWith(), { PATH: [bin, installed].join(path.delimiter) })).toEqual({ file: whisper });
+  });
+
+  it.skipIf(!existsSync(installed.toUpperCase()))("isn't fooled by a different case where the file system ignores it", () => {
+    program(path.join(dir, "tools", "whisper-cli"));
+    const loud = path.join(path.dirname(dir), path.basename(dir).toUpperCase(), "tools", "whisper-cli");
+    expect(findWhisper(configWith({ whisperPath: loud }), {})).toEqual(COMES_WITH);
+  });
+
+  it("takes no link between the project and the rest, in either direction", () => {
+    program(path.join(dir, "tools", "whisper-cli"));
+    const outward = path.join(dir, "outward");
+    const inward = path.join(installed, "inward");
+    symlinkSync(whisper, outward);
+    symlinkSync(path.join(dir, "tools", "whisper-cli"), inward);
+    expect(findWhisper(configWith({ whisperPath: outward }), {})).toEqual(COMES_WITH);
+    expect(findWhisper(configWith({ whisperPath: inward }), {})).toEqual(COMES_WITH);
   });
 });

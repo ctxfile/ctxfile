@@ -162,6 +162,18 @@ describe("createNotionConnector", () => {
     expect(result.notionPages![0]!.content).toContain("[REDACTED:");
   });
 
+  it("leaves no piece of a secret where a long page is cut", async () => {
+    for (const before of [9_560, 9_570, 9_580]) {
+      const text = `${"a ".repeat(before / 2)}ghp_abcdefghijklmnopqrstuvwxyz0123456789 ${"b ".repeat(20_000)}`;
+      const fetchImpl: FetchLike = async (url) =>
+        String(url).includes("/pages/")
+          ? jsonResponse(pageBody)
+          : jsonResponse({ results: [{ id: "b1", type: "paragraph", has_children: false, paragraph: { rich_text: richText(text) } }], has_more: false, next_cursor: null });
+      const { notionPages } = await createNotionConnector({ fetchImpl, minIntervalMs: 0 }).snapshot({ config: configWithToken(), budget: new TokenBudget(50_000) });
+      expect(notionPages![0]!.content).not.toMatch(/ghp_[a-z]/);
+    }
+  });
+
   it("redacts secrets in page titles", async () => {
     const secretTitlePage = {
       ...pageBody,

@@ -44,7 +44,7 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
     ...createVaultConnectors(config),
     ...(options.sessions === false ? [] : createSessionConnectors(options.homedir)),
   ];
-  const summarizer = options.summarizer === undefined ? createOllamaSummarizer() : options.summarizer;
+  const summarizer = options.summarizer === undefined ? createOllamaSummarizer({ homedir: options.homedir }) : options.summarizer;
   const cache =
     options.cache === undefined ? new SnapshotCache(path.join(config.cacheDir, "cache.db")) : options.cache;
   // Follows the cache switch: cache: null (tests) implies no ingest store

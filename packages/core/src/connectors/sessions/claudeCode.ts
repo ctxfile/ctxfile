@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SessionDigest } from "../../engine/types.js";
+import { isWithin } from "../../paths.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
 
@@ -18,8 +19,12 @@ export function encodeProjectPath(root: string): string {
   return root.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
+/** Newest transcripts looked at for the ones that belong to the project. */
+const MAX_FILES = 20;
+
 interface TranscriptLine {
   type?: string;
+  cwd?: string;
   isSidechain?: boolean;
   timestamp?: string;
   message?: {
@@ -39,11 +44,8 @@ function extractText(content: string | { type?: string; text?: string }[] | unde
   return "";
 }
 
-interface ParsedSession {
-  digest: SessionDigest;
-}
-
-function parseSessionFile(filePath: string, maxTokens: number): ParsedSession | null {
+/** Null for a transcript without messages, and for one that ran elsewhere: /x/my-app and /x/my.app share a folder. */
+function parseSessionFile(filePath: string, root: string, maxTokens: number): SessionDigest | null {
   let raw: string;
   try {
     raw = readFileSync(filePath, "utf8");
@@ -52,6 +54,7 @@ function parseSessionFile(filePath: string, maxTokens: number): ParsedSession | 
   }
 
   const turns: Turn[] = [];
+  let startedIn: string | null = null;
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     let entry: TranscriptLine;
@@ -60,6 +63,7 @@ function parseSessionFile(filePath: string, maxTokens: number): ParsedSession | 
     } catch {
       continue; // tolerate corrupt/partial lines
     }
+    startedIn ??= typeof entry.cwd === "string" ? entry.cwd : null;
     // The format is internal to Claude Code and mixes many line types
     // (last-prompt, mode, bridge-session, hook attachments, ...). Only
     // user/assistant message lines matter; skip subagent sidechains.
@@ -69,17 +73,15 @@ function parseSessionFile(filePath: string, maxTokens: number): ParsedSession | 
     if (!text) continue;
     turns.push({ role: entry.type, text, timestamp: entry.timestamp ?? null });
   }
-  if (turns.length === 0) return null;
+  if (turns.length === 0 || startedIn === null || !isWithin(startedIn, root)) return null;
 
   return {
-    digest: {
-      source: "claude-code",
-      sessionId: path.basename(filePath, ".jsonl"),
-      startedAt: turns[0]!.timestamp,
-      lastActiveAt: turns[turns.length - 1]!.timestamp,
-      turnCount: turns.length,
-      digest: buildDigest(turns, maxTokens),
-    },
+    source: "claude-code",
+    sessionId: path.basename(filePath, ".jsonl"),
+    startedAt: turns[0]!.timestamp,
+    lastActiveAt: turns[turns.length - 1]!.timestamp,
+    turnCount: turns.length,
+    digest: buildDigest(turns, maxTokens),
   };
 }
 
@@ -104,12 +106,13 @@ export function createClaudeCodeConnector(options: ClaudeCodeConnectorOptions = 
           return { filePath, mtimeMs: statSync(filePath).mtimeMs };
         })
         .sort((a, b) => b.mtimeMs - a.mtimeMs)
-        .slice(0, maxSessions);
+        .slice(0, MAX_FILES);
 
       const sessions: SessionDigest[] = [];
       for (const file of files) {
-        const parsed = parseSessionFile(file.filePath, maxTokensPerSession);
-        if (parsed) sessions.push(parsed.digest);
+        if (sessions.length === maxSessions) break;
+        const session = parseSessionFile(file.filePath, config.root, maxTokensPerSession);
+        if (session) sessions.push(session);
       }
       return { sessions };
     },

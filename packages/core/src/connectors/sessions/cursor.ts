@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { SessionDigest } from "../../engine/types.js";
+import { hasNamesake } from "../../paths.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
 
@@ -86,6 +87,11 @@ function transcriptSessions(
 ): SessionDigest[] {
   const transcriptsDir = path.join(cursorHomeDir, "projects", encodeCursorProjectPath(root), "agent-transcripts");
   if (!existsSync(transcriptsDir)) return [];
+  // The transcripts don't say where they ran, so a shared folder name can't be told apart.
+  if (hasNamesake(root)) {
+    console.error("ctxfile: Cursor's chats are left out: another folder on this computer gets the same name in Cursor");
+    return [];
+  }
 
   const files: { filePath: string; id: string; mtimeMs: number }[] = [];
   for (const entry of readdirSync(transcriptsDir, { withFileTypes: true })) {

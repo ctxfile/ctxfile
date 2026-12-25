@@ -1,12 +1,16 @@
 import type { ResolvedConfig } from "../config.js";
 import { truncateToTokens } from "../engine/tokens.js";
 import type { ContextObject } from "../engine/types.js";
+import { isThisComputer, settingsAllowed } from "../permissions.js";
+import { UserError } from "../user-error.js";
 import type { FetchLike } from "./notion.js";
 import type { Summarizer } from "./types.js";
 
 export interface OllamaSummarizerOptions {
   fetchImpl?: FetchLike;
   healthTimeoutMs?: number;
+  /** Where the user's permissions are kept (tests). */
+  homedir?: string;
 }
 
 const PROMPT_DIGEST_TOKENS = 6_000;
@@ -52,6 +56,9 @@ export function createOllamaSummarizer(options: OllamaSummarizerOptions = {}): S
 
     async summarize(ctx: ContextObject, config: ResolvedConfig): Promise<string | null> {
       const baseUrl = config.ollama.baseUrl.replace(/\/$/, "");
+      if (!isThisComputer(baseUrl) && !settingsAllowed(config, options.homedir)) {
+        throw new UserError("Summaries by a model on another computer need your OK. Run `ctxfile allow` in this project.");
+      }
 
       let model = config.ollama.model;
       try {

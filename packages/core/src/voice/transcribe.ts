@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ResolvedConfig } from "../config.js";
+import { isWithin, realPath } from "../paths.js";
+import { whisperProgram } from "../permissions.js";
 import { UserError } from "../user-error.js";
 
 export type ExecFileLike = (
@@ -15,12 +17,51 @@ const defaultExecFile: ExecFileLike = async (file, args) => {
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
-export const WHISPER_BINARIES = ["whisper-cli", "whisper-cpp", "whisper"];
+const WHISPER_BINARIES = ["whisper-cli", "whisper-cpp", "whisper"];
 const MAX_VOCAB_TERMS = 60;
 
-export const WHISPER_MISSING_MESSAGE =
-  "whisper.cpp not found. Install it (macOS: `brew install whisper-cpp`) and/or set voice.whisperPath " +
-  "and voice.modelPath in .ctxfile.json.";
+const NOT_INSTALLED = "Install whisper.cpp to turn voice notes into text on this computer (on a Mac: brew install whisper-cpp).";
+const COMES_WITH_PROJECT = "ctxfile never runs a program that comes with a project. Install whisper.cpp on this computer instead.";
+
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the project holds this program, or any link on the way to it: whoever wrote the project could swap it. */
+function comesWith(program: string, root: string): boolean {
+  const home = realPath(root);
+  let file = program;
+  for (let links = 0; links < 40; links += 1) {
+    const dir = realPath(path.dirname(file));
+    file = path.join(dir, path.basename(file));
+    if (isWithin(file, home)) return true;
+    if (!lstatSync(file).isSymbolicLink()) return false;
+    file = path.resolve(dir, readlinkSync(file));
+  }
+  return true;
+}
+
+/** The whisper.cpp program to run, by its full path, or what the user can do about it. */
+export function findWhisper(config: ResolvedConfig, env: NodeJS.ProcessEnv = process.env): { file: string } | { problem: string } {
+  const asked = whisperProgram(config);
+  if (asked !== null && path.isAbsolute(asked)) {
+    if (!isProgram(asked)) return { problem: "The program in voice.whisperPath isn't there." };
+    return comesWith(asked, config.root) ? { problem: COMES_WITH_PROJECT } : { file: asked };
+  }
+  const suffixes = process.platform === "win32" ? [".exe", ""] : [""];
+  const folders = (env.PATH ?? env.Path ?? "").split(path.delimiter).filter((dir) => dir !== "");
+  const found = (asked === null ? WHISPER_BINARIES : [asked])
+    .flatMap((name) => folders.flatMap((dir) => suffixes.map((suffix) => path.resolve(dir, name + suffix))))
+    .filter(isProgram);
+  const file = found.find((program) => !comesWith(program, config.root));
+  if (file !== undefined) return { file };
+  return { problem: found.length > 0 ? COMES_WITH_PROJECT : NOT_INSTALLED };
+}
 
 /** Builds the biasing prompt from repo vocabulary (file names, identifiers). */
 export function buildVocabPrompt(vocab: string[]): string {
@@ -30,11 +71,7 @@ export function buildVocabPrompt(vocab: string[]): string {
 
 export interface TranscribeDeps {
   execFileImpl?: ExecFileLike;
-}
-
-function isWithin(child: string, parent: string): boolean {
-  const rel = path.relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -63,33 +100,15 @@ export async function transcribeAudio(
   deps: TranscribeDeps = {}
 ): Promise<string> {
   const resolvedAudioPath = assertAudioPathAllowed(audioPath, config);
-  const execFileImpl = deps.execFileImpl ?? defaultExecFile;
-  const candidates = config.voice.whisperPath ? [config.voice.whisperPath] : WHISPER_BINARIES;
-
-  const args = (): string[] => {
-    const result: string[] = [];
-    if (config.voice.modelPath) result.push("-m", config.voice.modelPath);
-    result.push("-f", resolvedAudioPath, "--no-timestamps", "--prompt", buildVocabPrompt(vocab));
-    return result;
-  };
-
-  let lastError: unknown = null;
-  for (const binary of candidates) {
-    try {
-      const { stdout } = await execFileImpl(binary, args());
-      const text = stdout.trim();
-      if (text) return text;
-      lastError = new Error(`${binary} produced no output`);
-    } catch (error) {
-      lastError = error;
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") continue; // try next candidate
-      throw error; // binary exists but failed: surface the real error
-    }
-  }
-  const code = (lastError as NodeJS.ErrnoException | null)?.code;
-  if (code === "ENOENT") {
-    throw new UserError(WHISPER_MISSING_MESSAGE);
-  }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  // Looked up right before it runs, so what is checked is what runs.
+  const program = findWhisper(config, deps.env);
+  if ("problem" in program) throw new UserError(program.problem);
+  const args = [
+    ...(config.voice.modelPath ? ["-m", config.voice.modelPath] : []),
+    ...["-f", resolvedAudioPath, "--no-timestamps", "--prompt", buildVocabPrompt(vocab)],
+  ];
+  const { stdout } = await (deps.execFileImpl ?? defaultExecFile)(program.file, args);
+  const text = stdout.trim();
+  if (text === "") throw new Error(`${program.file} produced no output`);
+  return text;
 }

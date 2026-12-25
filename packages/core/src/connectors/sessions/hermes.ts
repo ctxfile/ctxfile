@@ -74,18 +74,18 @@ export function createHermesConnector(options: HermesConnectorOptions = {}): Con
         db = new Database(copyPath, { readonly: true });
 
         const root = config.root;
-        // Normalize backslashes to "/" on both sides so the subdirectory match
-        // works on Windows, where cwd paths use "\".
-        const rootFwd = root.replace(/\\/g, "/");
+        // "/" on both sides, because cwd paths on Windows use "\". Compared letter
+        // by letter: in a LIKE pattern, my_app would match myXapp too.
+        const below = `${root.replace(/\\/g, "/")}/`;
         const sessionRows = db
           .prepare(
             `SELECT id, started_at, ended_at FROM sessions
              WHERE archived = 0
-               AND (git_repo_root = ? OR cwd = ? OR REPLACE(cwd, '\\', '/') LIKE ? || '/%')
+               AND (git_repo_root = ? OR cwd = ? OR substr(REPLACE(cwd, '\\', '/'), 1, length(?)) = ?)
              ORDER BY COALESCE(ended_at, started_at) DESC
              LIMIT ?`
           )
-          .all(root, root, rootFwd, maxSessions) as SessionRow[];
+          .all(root, root, below, below, maxSessions) as SessionRow[];
 
         const messageStmt = db.prepare(
           `SELECT role, content, timestamp FROM messages

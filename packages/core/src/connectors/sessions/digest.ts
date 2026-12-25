@@ -18,7 +18,8 @@ export function buildDigest(turns: Turn[], maxTokens: number): string {
   let used = 0;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i]!;
-    const capped = truncateToTokens(turn.text, MAX_TOKENS_PER_TURN).text;
+    // Secrets go before anything is cut: half a token no longer looks like one.
+    const capped = truncateToTokens(redactContent(turn.text).text, MAX_TOKENS_PER_TURN).text;
     const entryText = `${turn.role}: ${capped}`;
     const cost = estimateTokens(entryText);
     if (used + cost > maxTokens) break;

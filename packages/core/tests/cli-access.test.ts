@@ -31,7 +31,7 @@ describe("what the user allows from the terminal", () => {
     it("shows what the project wants, then keeps the yes", async () => {
       ask();
       await runAllow(["--root", root], deps());
-      expect(output()).toContain("run the program ./run-me");
+      expect(output()).toContain(`run the program ${path.join(root, "run-me")}`);
       expect(confirm).toHaveBeenCalledOnce();
       expect(settingsAllowed(loadConfig({ root }), home)).toBe(true);
       await runAllow(["--root", root], deps());

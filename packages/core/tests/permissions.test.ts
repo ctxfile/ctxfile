@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilities } from "../src/capabilities.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { createSessionConnectors } from "../src/connectors/sessions/index.js";
@@ -13,6 +13,7 @@ import {
   settingsAllowed,
   settingsRequest,
 } from "../src/permissions.js";
+import { createRuntime } from "../src/runtime.js";
 
 describe("what a project may do beyond reading itself", () => {
   let home: string;
@@ -83,7 +84,7 @@ describe("what a project may do beyond reading itself", () => {
     it("says in full what the project asks for", () => {
       expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: "/tmp" } }))?.asks).toEqual([
         "send this project's content, with the key in MY_KEY, to https://models.example/v1",
-        "run the program ./run-me",
+        `run the program ${path.join(root, "run-me")}`,
         "use the speech model m.bin",
         `read audio files in ${path.resolve("/tmp")}`,
       ]);
@@ -91,6 +92,29 @@ describe("what a project may do beyond reading itself", () => {
         "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
         "send this project's content, with the key in OPENROUTER_API_KEY, to https://openrouter.ai/api/v1",
       ]);
+    });
+
+    it("asks before a summary is written by a model on another computer", async () => {
+      const elsewhere = { ollama: { summarize: true, model: "m", baseUrl: "http://models.example:11434" } };
+      expect(settingsRequest(project({ ollama: { ...elsewhere.ollama, summarize: false } }))).toBeNull();
+      expect(settingsRequest(project({ ollama: { summarize: true, model: "m" } }))).toBeNull();
+      const config = project(elsewhere);
+      expect(settingsRequest(config)?.asks).toEqual(["send this project's content to http://models.example:11434"]);
+
+      const asked = vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
+        Promise.resolve(Response.json(String(url).endsWith("/api/tags") ? { models: [{ name: "m" }] } : { response: "A summary." }))
+      );
+      try {
+        const runtime = createRuntime(config, { cache: null, connectors: [], homedir: home });
+        const before = await runtime.service.rebuild();
+        expect(before.sessionSummary).toBeNull();
+        expect(before.meta.connectors.find(({ name }) => name === "ollama")).toMatchObject({ status: "error", error: expect.stringContaining("ctxfile allow") as unknown });
+        expect(asked).not.toHaveBeenCalled();
+        allowSettings(config, settingsRequest(config)!.hash, home);
+        expect((await runtime.service.rebuild()).sessionSummary).toBe("A summary.");
+      } finally {
+        asked.mockRestore();
+      }
     });
 
     it.each(["http://127.0.0.1.example.com/v1", "http://localhost@example.com/v1", "nonsense"])("doesn't take %s for this computer", (baseUrl) => {
