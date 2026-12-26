@@ -74,7 +74,7 @@ struct VoiceView: View {
             }
             Menu {
                 ForEach(model.surroundings.folders, id: \.self) { folder in
-                    Button(URL(filePath: folder).lastPathComponent) { model.root = folder }
+                    Button(URL(filePath: folder).lastPathComponent) { model.work(in: folder) }
                 }
                 if !model.surroundings.folders.isEmpty { Divider() }
                 Button("Choose folder…") { model.project(openWorkspace: false) }

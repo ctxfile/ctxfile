@@ -354,7 +354,7 @@ struct Connection: Codable {
             mode = preferredMode
             draft = pending
         }
-        self.root = path
+        work(in: path)
         persist()
         if openWorkspace || newThread { screen = .workspace }
     }

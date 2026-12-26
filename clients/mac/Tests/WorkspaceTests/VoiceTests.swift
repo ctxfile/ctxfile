@@ -722,6 +722,37 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     #expect(workspace.active.pending.map(\.text) == ["Name it", "Glow"])
 }
 
+@Test @MainActor func choosingTheOpenProjectBringsTheVoiceBackToIt() throws {
+    let kit = try Kit()
+    let workspace = WorkspaceModel(voice: kit.model)
+    kit.model.surroundings = { workspace.surroundings }
+    workspace.root = "/tmp/first"
+    try kit.open()
+    kit.model.refresh()
+    #expect(kit.connection.configurations.count == 1)
+    // The station follows a project only when it changes, and by voice it may be using another one.
+    workspace.work(in: "/tmp/first")
+    let roots = kit.connection.configurations.map { $0.contains(#""root":"/tmp/first""#) }
+    #expect(roots == [true, false, true])
+    #expect(kit.connection.configurations.allSatisfy { $0.contains(workspace.active.id.uuidString) })
+    kit.model.refresh()
+    #expect(kit.connection.configurations.count == 3)
+    workspace.work(in: "/tmp/second")
+    #expect(workspace.root == "/tmp/second")
+}
+
+@Test @MainActor func theStationNeverGetsMoreThanItAccepts() {
+    let workspace = WorkspaceModel()
+    workspace.recent = (0..<250).map { Conversation(root: "/tmp/\($0)") }
+    workspace.active = Conversation(messages: [Message(author: nil, text: String(repeating: "ü", count: 120_000), pinned: true)], root: "/tmp/249")
+    let folders = workspace.surroundings.folders
+    // One folder or character more, and it would refuse everything sent along, even a permission that was taken away.
+    #expect(folders.count == 200 && Set(folders).count == 200)
+    #expect(folders.contains("/tmp/249") && folders.contains("/tmp/0") && !folders.contains("/tmp/240"))
+    #expect(workspace.surroundings.reference.utf16.count <= 100_000)
+    #expect(workspace.surroundings.reference.contains("ü"))
+}
+
 @Test @MainActor func aRestartedStationDoesNotInheritHiddenResults() async throws {
     let kit = try Kit()
     try kit.open()
