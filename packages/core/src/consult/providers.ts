@@ -1,5 +1,6 @@
-import type { ResolvedConfig } from "../config.js";
+import type { ConsultProviderSpec, ResolvedConfig } from "../config.js";
 import type { FetchLike } from "../connectors/notion.js";
+import { providerTarget } from "../permissions.js";
 
 export interface Provider {
   name: string;
@@ -131,33 +132,47 @@ export function ollamaProvider(
   };
 }
 
-export function providersFromConfig(config: ResolvedConfig, env: NodeJS.ProcessEnv = process.env): Provider[] {
-  const providers: Provider[] = [];
-  for (const spec of config.consult.providers) {
-    switch (spec.type) {
-      case "anthropic": {
-        const apiKey = env[spec.apiKeyEnv ?? "ANTHROPIC_API_KEY"];
-        if (apiKey) providers.push(anthropicProvider(apiKey, spec.model));
-        break;
-      }
-      case "openai-compatible": {
-        if (!spec.baseUrl || !spec.model) break;
-        providers.push(openAICompatProvider(spec.baseUrl, spec.apiKeyEnv ? (env[spec.apiKeyEnv] ?? null) : null, spec.model));
-        break;
-      }
-      case "openrouter": {
-        // One key, hundreds of models: OpenRouter speaks the OpenAI chat
-        // contract, so only the model slug and the key env are required.
-        if (!spec.model) break;
-        const apiKey = env[spec.apiKeyEnv ?? "OPENROUTER_API_KEY"];
-        if (!apiKey) break;
-        providers.push(openAICompatProvider(spec.baseUrl ?? "https://openrouter.ai/api/v1", apiKey, spec.model));
-        break;
-      }
-      case "ollama":
-        providers.push(ollamaProvider(spec.baseUrl ?? config.ollama.baseUrl, spec.model ?? "qwen3:4b"));
-        break;
+/** The provider a setting describes, or null while its model, address or key is missing. */
+export function providerFrom(spec: ConsultProviderSpec, config: ResolvedConfig, env: NodeJS.ProcessEnv = process.env): Provider | null {
+  switch (spec.type) {
+    case "anthropic": {
+      const apiKey = env[spec.apiKeyEnv ?? "ANTHROPIC_API_KEY"];
+      return apiKey ? anthropicProvider(apiKey, spec.model) : null;
     }
+    case "openai-compatible":
+      if (!spec.baseUrl || !spec.model) return null;
+      return openAICompatProvider(spec.baseUrl, spec.apiKeyEnv ? (env[spec.apiKeyEnv] ?? null) : null, spec.model);
+    case "openrouter": {
+      // One key, hundreds of models: OpenRouter speaks the OpenAI chat
+      // contract, so only the model slug and the key env are required.
+      const apiKey = env[spec.apiKeyEnv ?? "OPENROUTER_API_KEY"];
+      if (!spec.model || !apiKey) return null;
+      return openAICompatProvider(spec.baseUrl ?? "https://openrouter.ai/api/v1", apiKey, spec.model);
+    }
+    case "ollama":
+      return ollamaProvider(spec.baseUrl ?? config.ollama.baseUrl, spec.model ?? "qwen3:4b");
   }
-  return providers;
+}
+
+/** Answers are kept and shown by the provider's name, so no two may share one:
+    the address tells them apart, and a number does where that is the same too. */
+function withOwnNames(found: { provider: Provider; url: string }[]): Provider[] {
+  const taken = new Set<string>();
+  return found.map(({ provider, url }) => {
+    const shared = found.filter((other) => other.provider.name === provider.name).length > 1;
+    const own = shared && URL.canParse(url) ? `${provider.name} (${new URL(url).host})` : provider.name;
+    let name = own;
+    for (let n = 2; taken.has(name); n += 1) name = `${own} #${n}`;
+    taken.add(name);
+    return { ...provider, name };
+  });
+}
+
+export function providersFromConfig(config: ResolvedConfig, env: NodeJS.ProcessEnv = process.env): Provider[] {
+  return withOwnNames(
+    config.consult.providers.flatMap((spec) => {
+      const provider = providerFrom(spec, config, env);
+      return provider ? [{ provider, url: providerTarget(spec, config).url }] : [];
+    })
+  );
 }

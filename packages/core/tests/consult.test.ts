@@ -145,6 +145,36 @@ describe("providersFromConfig", () => {
     expect(providers).toHaveLength(0);
   });
 
+  it("tells the same model at two addresses apart, and at one address by a number", () => {
+    const model = "llama";
+    const names = (specs: ResolvedConfig["consult"]["providers"]) => providersFromConfig(configWith(specs), { ONE: "1", TWO: "2" }).map((p) => p.name);
+    expect(
+      names([
+        { type: "openai-compatible", model, baseUrl: "http://user:secret@localhost:1234/v1" },
+        { type: "openai-compatible", model, baseUrl: "https://models.example/v1", apiKeyEnv: "ONE" },
+        { type: "openai-compatible", model, baseUrl: "https://models.example/v1", apiKeyEnv: "TWO" },
+        { type: "ollama", model },
+      ])
+    ).toEqual(["openai-compat/llama (localhost:1234)", "openai-compat/llama (models.example)", "openai-compat/llama (models.example) #2", "ollama/llama"]);
+    expect(names([{ type: "openai-compatible", model, baseUrl: "http://localhost:1234/v1" }])).toEqual(["openai-compat/llama"]);
+  });
+
+  it("keeps the answers of two such models apart", async () => {
+    const providers = providersFromConfig(
+      configWith([
+        { type: "ollama", model: "m", baseUrl: "http://localhost:1" },
+        { type: "ollama", model: "m", baseUrl: "http://localhost:2" },
+      ])
+    ).map((provider, index): Provider => ({ ...provider, ask: () => Promise.resolve(`answer ${index}`) }));
+    const heard = new Map<string, string | null>();
+    const { diff } = await consult(providers, "ctx", "q", { onAnswer: ({ provider, answer }) => heard.set(provider, answer) });
+    expect([...heard]).toEqual([
+      ["ollama/m (localhost:1)", "answer 0"],
+      ["ollama/m (localhost:2)", "answer 1"],
+    ]);
+    expect(diff).toContain("ollama/m (localhost:1) vs ollama/m (localhost:2)");
+  });
+
   it("openrouter sends the request to openrouter.ai with bearer auth", async () => {
     let seen: { url: string; headers: Headers } | null = null;
     const provider = openAICompatProvider("https://openrouter.ai/api/v1", "or-key", "anthropic/claude-sonnet-5", async (url, init) => {

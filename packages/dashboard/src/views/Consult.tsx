@@ -149,8 +149,8 @@ export function Consult({ capability, settings, providers, onSettingsAllowed, on
         </div>
         {providers.length > 0 && (
           <div className="header-actions provider-chips">
-            {providers.map((p) => (
-              <span key={`${p.type}-${p.model ?? ""}`} className="chip mono">
+            {providers.map((p, index) => (
+              <span key={index} className="chip mono">
                 <Icon name={sourceIcon(p.type)} size={12} />
                 {p.type}
                 {p.model !== null ? <span className="chip-dim"> · {p.model}</span> : ""}

@@ -76,6 +76,20 @@ describe("Consult", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
   });
 
+  it("lists the same model at two addresses twice, each with its own answer", async () => {
+    const problems = vi.spyOn(console, "error").mockImplementation(() => {});
+    show({ providers: [{ type: "ollama", model: "llama" }, { type: "ollama", model: "llama" }] });
+    expect(screen.getAllByText("· llama")).toHaveLength(2);
+    expect(problems).not.toHaveBeenCalled();
+    ask();
+    send("provider:start", { provider: "ollama/llama (localhost:1)" });
+    send("provider:start", { provider: "ollama/llama (localhost:2)" });
+    send("provider:answer", { provider: "ollama/llama (localhost:1)", answer: "Yes.", error: null });
+    send("provider:answer", { provider: "ollama/llama (localhost:2)", answer: "No.", error: null });
+    expect(await screen.findByText("Yes.")).toBeInTheDocument();
+    expect(await screen.findByText("No.")).toBeInTheDocument();
+  });
+
   it("stops asking on request", async () => {
     show();
     ask();
