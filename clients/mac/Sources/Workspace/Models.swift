@@ -116,12 +116,13 @@ struct Conversation: Identifiable, Codable, Sendable {
 }
 
 enum WorkspaceFailure: String, Error, Sendable {
-    case sync, github, branch, publish, session, sessionInUse
+    case sync, paused, github, branch, publish, session, sessionInUse
     case missing, signIn, client, plan, timeout, blocked
     case file, limit, update, microphone, provider, credential, folder, invalid, offline, helper, keychain, connection, history, historyInUse, cancelled
     var message: String {
         switch self {
         case .sync: "Couldn’t update shared memory. Check the project and retry in Memory Center."
+        case .paused: "ctxfile is paused, so this answer stays in this chat only. Resume ctxfile, then turn saving to the MCP thread on again."
         case .sessionInUse: "This chat is already open in Claude or Terminal. Continue there. Sync stays connected."
         case .session: "Couldn’t access the linked chat. Check the desktop app and client version, then retry."
         case .branch:

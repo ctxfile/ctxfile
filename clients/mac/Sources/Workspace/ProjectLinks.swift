@@ -101,6 +101,7 @@ extension WorkspaceModel {
             guard reply.thread == thread else { throw WorkspaceFailure.folder }
         } catch {
             shareReplies = false
+            if error as? WorkspaceFailure == .paused { return report(error) }
             notice =
                 "Your answer is in this chat. Couldn’t confirm the MCP copy. Review the shared thread before enabling saves again."
         }

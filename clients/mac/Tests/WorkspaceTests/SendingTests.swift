@@ -58,6 +58,16 @@ private actor Sent {
     #expect(other.active.messages.last?.work?.model == "gemini-large")
 }
 
+@Test @MainActor func aPauseIsNotReportedAsAFailedSave() async {
+    let model = WorkspaceModel()
+    model.root = "/project"
+    model.active.links = ProjectLinks(thread: CoreThread(id: 4, title: "Plan"))
+    model.shareReplies = true
+    let answer = Message(author: .gemini, text: "Answer")
+    await model.saveTurn(question: "Question", answer: answer) { _ in throw WorkspaceFailure(rawValue: "paused") ?? .helper }
+    #expect(!model.shareReplies && model.notice == WorkspaceFailure.paused.message)
+}
+
 @Test @MainActor func aKeyThatCannotBeReadOnlyFailsItsOwnAgent() async {
     let sent = Sent()
     let model = WorkspaceModel()

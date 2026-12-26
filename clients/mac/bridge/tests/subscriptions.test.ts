@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { profile } from "../clients.js";
@@ -294,6 +294,42 @@ it("reports the model that really answered when the service switched it", async 
   );
   expect(await perform(message("chatgpt"), services)).toEqual({ text: "Hi", model: { id: "gpt-old", name: "GPT Old" } });
 });
+
+it.each(["status", "models"])("never asks the provider once it was stopped while checking its %s", async (check) => {
+  program(
+    "codex",
+    `
+    const fs = require('node:fs');
+    const mark = (name) => fs.writeFileSync(process.env.HOME + '/' + name, '');
+    if (process.argv.includes('${check}')) { mark('checking'); return void setInterval(() => {}, 1000); }
+    if (process.argv.includes('status')) { console.error('Logged in using ChatGPT'); process.exit(0); }
+    if (process.argv.includes('models')) process.exit(3);
+    mark('asked');
+    console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Hi'}}));
+    console.log(JSON.stringify({type:'turn.completed'}));
+    `,
+  );
+  const checking = () => vi.waitFor(() => expect(existsSync(join(home, "checking"))).toBe(true), { timeout: 10_000 });
+  // The app stops its helper with a signal. The test's own runner must not hear it.
+  const others = new Set(process.listeners("SIGTERM"));
+  const answer = perform(message("chatgpt"), services);
+  await checking();
+  for (const listener of process.listeners("SIGTERM")) if (!others.has(listener)) listener("SIGTERM");
+  expect(await answer).toEqual({ error: "client" });
+  expect(existsSync(join(home, "asked"))).toBe(false);
+  expect(process.listeners("SIGTERM").filter((listener) => !others.has(listener))).toEqual([]);
+
+  // A running station stops one turn of several, at once and not only when the check gives up by itself.
+  rmSync(join(home, "checking"));
+  const stopped = new AbortController();
+  const spoken = perform(message("chatgpt"), { ...services, signal: stopped.signal });
+  await checking();
+  const before = Date.now();
+  stopped.abort();
+  expect(await spoken).toEqual({ error: "client" });
+  expect(Date.now() - before).toBeLessThan(3_000);
+  expect(existsSync(join(home, "asked"))).toBe(false);
+}, 30_000);
 
 it("still answers when an app can't list its models, except where the default could be another company's", async () => {
   const listless = "if (process.argv.includes('models')) process.exit(3);";

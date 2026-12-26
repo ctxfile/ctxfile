@@ -12,7 +12,7 @@ import {
   type FetchLike,
 } from "ctxfile";
 import { z } from "zod";
-import { IngestStore, ingestInputSchema, renderThreadResume } from "ctxfile";
+import { IngestStore, ingestInputSchema, readBehaviorState, renderThreadResume } from "ctxfile";
 
 import type { AgentModel, MemoryMap } from "../shared/voice.js";
 import { accounts, codingCommand, loginCommand, subscription, type ClientFailure } from "./clients.js";
@@ -33,7 +33,7 @@ import { memoryMap } from "./map.js";
 export interface DesktopServices {
   clientHome?: string;
   cacheDir?: string;
-  /** Stops a subscription turn. One-shot bridge runs are stopped by ending the process instead. */
+  /** Stops a subscription turn. Without it, the signal that ends the process does. */
   signal?: AbortSignal;
   request: FetchLike;
 }
@@ -54,6 +54,7 @@ interface Result extends SessionResult, UnifiedResult, CloudResult {
   error?:
     | ClientFailure
     | "sync"
+    | "paused"
     | "session"
     | "sessionInUse"
     | "github"
@@ -276,6 +277,18 @@ function project(input: ProjectRequest, directory: string): Result {
   }
 }
 
+/** A turn runs several programs. A stop has to hold between them too, or the next one would still ask the provider. */
+async function untilStopped<T>(turn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stopped = new AbortController();
+  const stop = () => stopped.abort();
+  process.once("SIGTERM", stop);
+  try {
+    return await turn(stopped.signal);
+  } finally {
+    process.removeListener("SIGTERM", stop);
+  }
+}
+
 export async function perform(raw: unknown, services: DesktopServices): Promise<Result> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return { error: "invalid" };
@@ -389,13 +402,9 @@ export async function perform(raw: unknown, services: DesktopServices): Promise<
       "Current user request:",
       clean(input.text),
     ].join("\n\n");
-    const answer = await subscription({
-      agent: input.agent,
-      prompt,
-      model: input.model,
-      home: services.clientHome,
-      signal: services.signal,
-    });
+    const turn = (signal: AbortSignal) =>
+      subscription({ agent: input.agent, prompt, model: input.model, home: services.clientHome, signal });
+    const answer = await (services.signal ? turn(services.signal) : untilStopped(turn));
     return "text" in answer ? { ...answer, text: clean(answer.text).slice(0, 60000) } : answer;
   }
   if (input.action === "sanitize") return { text: clean(input.text) };
@@ -403,7 +412,10 @@ export async function perform(raw: unknown, services: DesktopServices): Promise<
   try {
     if (input.action === "file") return { text: filePreview(input.root, input.path) };
     if (input.action === "snapshot") return { text: await preview(input.root) };
-    return project(input, services.cacheDir ?? join(homedir(), ".ctxfile"));
+    const cache = services.cacheDir ?? join(homedir(), ".ctxfile");
+    // Only what saves by itself rests during a pause. Sharing by hand still works.
+    if (input.action === "append" && readBehaviorState(cache).paused) return { error: "paused" };
+    return project(input, cache);
   } catch {
     return { error: "folder" };
   }
