@@ -4,7 +4,7 @@ import { clean } from "../protection.js";
 import type { Direction, Driver, Element, Key, View, Window } from "./driver.js";
 import { address, carries, isSaid, isTrick, typedAddress } from "./addresses.js";
 import { opensFreely, reachOf, type Reach } from "./apps.js";
-import { isField, isLookup, isSecretField, meaning, weight, written } from "./rules.js";
+import { heldBy, isAddressBar, isChoice, isField, isLookup, isMenu, isSecretField, meaning, weight, written } from "./rules.js";
 
 /** A refusal the agent can read. */
 export class Refused extends Error {}
@@ -52,6 +52,8 @@ interface Field {
   title: string;
   /** All of what was typed, when the user agreed to exactly that. */
   agreed?: string;
+  /** How much of the text was there at the user's last yes. What came after it has to be theirs as a whole. */
+  allowed?: number;
   /** The title the window had when something was pressed that may have sent it. */
   sent?: string;
 }
@@ -63,6 +65,7 @@ interface Content {
 }
 /** Counters of new messages and the mark for unsaved changes come and go. Any other new title is another page, chat or document. */
 const steady = (title: string) => title.replace(/^\s*(?:(?:[•●*]|\(\d{1,4}\+?\))\s*)+/, "").replace(/\s+[—–-]\s+edited$/i, "").trim();
+const within = (label: string) => (label ? " in " + quote(label) : "");
 const inside = ({ app, title }: Window) => " in " + app + (title.trim() && title.trim() !== app ? ", in the window " + quote(title) : "");
 const named = ({ label }: Element) => (label ? quote(label) : "a button without a name");
 /** Everything a press may send, for the question. */
@@ -274,10 +277,11 @@ export class Desk {
    * What goes beyond the user's own words, if anything does: an address to open, or text.
    * A page in a browser can read text as it is typed, and so can everyone who shares a document.
    */
-  private beyond({ reach }: Place, text: string): URL | "text" | undefined {
+  private beyond({ window: { reach }, view, element }: Pick<Spot, "window" | "view" | "element">, text: string): URL | "text" | undefined {
     if (reach === "own") return;
     const { task } = this.options;
-    const url = reach === "shared" ? undefined : typedAddress(text);
+    // Anywhere else an address is only text that somebody can read.
+    const url = reach !== "shared" && isAddressBar(element, view.elements) ? typedAddress(text) : undefined;
     if (url) return carries(url, { task, read: this.hasRead }) ? url : undefined;
     return isSaid(text, task) ? undefined : "text";
   }
@@ -295,15 +299,19 @@ export class Desk {
     const all = (last?.text ?? "") + text;
     // It may be added to what is there already, or replace it.
     for (const result of [text, all, (element.value ?? "") + text]) this.refuseTricks(window, result);
-    const over = this.beyond(window, text);
+    const over = this.beyond(spot, text);
+    // Pieces that are the user's own words can still add up to something else.
+    const since = all.slice(last?.allowed ?? 0);
+    const adds = !over && !isSaid(since, this.options.task) && !!this.beyond(spot, since);
+    const where = within(element.label) + inside(window);
     // In many chats a line break already sends.
-    const lines = /[\r\n]/.test(text) && "type several lines" + inside(window) + ", starting with " + whole(text);
-    const what = lines || (over === "text" ? "type " + whole(text) + inside(window) : over && "open " + whole(over.href));
+    const lines = /[\r\n]/.test(text) && "type several lines" + where + ", starting with " + whole(text);
+    const what = lines || (over instanceof URL ? "open " + whole(over.href) : (over || adds) && "type " + whole(text) + where + (adds ? ", which makes " + whole(all) : ""));
     if (what) spot = await this.confirm(what, spot);
     this.options.step("Typing in " + window.app);
     await (await this.hands()).type(spot.window, spot.view, spot.element, text);
     const others = (this.fields.get(id) ?? []).filter((field) => field !== last);
-    this.fields.set(id, [...others, { element, text: all, title: window.title, ...(what && !last ? { agreed: all } : {}) }]);
+    this.fields.set(id, [...others, { element, text: all, title: window.title, allowed: what ? all.length : last?.allowed, ...(what && !last ? { agreed: all } : {}) }]);
     this.focus.set(id, element);
     return "Typed. Look at the window again to check.";
   }
@@ -319,10 +327,10 @@ export class Desk {
     for (const text of [value, field?.text]) this.refuseTricks(window, text);
     const on = isField(element) ? "" : " on " + named(element);
     const all = "press Return" + on + inside(window) + along(this.contents(spot));
-    if (!isLookup(element) || !focused) return this.confirm(all, spot);
+    if (!isLookup(element, spot.view.elements) || !focused) return this.confirm(all, spot);
     if (window.reach === "own") return spot;
     const agreed = field && steady(field.title) === steady(window.title) ? field.agreed?.trim() : undefined;
-    const over = [value, field?.text].flatMap((text) => (text && text.trim() !== agreed ? [this.beyond(window, text)] : [])).find(Boolean);
+    const over = [value, field?.text].flatMap((text) => (text && text.trim() !== agreed ? [this.beyond(spot, text)] : [])).find(Boolean);
     if (over instanceof URL) return this.confirm("open " + whole(over.href), spot);
     return over || value === undefined ? this.confirm(all, spot) : spot;
   }
@@ -344,7 +352,7 @@ export class Desk {
     await (await this.hands()).press(spot?.window ?? window, key, spot);
     if (key !== "delete") this.focus.delete(id);
     // Looking something up leaves the other fields as they are.
-    if (key === "return" && spot) this.sent(spot.window, isLookup(spot.element) ? spot.element : undefined);
+    if (key === "return" && spot) this.sent(spot.window, isLookup(spot.element, spot.view.elements) ? spot.element : undefined);
     return "Pressed. Look at the window again to see what happened.";
   }
   private sent({ id, title }: Place, only?: Element) {

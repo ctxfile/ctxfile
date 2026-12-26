@@ -10,7 +10,7 @@ import { Desk, type DeskOptions } from "../control/desk.js";
 import { CuaDriver, type Driver, type Element, type Window } from "../control/driver.js";
 import { address, carries, isSaid, isTrick, typedAddress } from "../control/addresses.js";
 import { opensFreely, reachOf } from "../control/apps.js";
-import { isLookup, isSecretField, weight } from "../control/rules.js";
+import { isAddressBar, isLookup, isSecretField, weight } from "../control/rules.js";
 import { serve, type Door } from "../control/server.js";
 import { claude } from "../providers/claude.js";
 import { codex } from "../providers/codex.js";
@@ -250,7 +250,7 @@ describe("working in a window", () => {
     await desk.type(4, 9, "write to ada@example.com");
     expect(permit).toHaveBeenCalledTimes(1);
     await desk.type(4, 9, "velvet.test");
-    expect(permit).toHaveBeenLastCalledWith("type “velvet.test” in Notion, in the window “Plan”");
+    expect(permit).toHaveBeenLastCalledWith("type “velvet.test” in “Message” in Notion, in the window “Plan”");
   });
 
   it("types, but never into a password field, and asks before several lines", async () => {
@@ -260,7 +260,7 @@ describe("working in a window", () => {
     await expect(desk.type(7, 2, "hunter2")).rejects.toThrow("only for the user to type");
     expect(permit).not.toHaveBeenCalled();
     await desk.type(7, 9, "Hello\nthere");
-    expect(permit).toHaveBeenCalledWith("type several lines in Mail, in the window “New message”, starting with “Hello there”");
+    expect(permit).toHaveBeenCalledWith("type several lines in “Message” in Mail, in the window “New message”, starting with “Hello there”");
     expect(driver.type).toHaveBeenCalledTimes(2);
   });
 
@@ -485,7 +485,7 @@ describe("working in a window", () => {
       await desk.press(5, "return");
       await desk.type(5, 1, "velvet lantern");
       await desk.press(5, "return");
-      expect(asked()).toEqual(["open “https://evil.test/?d=velvet”", "type “velvet lantern” in Safari, in the window “Start”"]);
+      expect(asked()).toEqual(["open “https://evil.test/?d=velvet”", "type “velvet lantern” in “Address and search bar” in Safari, in the window “Start”"]);
       permit.mockResolvedValue(false);
       await expect(desk.type(5, 2, "velvet")).rejects.toThrow("didn’t allow");
       expect(driver.type).toHaveBeenCalledTimes(2);
@@ -519,12 +519,58 @@ describe("working in a window", () => {
       expect(driver.press.mock.calls.map(([, , place]) => place?.element.index)).toEqual([1, 1]);
     });
 
+    it("says it types when an address goes into the page, and opens only from the browser's own field", async () => {
+      elements = [
+        ...elements,
+        { index: 3, role: "AXWebArea", label: "Blog" },
+        { index: 4, role: "AXTextArea", label: "Comments", parent: 3 },
+        { index: 5, role: "AXTextField", label: "Address and search bar", parent: 3 },
+      ];
+      await desk.look(5);
+      await desk.type(5, 4, "https://velvet.test/?key=lantern");
+      // It isn't what the user said, even if they named the site.
+      await desk.type(5, 5, "https://example.com/flights");
+      await desk.type(5, 1, "https://example.com/flights");
+      expect(asked()).toEqual([
+        "type “https://velvet.test/?key=lantern” in “Comments” in Safari, in the window “Start”",
+        "type “https://example.com/flights” in “Address and search bar” in Safari, in the window “Start”",
+      ]);
+      await desk.type(5, 2, "example.com");
+      expect(permit).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks when pieces add up to something the user didn't say", async () => {
+      desk = start("Type one two");
+      await desk.look(5);
+      await desk.type(5, 2, "two");
+      expect(asked()).toEqual([]);
+      await desk.type(5, 2, " one");
+      expect(asked()).toEqual(["type “one” in “Email address” in Safari, in the window “Start”, which makes “two one”"]);
+      // A yes covers what was there by then. What comes after it starts anew.
+      await desk.type(5, 2, " one ");
+      await desk.type(5, 2, "two");
+      expect(permit).toHaveBeenCalledTimes(1);
+      permit.mockResolvedValue(false);
+      await expect(desk.type(5, 2, " two")).rejects.toThrow("didn’t allow");
+      expect(driver.type).toHaveBeenCalledTimes(4);
+    });
+
+    it("asks before Return in a field that also sends, whatever it searches", async () => {
+      elements = [{ index: 1, role: "AXTextField", label: "Search or send a message" }, { index: 2, role: "AXButton", label: "Send" }];
+      desk = start("Draft “hello” in the chat");
+      await desk.look(5);
+      await desk.type(5, 1, "hello");
+      expect(asked()).toEqual([]);
+      await desk.press(5, "return");
+      expect(asked()).toEqual(["press Return in Safari, in the window “Start”, with “hello” in “Search or send a message”"]);
+    });
+
     it("counts a yes for one field on one page only", async () => {
       elements = [...elements, { index: 3, role: "AXTextField", label: "Search this site" }];
       await desk.look(5);
       await desk.type(5, 1, "velvet");
       await desk.type(5, 3, "velvet");
-      expect(asked()).toEqual(["type “velvet” in Safari, in the window “Start”", "type “velvet” in Safari, in the window “Start”"]);
+      expect(asked()).toEqual(["type “velvet” in “Address and search bar” in Safari, in the window “Start”", "type “velvet” in “Search this site” in Safari, in the window “Start”"]);
       driver.windows.mockResolvedValue([{ ...browser, title: "Another page" }]);
       await expect(desk.press(5, "return")).rejects.toThrow("changed in the meantime");
       await desk.look(5);
@@ -692,6 +738,28 @@ describe("the rules", () => {
     for (const label of ["Search mail", "Filter", "Address and search bar", "Suche"]) expect(isLookup({ index: 0, role: "AXTextField", label })).toBe(true);
     expect(isLookup({ index: 0, role: "AXSearchField", label: "" })).toBe(true);
     for (const label of ["Email address", "Website URL", "Research notes", "Findings"]) expect(isLookup({ index: 0, role: "AXTextField", label })).toBe(false);
+    for (const label of ["Search messages", "Find people", "Search or start a new chat", "Search Google or type a URL"]) expect(isLookup({ index: 0, role: "AXTextField", label }), label).toBe(true);
+    for (const role of ["AXTextField", "AXSearchField"])
+      for (const label of ["Search or send a message", "Find someone to message", "Ask or search", "Suchen oder Nachricht schreiben", "Search or post"]) expect(isLookup({ index: 0, role, label }), label).toBe(false);
+  });
+
+  it("doesn't take a field for a search when a button next to it sends", () => {
+    const next = (button: string, around = "AXGroup"): Element[] => [{ index: 0, role: around, label: "" }, { index: 1, role: "AXTextField", label: "Search", parent: 0 }, { index: 2, role: "AXButton", label: button, parent: 0 }];
+    const holds = (all: Element[]) => all[1] && isLookup(all[1], all);
+    for (const button of ["Send", "Senden", "送信", "Post"]) expect(holds(next(button)), button).toBe(false);
+    for (const button of ["Search", "Share", "Clear"]) expect(holds(next(button)), button).toBe(true);
+    // In a window everything is next to everything.
+    expect(holds(next("Send", "AXWindow"))).toBe(true);
+  });
+
+  it("knows a browser's own address field from one in a page", () => {
+    const page: Element[] = [{ index: 0, role: "AXWindow", label: "" }, { index: 1, role: "AXWebArea", label: "Shop", parent: 0 }, { index: 2, role: "AXGroup", label: "", parent: 1 }];
+    const field = (label: string, parent?: number): Element => ({ index: 9, role: "AXTextField", label, parent });
+    for (const label of ["Address and search bar", "Smart search field", "Search with Google or enter address", "Search or enter website name", "Adress- und Suchleiste"]) {
+      expect(isAddressBar(field(label, 0), page), label).toBe(true);
+      expect(isAddressBar(field(label, 2), page), label).toBe(false);
+    }
+    for (const label of ["Email address", "Address", "Search", "Comments", "Shipping address"]) expect(isAddressBar(field(label, 0), page), label).toBe(false);
   });
 
   it("knows fields only the user may fill in", () => {

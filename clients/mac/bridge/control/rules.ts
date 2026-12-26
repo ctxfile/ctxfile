@@ -77,6 +77,17 @@ function inside(element: Element, all: Element[]): Element[] {
   // Whatever holds something always comes before it.
   return all.filter((item) => item.parent !== undefined && found.has(item.parent) && !!found.add(item.index));
 }
+/** Everything around something, from the inside out. */
+function around(element: Element, all: Element[]): Element[] {
+  const found: Element[] = [];
+  for (let index = element.parent; index !== undefined && !found.some((item) => item.index === index); ) {
+    const item = all.find((other) => other.index === index);
+    if (!item) break;
+    found.push(item);
+    index = item.parent;
+  }
+  return found;
+}
 /** What really gets the press: a picture or text in a button presses the button. */
 function target(element: Element, all: Element[]): Element {
   const seen = new Set<number>();
@@ -94,13 +105,8 @@ const cancels = /^(?:cancel|abbrechen|annuler|cancelar|annulla|annuleren)$/i;
 const leaves = /^(?:cancel|close|back|dismiss|later|not now|abbrechen|schließen|zurück|später|annuler|fermer|retour|plus tard|cancelar|cerrar|volver|ahora no|fechar|voltar|agora não|annulla|chiudi|indietro|non ora|annuleren|sluiten|terug|niet nu)$/i;
 /** The dialog something is in. One that isn't marked as such still has a way to cancel next to everything else. */
 function dialog(element: Element, all: Element[]): Element | undefined {
-  const above = new Set<number>();
-  for (let index = element.parent; index !== undefined && !above.has(index); ) {
-    above.add(index);
-    const item = all.find((other) => other.index === index);
-    if (item && dialogs.has(kind(item))) return item;
-    index = item?.parent;
-  }
+  const marked = around(element, all).find((item) => dialogs.has(kind(item)));
+  if (marked) return marked;
   if (element.parent === undefined || !all.some((item) => item !== element && item.parent === element.parent && pressable.has(kind(item)) && cancels.test(read(item.label)))) return;
   return all.find(({ index }) => index === element.parent);
 }
@@ -144,5 +150,42 @@ export const isField = (element: Element) => fields.has(kind(element));
 export const isSecretField = ({ role, label }: Element) => /secure/i.test(role) || secret.test(read(label));
 
 const lookup = whole("search|filter|find|suche|suchen|recherche|rechercher|buscar|cerca|zoeken|pesquisar");
+/** A field that names one of these passes on what is typed there, even if it searches too. */
+const speaks = whole("message|reply|answer|ask|nachricht|antworten|répondre|mensaje|responder|mensagem|messaggio|rispondi|bericht|antwoorden|meddelande|wiadomość|mesaj");
+const sends = whole("send|post|publish|senden|posten|envoyer|publier|enviar|publicar|invia|pubblica|verzenden|versturen|plaatsen|skicka|gönder|wyślij|отправить|إرسال|שלח");
+const sendsJoined = /送信|投稿|发送|發送|传送|傳送|发布|發布|發佈|보내기|전송|ส่ง/u;
+/** Everything in a window or a page is next to everything else in it. */
+const wide = new Set(["window", "webarea", "application", "scrollarea"]);
+/** Whether a button in the same small group sends what is in the field. */
+function sendsBeside(element: Element, all: Element[]): boolean {
+  const [group] = around(element, all);
+  if (!group || wide.has(kind(group))) return false;
+  return inside(group, all).some((item) => pressable.has(kind(item)) && [sends, sendsJoined].some((words) => words.test(read(item.label))));
+}
 /** Return only looks something up here. Anywhere else it may send. */
-export const isLookup = (element: Element) => /search/i.test(element.role) || lookup.test(read(element.label));
+export function isLookup(element: Element, all: Element[] = []): boolean {
+  const label = read(element.label);
+  if (!/search/i.test(element.role) && !lookup.test(label)) return false;
+  return !weighty.test(label) && !speaks.test(label) && !sendsBeside(element, all);
+}
+
+const bars = [
+  /\baddress and search\b|\bsmart search field\b|\baddress bar\b|\b(?:enter|type)(?: an?| the)? (?:web ?site name|(?:web )?address|url)\b/i,
+  /adress- und such|adressleiste|barre d['’]adresse|adresse et recherche|barra de (?:direcciones|endereços?)|barra degli indirizzi|adresbalk/i,
+];
+/** Whether a browser goes to what is typed here. A page can name its own fields like that, so one inside a page never counts. */
+export function isAddressBar(element: Element, all: Element[]): boolean {
+  return isField(element) && bars.some((name) => name.test(read(element.label))) && !around(element, all).some((item) => kind(item) === "webarea");
+}
+
+const menus = new Set(["popupbutton", "menubutton"]);
+export const isMenu = (element: Element) => menus.has(kind(element));
+const choices = new Set([...menus, "checkbox", "radiobutton", "switch", "toggle", "slider"]);
+/** Something set on a form, such as who may see it or which account it is sent from. */
+export const isChoice = (element: Element) => choices.has(kind(element));
+/** What a field holds. Some keep names as buttons inside, and say nothing or only that something is there. */
+export function heldBy(element: Element, all: Element[]): string | undefined {
+  const { value } = element;
+  if (kind(element) === "combobox" || (value !== undefined && !/^[\s\uFFFC]*\uFFFC[\s\uFFFC]*$/.test(value))) return value;
+  return inside(element, all).flatMap((item) => item.label.trim() || (item.value ?? "").trim() || []).join(", ") || value;
+}
