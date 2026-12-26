@@ -269,7 +269,7 @@ export class Remote {
 
   private hearState(voice: VoiceState) {
     const before = this.talking;
-    if (this.asked && voice.notice && voice.notice !== this.noticed) this.declined = true;
+    if (this.asked && voice.floor !== this.snapshot.id && voice.notice && voice.notice !== this.noticed) this.declined = true;
     // A tap counts for the conversation it starts, not for one the computer starts later. Typing needs no microphone.
     if (this.asked && !before && !voice.provider.typed && Date.now() - this.askedAt > (this.options.answer ?? 5_000)) {
       this.asked = false;

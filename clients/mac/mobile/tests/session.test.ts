@@ -196,6 +196,14 @@ describe("an answer that comes too late", () => {
     expect(computer.commands()).toEqual(["start", "stop"]);
     expect(session.getSnapshot().problem).toBe("late");
   });
+  it("isn’t a refusal because a warning comes with it", async () => {
+    await join();
+    await session.begin();
+    await pass(6_000);
+    computer.talk({ notice: "One of the settings can’t be used." });
+    expect(computer.commands()).toEqual(["start", "stop"]);
+    expect(session.getSnapshot().problem).toBe("late");
+  });
   it("counts for a second tap", async () => {
     await join();
     await session.begin();
