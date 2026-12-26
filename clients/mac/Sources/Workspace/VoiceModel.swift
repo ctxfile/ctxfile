@@ -159,9 +159,6 @@ struct VoiceKeys: Sendable {
     }
     /// Listening for the name right now.
     var waiting: Bool { attentive && running && !live }
-    /// What the station hears of it. A station that knows this Mac listens speaks up by itself when work is done, and
-    /// between conversations that would open a paid one and send the result before anyone called the name.
-    private var maySpeakUp: Bool { attentive && live }
     var muted: Bool { settings.muted || state?.muted == true }
     /// What it is doing, in a word or two.
     var status: String {
@@ -231,7 +228,7 @@ struct VoiceKeys: Sendable {
         value.thread = now.thread
         value.isPrivate = now.isPrivate
         value.phone = settings.phone
-        value.attentive = maySpeakUp
+        value.attentive = attentive
         value.hears = canListen
         guard value != sent else { return }
         sent = value
@@ -290,11 +287,7 @@ struct VoiceKeys: Sendable {
 
     /// The station speaks up and pauses differently when this Mac listens for the name.
     private func adjust() {
-        if var value = sent, value.attentive != maySpeakUp {
-            value.attentive = maySpeakUp
-            sent = value
-            connection?.send(value)
-        }
+        if sent != nil, sent?.attentive != attentive { refresh() }
         tune()
     }
 

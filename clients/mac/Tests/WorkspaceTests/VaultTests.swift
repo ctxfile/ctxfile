@@ -100,7 +100,7 @@ private let binding = VaultBinding(root: "/project", vault: vault)
     let changed = Date(timeIntervalSince1970: 1)
     memory.keep("claude", Data("old".utf8), changed: changed)
     #expect(throws: WorkspaceFailure.keychain) { try memory.remove("claude") { throw WorkspaceFailure.keychain } }
-    #expect(try memory.read("claude", changed: changed) { nil } == Data("old".utf8))
+    #expect(memory.read("claude", changed: changed) { nil } == Data("old".utf8))
     try memory.remove("claude") {}
-    #expect(try memory.read("claude", changed: changed) { nil } == nil)
+    #expect(memory.read("claude", changed: changed) { nil } == nil)
 }

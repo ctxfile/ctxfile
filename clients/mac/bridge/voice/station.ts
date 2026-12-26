@@ -396,10 +396,13 @@ export class Station {
     this.cues = [...this.cues.filter(({ request }) => !request), { tell, read: text + " Is that all right?", request: id }];
   }
 
-  /** Something came up while nobody was talking. The Mac says so if it is allowed to speak up by itself. */
+  /**
+   * Something came up while nobody was talking. The Mac says so if it listens for the name anyway. A paid service would
+   * be sent the news, so that waits until someone calls: the app promises that nothing is sent or billed before.
+   */
   private announce() {
     const { mac } = this;
-    if (!this.attentive || !mac || this.floor || !(this.news.length || this.cues.length) || !this.ready) return;
+    if (this.provider.needsKey || !this.attentive || !mac || this.floor || !(this.news.length || this.cues.length) || !this.ready) return;
     this.start(mac.id);
     this.announcing = true;
   }
@@ -663,7 +666,7 @@ export class Station {
     const limit = (this.options.idleMinutes ?? 5) * 60_000;
     this.timers.idle = setInterval(() => {
       const quiet = Date.now() - Math.max(this.lastActive, this.playedBy);
-      // Calling the name brings the conversation back, and finished work speaks up by itself.
+      // Calling the name brings the conversation back, and finished work is on the screen.
       if (this.attentive && !this.setup && this.floor && this.screens.get(this.floor)?.kind === "mac") {
         if (quiet >= PAUSE) this.sleep("idle");
         return;

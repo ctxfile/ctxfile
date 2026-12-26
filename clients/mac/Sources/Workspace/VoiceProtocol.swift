@@ -236,7 +236,7 @@ struct VoiceConfiguration: Encodable, Equatable, Sendable {
     /// What happens in a private chat stays out of other work.
     var isPrivate = false
     var phone = false
-    /// Whether this Mac listens for the voice's name between conversations. The station may then speak up by itself.
+    /// Whether this Mac listens for the voice’s name between conversations.
     var attentive = false
     /// Whether it could, if the user wanted it to.
     var hears = false

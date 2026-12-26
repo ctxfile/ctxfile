@@ -701,7 +701,8 @@ describe("voice station", () => {
       expect(await listen(true)).toMatchObject({ problem: true });
     });
 
-    it("asks for a yes by itself, shows the request everywhere, and takes the answer from any screen", async () => {
+    it("asks for a yes by itself where that costs nothing, shows the request everywhere, and takes the answer from any screen", async () => {
+      kit.voice.provider.needsKey = false;
       kit.harness.settings = { ...kit.harness.settings, control: true };
       await kit.harness.call("use_computer", '{"agent":"claude","task":"Send the letter"}');
       const answer = kit.runs[0]?.run.permit?.("press “Send” in Mail");
@@ -978,7 +979,29 @@ describe("voice station", () => {
       expect(kit.station.view().phase).toBe("listening");
     });
 
-    it("speaks up when work is done, without sending anything it hears, and then waits again", async () => {
+    it("opens a paid service only when someone wants to talk, and tells the news and questions then", async () => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      await kit.harness.call("ask_agents", '{"agents":["chatgpt"],"task":"Name it","access":"answer"}');
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Send the letter"}');
+      kit.runs[0]?.finish({ text: "Orbit" });
+      void kit.runs[1]?.run.permit?.("press “Send” in Mail");
+      await vi.advanceTimersByTimeAsync(1_000);
+      kit.station.attend(false);
+      kit.station.attend(true);
+      expect(kit.voice.opened).toHaveLength(0);
+      // Both are on the screens meanwhile.
+      expect(kit.station.view()).toMatchObject({ phase: "idle", request: { agent: "claude" }, jobs: expect.arrayContaining([expect.objectContaining({ state: "done", excerpt: "Orbit" })]) });
+      expect(kit.station.view().announcing).toBeUndefined();
+      call();
+      expect(kit.voice.opened).toHaveLength(1);
+      expect(kit.voice.session.cue).toHaveBeenCalledWith(expect.objectContaining({ request: kit.harness.request?.id }));
+      speak("Claude wants to press Send. Is that all right?");
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(kit.voice.session.inform).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ reply: "Orbit" })]);
+    });
+
+    it("speaks up when work is done where that costs nothing, without sending anything it hears, and then waits again", async () => {
+      kit.voice.provider.needsKey = false;
       call();
       await work();
       kit.station.handle("mac", { type: "stop" });
@@ -999,6 +1022,7 @@ describe("voice station", () => {
     });
 
     it("keeps what it has to say until the service is ready to take it", async () => {
+      kit.voice.provider.needsKey = false;
       await work();
       kit.runs[0]?.finish({ text: "Orbit" });
       await vi.advanceTimersByTimeAsync(10);
@@ -1015,6 +1039,7 @@ describe("voice station", () => {
     });
 
     it("listens as soon as the user calls or types during such news", async () => {
+      kit.voice.provider.needsKey = false;
       call();
       await work();
       kit.station.handle("mac", { type: "stop" });
@@ -1030,6 +1055,7 @@ describe("voice station", () => {
     });
 
     it("keeps the news for later when it may not speak up", async () => {
+      kit.voice.provider.needsKey = false;
       call();
       await work();
       kit.station.handle("mac", { type: "stop" });
