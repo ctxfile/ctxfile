@@ -182,7 +182,8 @@ async function importSession(open: OpenVault, session: SessionSyncPayload, threa
 export async function redeemFederatedGrant(options: RedeemOptions): Promise<RedeemResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const doc = readGrant(options.grantB64);
-  const response = await fetchImpl(`${doc.issuer_url.replace(/\/+$/, "")}/v1/federation/redeem`, {
+  const issuerUrl = doc.issuer_url.replace(/\/+$/, "");
+  const response = await fetchImpl(`${issuerUrl}/v1/federation/redeem`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -204,8 +205,8 @@ export async function redeemFederatedGrant(options: RedeemOptions): Promise<Rede
   const open: OpenVault = { db: options.db, vault, dataKey: unwrapDataKey(options.keyring, vault) };
 
   const thread = storedThreadTitle(doc.thread_title);
-  // Many hubs keep the default org name; the vault's id tells them apart.
-  const source = `${doc.issuer_org}/${doc.vault_id}`;
+  // By the address that answered: the names in a grant are whatever its writer chose.
+  const source = `${issuerUrl}/${doc.vault_id}`;
   let imported = 0;
   let skipped = 0;
   for (const raw of payloads as unknown[]) {

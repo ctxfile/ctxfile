@@ -128,6 +128,12 @@ describe("importing a partner's thread", () => {
     // Another vault that calls itself the same organization.
     await imports([theirs("s-1", "Not theirs.", { updated_at: NOW + 120_000 })], { vault_id: "another-vault" });
     expect(await summaries(home)).toEqual(["Launch: Final.", "Launch: Not theirs."]);
+    // Whoever writes a grant can put any names in it, but not answer at the partner's address.
+    await imports([theirs("s-1", "", { updated_at: NOW + 130_000, deleted: true })], { issuer_url: "https://elsewhere.example" });
+    expect(await summaries(home)).toEqual(["Launch: Final.", "Launch: Not theirs."]);
+    // A slash at the end is the same address.
+    await imports([theirs("s-1", "Final, really.", { updated_at: NOW + 140_000 })], { issuer_url: "https://partner.example/" });
+    expect(await summaries(home)).toEqual(["Launch: Final, really.", "Launch: Not theirs."]);
   });
 
   it("keeps what we changed or deleted since, and still takes news that got an id of its own", async () => {
