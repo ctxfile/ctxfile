@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -20,7 +21,7 @@ import {
 } from "ctxfile";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { cloud } from "../cloud.js";
-import { sharedRoot } from "../unified.js";
+import { sharedRoot, unified } from "../unified.js";
 
 const passphrase = "three quiet lanterns by the sea";
 const token = "device";
@@ -96,6 +97,12 @@ async function unlocked() {
   const config = loadVaultConfig(join(home, "studio/vault.json"));
   if (!config) throw new Error("No vault");
   return unlockVault(config, passphrase);
+}
+/** The command line syncs as well, by rules of its own. */
+async function commandLineSync(mac: string) {
+  const { cache, root } = place(mac);
+  const store = new IngestStore(join(cache, "ingest.db"));
+  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), await unlocked()).push().finally(() => store.close());
 }
 /** What someone with the key could read on the relay. */
 async function kept() {
@@ -231,7 +238,14 @@ it("takes a removed message off the other Macs, whatever became of it here, and 
   expect(seen("laptop").sessions).toEqual(["hidden", "kept", "transcribed"]);
   save("studio", "Plan", "transcribed", 2_000, { transcript: "Every single word" });
   mark("studio", "Diary", true);
-  for (const id of ["transcribed", "hidden"]) remove("studio", id);
+  remove("studio", "hidden");
+  // The way the app does it, which promises that this will sync.
+  const { cache, root } = place("studio");
+  const threadID = randomUUID();
+  const { thread, events = [] } = unified({ action: "exchange", root, threadID, discover: true, entries: [] }, cache);
+  const message = events.find(({ text }) => text === "About transcribed");
+  if (!thread || !message) throw new Error("Not in the thread");
+  unified({ action: "forgetTurn", root, thread, eventKey: message.key, text: message.text }, cache);
   await sync("studio");
   await sync("laptop");
   expect(seen("laptop").sessions).toEqual(["kept"]);
@@ -249,11 +263,10 @@ it("doesn't mention what was removed before it was ever shared", async () => {
 
 it("learns nothing about a private thread it has never heard of from what was removed there", async () => {
   save("studio", "Surprise party", "gift", 1_000);
+  await commandLineSync("studio");
   mark("studio", "Surprise party", true);
   remove("studio", "gift");
-  const { cache, root } = place("studio");
-  const store = new IngestStore(join(cache, "ingest.db"));
-  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), await unlocked()).push().finally(() => store.close());
+  await commandLineSync("studio");
   await sync("laptop");
   expect(using("laptop", (open, path) => JSON.stringify(open.exportSyncEntries(path).map(({ payload }) => new TextDecoder().decode(payload))))).not.toMatch(/Surprise|About/);
 });
@@ -288,11 +301,13 @@ it("stops the tasks of a shared thread everywhere, also when it is private by th
   await sync("studio");
   await sync("laptop");
   expect(frozen("laptop", "Plan")).toBe(false);
-  // The command line shares everything. This Mac still doesn't take in a private title that it has never heard.
-  const { cache, root } = place("studio");
-  const store = new IngestStore(join(cache, "ingest.db"));
-  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), await unlocked()).push().finally(() => store.close());
-  expect(await kept()).toContain("Surprise");
+  // A Mac that has never heard of a private thread doesn't learn its name from the freeze.
+  save("studio", "Birthday", "cake", 1_000);
+  await commandLineSync("studio");
+  mark("studio", "Birthday", true);
+  freeze("Birthday", true);
+  await commandLineSync("studio");
+  expect(await kept()).toContain('"kind":"task_freeze","thread":"Birthday"');
   await sync("laptop");
   expect(seen("laptop").threads).toEqual({ Plan: true });
 });

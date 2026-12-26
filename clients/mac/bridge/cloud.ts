@@ -41,14 +41,13 @@ export interface CloudResult {
   applied?: number;
 }
 
-interface Shared {
-  entry: SyncEntry;
+interface Shared extends SyncEntry {
   /** Sent only if the vault already has the record of this name, because it would tell something new otherwise. */
-  after?: string;
+  onlyWith?: string;
 }
 
 /** A removed session: which one it was, and nothing of what was in it. */
-function removal(entry: SyncEntry, session: SessionSyncPayload): SyncEntry {
+function removal(entry: Shared, session: SessionSyncPayload): Shared {
   const rest: SessionSyncPayload = {
     ...session,
     summary: "",
@@ -76,22 +75,22 @@ function publicEntries(entries: SyncEntry[], store: IngestStore, path: string): 
   const hidden = new Set(parsed.flatMap(({ value }) => (value?.kind === "thread" && value.private && !known.has(value.title.toLowerCase()) ? [value.title.toLowerCase()] : [])));
   return parsed.flatMap(({ entry, value }): Shared[] => {
     if (!value) return [];
-    const itself = { entry, after: entry.naturalId };
+    const itself = { ...entry, onlyWith: entry.naturalId };
     // A rule that waits for approval may have been given in a private thread. The store doesn't keep in which.
-    if (value.kind === "memory") return [value.scope === "project" && value.status === "pending" ? itself : { entry }];
-    if (value.kind === "session" && value.deleted) return [{ ...itself, entry: removal(entry, value) }];
+    if (value.kind === "memory") return [value.scope === "project" && value.status === "pending" ? itself : entry];
+    if (value.kind === "session" && value.deleted) return [removal(itself, value)];
     if (value.kind === "session" && value.transcript) return [];
-    if (value.kind === "session" && value.thread_title === null) return [{ entry }];
+    if (value.kind === "session" && value.thread_title === null) return [entry];
     const thread = value.kind === "thread" ? value.title : value.kind === "session" ? value.thread_title : value.thread;
     if (typeof thread !== "string" || hidden.has(thread.toLowerCase())) return [];
-    if (value.kind === "thread") return [value.private ? itself : { entry }];
-    if (!store.threadIsPrivate(path, thread)) return [{ entry }];
-    return value.kind === "task_freeze" ? [{ entry, after: "thread:" + thread.toLowerCase() }] : [];
+    if (value.kind === "thread") return [value.private ? itself : entry];
+    if (!store.threadIsPrivate(path, thread)) return [entry];
+    return value.kind === "task_freeze" ? [{ ...entry, onlyWith: "thread:" + thread.toLowerCase() }] : [];
   });
 }
 
 /** Sends some records only if the vault already has another one, or an earlier version of the same. */
-function discreet(relay: RelayStore, after: ReadonlyMap<string, string>): RelayStore {
+function discreet(relay: RelayStore, onlyWith: ReadonlyMap<string, string>): RelayStore {
   const kept = new Set<string>();
   return {
     async list() {
@@ -101,7 +100,7 @@ function discreet(relay: RelayStore, after: ReadonlyMap<string, string>): RelayS
     },
     get: (id) => relay.get(id),
     async put(id, ...rest) {
-      const needed = after.get(id);
+      const needed = onlyWith.get(id);
       return needed !== undefined && !kept.has(needed) ? false : relay.put(id, ...rest);
     },
   };
@@ -160,27 +159,27 @@ export async function cloud(request: CloudRequest, cache: string): Promise<Cloud
   try {
     await exchangeApprovers(config, store, cache, transport);
     const source = store.syncSource(path);
-    const after = new Map<string, string>();
+    const onlyWith = new Map<string, string>();
     const client = new SyncClient(
       {
         ...source,
         async snapshot() {
           const shared = publicEntries(await source.snapshot(), store, path);
-          after.clear();
-          for (const { entry, after: needed } of shared) {
-            if (needed) after.set(await deriveBlobId(key, entry.naturalId), await deriveBlobId(key, needed));
+          onlyWith.clear();
+          for (const entry of shared) {
+            if (entry.onlyWith) onlyWith.set(await deriveBlobId(key, entry.naturalId), await deriveBlobId(key, entry.onlyWith));
           }
-          return shared.map(({ entry }) => entry);
+          return shared;
         },
         async apply(entries) {
           const isThread = ({ payload }: SyncEntry) => parseSyncPayload(payload)?.kind === "thread";
-          const wanted = () => publicEntries(entries, store, path).map(({ entry }) => entry);
+          const wanted = () => publicEntries(entries, store, path);
           // Threads first: whether one is private here decides about what is in it.
           const threads = await source.apply(wanted().filter(isThread));
           return threads + (await source.apply(wanted().filter((entry) => !isThread(entry))));
         },
       },
-      discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), after),
+      discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), onlyWith),
       key,
     );
     return await client.sync();
