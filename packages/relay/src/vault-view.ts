@@ -179,7 +179,7 @@ export function writeSession(
     is then refused, and the next attempt sees what the device stored. */
 export const WRITE_ATTEMPTS = 3;
 /** The longest session id the ingest schema takes. */
-const MAX_SESSION_ID = 128;
+export const MAX_SESSION_ID = 128;
 
 /** A vault whose data key is in hand, for the time of one request. */
 export interface OpenVault {
@@ -188,7 +188,7 @@ export interface OpenVault {
   dataKey: Uint8Array;
 }
 
-interface StoredSession {
+export interface StoredSession {
   version: number;
   /** Null when the blob cannot be read. */
   payload: SessionSyncPayload | null;
@@ -224,7 +224,7 @@ function mayRevise({ payload }: StoredSession, thread: string | null, threadOnly
 
 /** The id for a session that cannot have the one it came with. Always the same
     for one `owner`, so what comes next under that id finds this session. */
-export async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
+async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
   const mark = (await deriveBlobId(dataKey, `${owner}:${sessionId}`)).slice(0, 12);
   return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
 }

@@ -1,10 +1,21 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createVault, ingestInputSchema, IngestStore, openVaultSync, type SessionSyncPayload, type SyncPayload, type ThreadSyncPayload, type VaultConfig } from "ctxfile";
+import {
+  createVault,
+  deriveBlobId,
+  encryptBlob,
+  ingestInputSchema,
+  IngestStore,
+  openVaultSync,
+  type SessionSyncPayload,
+  type SyncPayload,
+  type ThreadSyncPayload,
+  type VaultConfig,
+} from "ctxfile";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadRelayConfig } from "../src/config.js";
-import { redeemFederatedGrant } from "../src/federation.js";
+import { redeemFederatedGrant, threadForPartner } from "../src/federation.js";
 import { createRelayContext, startRelay, type RelayContext, type RunningRelay } from "../src/http.js";
 import type { FederationGrantDoc } from "../src/org.js";
 import { loadVaultPayloads, loadView, unwrapDataKey, writeSession } from "../src/vault-view.js";
@@ -67,6 +78,28 @@ const saves = (hub: Hub, id: string, thread: string, summary: string, transcript
     harness: "cursor", session_id: id, door: "save_session", summary, key_decisions: [], files_touched: [], open_items: [],
     thread_title: thread, handoff: false, gotchas: [], artifacts: [], transcript,
   });
+
+/** Saves on the computer itself; the relay knows nothing of it before the next sync. */
+const deskSaves = (hub: Hub, id: string, thread: string, summary: string, at: number) =>
+  hub.desk.ingest(root, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "cursor" }, session: { session_id: id, summary, thread } }), at, "save_session");
+const deskSyncs = async (hub: Hub) => (await openVaultSync(hub.vault, PASSPHRASE, hub.desk, root)).sync();
+const deskRemoves = (hub: Hub, id: string, at: number) => expect(hub.desk.remove(root, hub.desk.list(root).find((s) => s.sessionId === id)!.id, at)).toBe(true);
+const deskMarks = (hub: Hub, title: string, isPrivate: boolean, at: number) =>
+  expect(hub.desk.setThreadPrivate(root, hub.desk.listThreads(root).find((t) => t.title === title)!.id, isPrivate, at)).toBe(true);
+const onDesk = (hub: Hub) => hub.desk.list(root).map((s) => `${s.threadTitle}: ${s.summary}`).sort();
+
+/** Allows another organization to fetch a thread. */
+async function issue(from: Hub, to: Hub, title: string): Promise<string> {
+  from.ctx.db.trustOrg(to.ctx.org.orgId, to.ctx.org.publicKeyPem);
+  const response = await fetch(`${from.relay.publicUrl}/v1/federation/grants`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${from.vault.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ thread: title, audience_org: to.ctx.org.orgId }),
+  });
+  return ((await response.json()) as { grant_b64: string }).grant_b64;
+}
+const redeem = (hub: Hub, grantB64: string, fetchImpl?: typeof fetch) =>
+  redeemFederatedGrant({ db: hub.ctx.db, keyring: hub.ctx.keyring, org: hub.ctx.org, grantB64, targetVaultId: hub.vault.vaultId, fetchImpl });
 
 const NOW = Date.now();
 const theirs = (id: string, summary: string, more: Partial<SessionSyncPayload> = {}): SessionSyncPayload => ({
@@ -138,10 +171,11 @@ describe("importing a partner's thread", () => {
 
   it("keeps what we changed or deleted since, and still takes news that got an id of its own", async () => {
     await imports([theirs("edited", "Draft."), theirs("gone", "To be deleted here.")]);
-    await (await openVaultSync(home.vault, PASSPHRASE, home.desk, root)).sync();
-    home.desk.ingest(root, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "cursor" }, session: { session_id: "edited", summary: "Our notes on it.", thread: "Launch" } }), NOW + 70_000);
-    home.desk.remove(root, home.desk.list(root).find((s) => s.sessionId === "gone")!.id, NOW + 70_000);
-    await (await openVaultSync(home.vault, PASSPHRASE, home.desk, root)).sync();
+    await deskSyncs(home);
+    const here = (id: string) => home.desk.list(root).find((s) => s.sessionId.startsWith(`${id}~`))!.sessionId;
+    deskSaves(home, here("edited"), "Launch", "Our notes on it.", NOW + 70_000);
+    deskRemoves(home, here("gone"), NOW + 70_000);
+    await deskSyncs(home);
 
     await imports([theirs("edited", "Second draft.", { updated_at: NOW + 80_000 }), theirs("gone", "Still here.", { updated_at: NOW + 80_000 })]);
     expect(await summaries(home)).toEqual(["Launch: Our notes on it.", "Launch: Second draft."]);
@@ -184,19 +218,20 @@ describe("importing a partner's thread", () => {
   });
 
   it("does not replace what a device stores at that moment", async () => {
-    const getBlob = home.ctx.db.getBlob.bind(home.ctx.db);
-    let landed = false;
-    home.ctx.db.getBlob = (vaultId, id) => {
-      const found = getBlob(vaultId, id);
-      if (!found && !landed) {
-        landed = true;
-        home.ctx.db.putBlob(vaultId, id, { id, version: NOW, deleted: false }, new Uint8Array([1, 2, 3]));
+    const { db } = home.ctx;
+    const putImportedBlob = db.putImportedBlob.bind(db);
+    let landed = "";
+    db.putImportedBlob = (vaultId, meta, ...rest) => {
+      if (!landed) {
+        landed = meta.id;
+        db.putBlob(vaultId, meta.id, { id: meta.id, version: NOW, deleted: false }, new Uint8Array([1, 2, 3]));
       }
-      return found;
+      return putImportedBlob(vaultId, meta, ...rest);
     };
     await imports([theirs("s-1", "Their launch plan.")]);
-    home.ctx.db.getBlob = getBlob;
-    expect(home.ctx.db.listBlobs(home.vault.vaultId).map((b) => b.version).sort()).toEqual([NOW, NOW + 60_000]);
+    db.putImportedBlob = putImportedBlob;
+    expect(db.getBlob(home.vault.vaultId, landed)?.data).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await summaries(home)).toEqual(["Launch: Their launch plan."]);
   });
 
   it("says plainly that something is not a grant", async () => {
@@ -208,19 +243,178 @@ describe("importing a partner's thread", () => {
   });
 });
 
-describe("two hubs", () => {
-  async function issue(from: Hub, to: Hub, title: string): Promise<string> {
-    from.ctx.db.trustOrg(to.ctx.org.orgId, to.ctx.org.publicKeyPem);
-    const response = await fetch(`${from.relay.publicUrl}/v1/federation/grants`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${from.vault.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ thread: title, audience_org: to.ctx.org.orgId }),
-    });
-    return ((await response.json()) as { grant_b64: string }).grant_b64;
-  }
-  const redeem = (hub: Hub, grantB64: string, fetchImpl?: typeof fetch) =>
-    redeemFederatedGrant({ db: hub.ctx.db, keyring: hub.ctx.keyring, org: hub.ctx.org, grantB64, targetVaultId: hub.vault.vaultId, fetchImpl });
+describe("a session here that has the same id as one of a partner's", () => {
+  it("stays on the computer it is on, whether its thread is private or it was just never synced", async () => {
+    deskSaves(home, "s-1", "Diary", "My private words.", NOW - 60_000);
+    deskSaves(home, "s-2", "Work", "My unsynced words.", NOW - 60_000);
+    deskMarks(home, "Diary", true, NOW - 50_000);
+    await imports([theirs("s-1", "Their first text."), theirs("s-2", "Their second text.")]);
+    await deskSyncs(home);
+    expect(onDesk(home)).toEqual(["Diary: My private words.", "Launch: Their first text.", "Launch: Their second text.", "Work: My unsynced words."]);
+    expect(await summaries(home)).toEqual(["Launch: Their first text.", "Launch: Their second text.", "Work: My unsynced words."]);
+  });
 
+  it("does not keep theirs out, as long as nobody was ever given a thread from here", async () => {
+    deskSaves(home, "s-1", "Work", "Our later words.", NOW + 70_000);
+    deskSaves(home, "s-2", "Work", "Deleted here.", NOW + 70_000);
+    await deskSyncs(home);
+    deskRemoves(home, "s-2", NOW + 80_000);
+    await deskSyncs(home);
+    await imports([theirs("s-1", "Their first text."), theirs("s-2", "Their second text.")]);
+    expect(await summaries(home)).toEqual(["Launch: Their first text.", "Launch: Their second text.", "Work: Our later words."]);
+  });
+
+  it("is not named as the one that a partner's session continues", async () => {
+    await saves(home, "s-1", "Payroll", "Our own numbers.");
+    await imports([theirs("s-1", "Their start."), theirs("s-2", "Their end.", { continues_from: "s-1" })]);
+    const [start, end] = ["Their start.", "Their end."].map(async (summary) => (await sessions(home)).find((s) => s.summary === summary)!);
+    expect((await end!).continues_from).toBe((await start!).session_id);
+  });
+});
+
+describe("what relays of earlier versions imported under the partner's own id", () => {
+  /** Stores a record as those versions did. */
+  async function storedUnderItsId(record: SessionSyncPayload): Promise<string> {
+    const key = unwrapDataKey(home.ctx.keyring, vaultRow(home));
+    const id = await deriveBlobId(key, `session:${record.harness}:${record.session_id}`);
+    const meta = { id, version: record.updated_at, deleted: false };
+    home.ctx.db.putBlob(home.vault.vaultId, id, meta, await encryptBlob(key, new TextEncoder().encode(JSON.stringify(record)), id));
+    return id;
+  }
+  /** Up to 0.5.0 only the audit log told that there was an import. */
+  const audited = (org = "org-partner") =>
+    home.ctx.db.audit({ vaultId: home.vault.vaultId, actor: `org:${org}`, action: "federation.import", detail: { gid: "g-0", thread: "Launch", imported: 1 } });
+  const later = { updated_at: NOW + 90_000 };
+
+  it("is updated in its place", async () => {
+    await storedUnderItsId(theirs("s-1", "Draft."));
+    audited();
+    expect(await imports([theirs("s-1", "Draft.")])).toMatchObject({ imported: 0 });
+    expect(await imports([theirs("s-1", "Final.", later)])).toMatchObject({ imported: 1 });
+    expect(await imports([theirs("s-1", "Really final.", { updated_at: NOW + 95_000 })])).toMatchObject({ imported: 1 });
+    expect((await sessions(home)).map((s) => `${s.session_id}: ${s.summary}`)).toEqual(["s-1: Really final."]);
+    await imports([theirs("s-1", "", { updated_at: NOW + 99_000, deleted: true })]);
+    expect(await summaries(home)).toEqual([]);
+  });
+
+  it("is left alone once somebody here changed it", async () => {
+    await storedUnderItsId(theirs("s-1", "Draft."));
+    audited();
+    await deskSyncs(home);
+    deskSaves(home, "s-1", "Launch", "Our notes on it.", NOW + 70_000);
+    await deskSyncs(home);
+    expect(await imports([theirs("s-1", "Draft.")])).toMatchObject({ imported: 0 });
+    expect(await summaries(home)).toEqual(["Launch: Our notes on it."]);
+    await imports([theirs("s-1", "Final.", later)]);
+    expect(await summaries(home)).toEqual(["Launch: Final.", "Launch: Our notes on it."]);
+  });
+
+  it("stays deleted once somebody here deleted it", async () => {
+    await storedUnderItsId(theirs("s-1", "Draft."));
+    audited();
+    await deskSyncs(home);
+    deskRemoves(home, "s-1", NOW + 70_000);
+    await deskSyncs(home);
+    await imports([theirs("s-1", "Draft.")]);
+    await imports([theirs("s-1", "Final.", later)]);
+    expect(await summaries(home)).toEqual([]);
+  });
+
+  it("is not mistaken for something a chat app saved here, or that came from others", async () => {
+    await storedUnderItsId(theirs("chat", "Saved by a chat app."));
+    home.ctx.db.audit({ vaultId: home.vault.vaultId, actor: "device-1", action: "mcp.save_session", detail: { session: "chat", thread: "Launch" } });
+    await storedUnderItsId(theirs("other", "From another partner."));
+    audited("org-other");
+    audited();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await storedUnderItsId(theirs("since", "Stored after the last import."));
+    await imports(["chat", "since"].map((id) => theirs(id, "Theirs.", later)));
+    await imports([theirs("other", "Theirs.", later)], { issuer_org: "org-third" });
+    expect((await session(home, "chat"))?.summary).toBe("Saved by a chat app.");
+    expect((await session(home, "since"))?.summary).toBe("Stored after the last import.");
+    expect((await session(home, "other"))?.summary).toBe("From another partner.");
+  });
+});
+
+describe("a session of ours that a partner hands back", () => {
+  const T = NOW - 600_000;
+  let partner: Hub;
+  /** What a partner's hub of an earlier version has: every session under the id it came with. */
+  let earlier: unknown[];
+  beforeEach(async () => {
+    partner = await openHub("org-partner");
+    deskSaves(home, "s-1", "Launch", "Our regretted plan.", T);
+    deskSaves(home, "s-2", "Launch", "Our good plan.", T);
+    deskSaves(home, "o", "Other", "Something else.", T);
+    await deskSyncs(home);
+    await redeem(partner, await issue(home, partner, "Launch"));
+    earlier = threadForPartner(await all(home), "Launch");
+    expect(await summaries(partner)).toEqual(["Launch: Our good plan.", "Launch: Our regretted plan."]);
+  });
+  const handedBack: [string, () => Promise<unknown>][] = [
+    ["", async () => redeem(home, await issue(partner, home, "Launch"))],
+    [" by a hub of an earlier version", () => imports(earlier)],
+  ];
+
+  describe.each(handedBack)("as it was%s", (_by, comesBack) => {
+    const kept = ["Launch: Our good plan.", "Other: Something else."];
+
+    it("stays deleted when it was deleted in its thread", async () => {
+      deskRemoves(home, "s-1", T + 10_000);
+      await deskSyncs(home);
+      await comesBack();
+      expect(await summaries(home)).toEqual(kept);
+    });
+
+    it("stays deleted when it was moved to another thread first", async () => {
+      deskSaves(home, "s-1", "Other", "Our regretted plan.", T + 5_000);
+      deskRemoves(home, "s-1", T + 10_000);
+      await deskSyncs(home);
+      await comesBack();
+      await deskSyncs(home);
+      expect(await summaries(home)).toEqual(kept);
+      expect(onDesk(home)).toEqual(kept);
+    });
+
+    it("stays deleted when that happened while the thread was private", async () => {
+      deskMarks(home, "Launch", true, T + 5_000);
+      deskRemoves(home, "s-1", T + 10_000);
+      await deskSyncs(home);
+      deskMarks(home, "Launch", false, T + 20_000);
+      await deskSyncs(home);
+      await comesBack();
+      await deskSyncs(home);
+      expect(await summaries(home)).toEqual(kept);
+      expect(onDesk(home)).toEqual(kept);
+    });
+
+    it("is not doubled when it only moved to another thread", async () => {
+      deskSaves(home, "s-1", "Other", "Our regretted plan.", T + 5_000);
+      await deskSyncs(home);
+      await comesBack();
+      expect(await summaries(home)).toEqual(["Launch: Our good plan.", "Other: Our regretted plan.", "Other: Something else."]);
+    });
+  });
+
+  it("with their changes is added next to ours, but not when we deleted ours", async () => {
+    deskRemoves(home, "s-1", T + 10_000);
+    await deskSyncs(home);
+    for (const { session_id, summary } of await sessions(partner)) await saves(partner, session_id, "Launch", `${summary} With their notes.`);
+    await redeem(home, await issue(partner, home, "Launch"));
+    expect(await summaries(home)).toEqual(["Launch: Our good plan.", "Launch: Our good plan. With their notes.", "Other: Something else."]);
+  });
+
+  it("is known again when it comes by way of a third hub", async () => {
+    const third = await openHub("org-third");
+    await redeem(third, await issue(partner, third, "Launch"));
+    deskRemoves(home, "s-1", T + 10_000);
+    await deskSyncs(home);
+    expect(await redeem(home, await issue(third, home, "Launch"))).toMatchObject({ imported: 0, skipped: 0 });
+    expect(await summaries(home)).toEqual(["Launch: Our good plan.", "Other: Something else."]);
+  });
+});
+
+describe("two hubs", () => {
   it("pass a thread there and back without doubling it", async () => {
     const partner = await openHub("org-partner");
     await saves(home, "a", "Launch", "Our plan.");

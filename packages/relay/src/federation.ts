@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { deriveBlobId, encryptBlob, type SessionSyncPayload, type SyncPayload, type ThreadSyncPayload } from "ctxfile";
 import { z } from "zod";
 import type { KeyProvider } from "./keyring.js";
@@ -5,13 +6,14 @@ import { signRedemption, type FederationGrantDoc, type OrgIdentity } from "./org
 import type { RelayDb } from "./store.js";
 import {
   inThread,
-  ownSessionId,
+  MAX_SESSION_ID,
   readSession,
   redact,
   storedThreadTitle,
   unwrapDataKey,
   WRITE_ATTEMPTS,
   type OpenVault,
+  type StoredSession,
 } from "./vault-view.js";
 
 /**
@@ -25,6 +27,8 @@ import {
  * compromise must not become yours. So an import only adds to the granted
  * thread and updates what came from the same vault before: the vault's own
  * records, and what was changed or deleted here since, stay as they are.
+ * Imported sessions get an id of their own, because a session with the same id
+ * can also be on a computer that has not synced it, or keeps it private.
  */
 
 export interface RedeemOptions {
@@ -119,7 +123,55 @@ function readGrant(grantB64: string): Pick<FederationGrantDoc, "gid" | "issuer_o
   }
 }
 
+// ---- the ids of imported sessions -------------------------------------------------
+
+const MARKED_ID = /^(.+)~[0-9a-f]{12}$/s;
+
+/** The id a session of another vault gets here. Any vault can work it out, so
+    each knows its own sessions when a partner hands them back. */
+function importedId(vaultId: string, sessionId: string): string {
+  const mark = createHash("sha256").update(JSON.stringify([vaultId, sessionId])).digest("hex").slice(0, 12);
+  return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
+}
+
+/** Under which other ids this vault may already have a session: without the
+    marks of the vaults it came by, down to the id it has here. */
+function earlierIds(vaultId: string, sessionId: string): string[] {
+  const ids: string[] = [];
+  let id = sessionId;
+  for (;;) {
+    const before = MARKED_ID.exec(id)?.[1];
+    if (before === undefined) return ids;
+    // An id with a mark means the same session everywhere, a plain one only in the vault that chose it.
+    if (MARKED_ID.test(before) || importedId(vaultId, before) === id) ids.push(before);
+    id = before;
+  }
+}
+
 // ---- storing it -----------------------------------------------------------------
+
+/** Where records come from, and what this vault had to do with that partner so far. */
+interface Partner {
+  source: string;
+  vaultId: string;
+  thread: string;
+  /** When a relay up to 0.5.0 last imported this thread from there. It stored
+      sessions under the ids they came with and noted that in the audit log only. */
+  importedUntil: number | null;
+  /** Whether sessions of this vault were ever given to a partner, who can hand them back. */
+  gaveThreads: boolean;
+}
+
+function partnerOf({ db, vault }: OpenVault, source: string, doc: { issuer_org: string; vault_id: string }, thread: string): Partner {
+  const until = db.unrecordedImports(vault.id, doc.issuer_org).filter((i) => inThread(storedThreadTitle(i.thread), thread));
+  return {
+    source,
+    vaultId: doc.vault_id,
+    thread,
+    importedUntil: until.length > 0 ? Math.max(...until.map((i) => i.ts)) : null,
+    gaveThreads: db.listFederationGrants(vault.id).length > 0,
+  };
+}
 
 async function storeRecord(open: OpenVault, blobId: string, record: ThreadRecord, expected: number | null, source: string) {
   const version = record.kind === "thread" ? record.last_active : record.updated_at;
@@ -145,35 +197,61 @@ interface ImportPlace {
   expected: number | null;
 }
 
+/** What was imported into a blob, if it came from this partner. */
+function importedFrom({ db, vault }: OpenVault, partner: Partner, blobId: string, sessionId: string, stored: StoredSession): { version: number } | null {
+  const before = db.importOf(vault.id, blobId);
+  if (before) return before.source === partner.source ? before : null;
+  const untouched =
+    partner.importedUntil !== null &&
+    inThread(stored.payload?.thread_title, partner.thread) &&
+    db.untouchedSince(vault.id, blobId, sessionId, partner.importedUntil);
+  return untouched ? { version: stored.version } : null;
+}
+
 /** Where a partner's session goes: over the copy this vault got from there, or
-    to an id that is free. Null when there is nothing to add. */
-async function placeImport(open: OpenVault, session: SessionSyncPayload, thread: string, source: string): Promise<ImportPlace | null> {
-  const { db, vault, dataKey } = open;
-  let sessionId = session.session_id;
+    to a new one. Null when there is nothing to add. */
+async function placeImport(open: OpenVault, session: SessionSyncPayload, partner: Partner): Promise<ImportPlace | null> {
+  const blobOf = (id: string) => deriveBlobId(open.dataKey, `session:${session.harness}:${id}`);
+  const isKnown = (stored: StoredSession | null) =>
+    stored !== null && (stored.payload?.deleted === true || stored.version >= session.updated_at);
   // A deletion applies to an imported copy and nothing else.
   let nothingNew = session.deleted;
-  for (;;) {
-    const blobId = await deriveBlobId(dataKey, `session:${session.harness}:${sessionId}`);
+  for (const id of earlierIds(open.vault.id, session.session_id)) {
+    if (isKnown(await readSession(open, await blobOf(id)))) nothingNew = true;
+  }
+  // Without a mark, the same id can be chance. It is not when this vault gave
+  // its sessions away, or got some before imports had marks.
+  const sameByItsId = MARKED_ID.test(session.session_id) || partner.gaveThreads || partner.importedUntil !== null;
+  // Ends at the first free id: every round tries one that was not tried before.
+  for (let sessionId = session.session_id; ; sessionId = importedId(partner.vaultId, sessionId)) {
+    const asItCame = sessionId === session.session_id;
+    const blobId = await blobOf(sessionId);
     const stored = await readSession(open, blobId);
-    if (!stored) return nothingNew ? null : { sessionId, blobId, expected: null };
-    const before = db.importOf(vault.id, blobId);
-    if (before?.source === source) {
-      if (before.version === stored.version) return session.updated_at > stored.version ? { sessionId, blobId, expected: stored.version } : null;
-      // Changed here since. It stays, and only later news from there is added.
-      if (session.updated_at <= before.version || stored.payload?.deleted) nothingNew = true;
-    } else if (stored.version >= session.updated_at && inThread(stored.payload?.thread_title, thread)) {
-      // Our own session coming back, or one imported before imports were remembered.
-      nothingNew = true;
+    if (!stored) {
+      if (asItCame) continue;
+      return nothingNew ? null : { sessionId, blobId, expected: null };
     }
-    sessionId = await ownSessionId(dataKey, sessionId, `session-from:${source}`);
+    const before = importedFrom(open, partner, blobId, sessionId, stored);
+    if (before?.version === stored.version) {
+      return session.updated_at > stored.version ? { sessionId, blobId, expected: stored.version } : null;
+    }
+    // Changed here since. It stays, and only later news from there is added.
+    if (before && (session.updated_at <= before.version || stored.payload?.deleted)) nothingNew = true;
+    if (!before && asItCame && sameByItsId && isKnown(stored)) nothingNew = true;
   }
 }
 
-async function importSession(open: OpenVault, session: SessionSyncPayload, thread: string, source: string): Promise<boolean> {
+/** The session that an imported one continues, by its id here. */
+function continuedId(vaultId: string, partner: Partner, id: string | null): string | null {
+  return id === null ? null : (earlierIds(vaultId, id).at(-1) ?? importedId(partner.vaultId, id));
+}
+
+async function importSession(open: OpenVault, session: SessionSyncPayload, partner: Partner): Promise<boolean> {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
-    const place = await placeImport(open, session, thread, source);
+    const place = await placeImport(open, session, partner);
     if (!place) return false;
-    const result = await storeRecord(open, place.blobId, { ...session, session_id: place.sessionId }, place.expected, source);
+    const record = { ...session, session_id: place.sessionId, continues_from: continuedId(open.vault.id, partner, session.continues_from) };
+    const result = await storeRecord(open, place.blobId, record, place.expected, partner.source);
     if (result !== "conflict") return result === "stored";
   }
   throw new Error("the vault kept changing during the import; run it again");
@@ -206,13 +284,13 @@ export async function redeemFederatedGrant(options: RedeemOptions): Promise<Rede
 
   const thread = storedThreadTitle(doc.thread_title);
   // By the address that answered: the names in a grant are whatever its writer chose.
-  const source = `${issuerUrl}/${doc.vault_id}`;
+  const partner = partnerOf(open, `${issuerUrl}/${doc.vault_id}`, doc, thread);
   let imported = 0;
   let skipped = 0;
   for (const raw of payloads as unknown[]) {
     const record = readRecord(raw, thread);
     if (!record) skipped += 1;
-    else if (record.kind === "thread" ? await importThread(open, record, source) : await importSession(open, record, thread, source)) imported += 1;
+    else if (record.kind === "thread" ? await importThread(open, record, partner.source) : await importSession(open, record, partner)) imported += 1;
   }
   options.db.audit({
     vaultId: vault.id,

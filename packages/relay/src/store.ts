@@ -403,6 +403,34 @@ export class RelayDb {
     return row ?? null;
   }
 
+  /** Imports by relays up to 0.5.0, which have no rows in federation_imports.
+      Later ones also count in the audit log what they skipped. */
+  unrecordedImports(vaultId: string, org: string): { ts: number; thread: string }[] {
+    return this.db
+      .prepare(
+        `SELECT ts, json_extract(detail, '$.thread') AS thread FROM audit
+         WHERE vault_id = ? AND action = 'federation.import' AND actor = ?
+           AND json_extract(detail, '$.skipped') IS NULL AND json_type(detail, '$.thread') = 'text'`
+      )
+      .all(vaultId, `org:${org}`) as { ts: number; thread: string }[];
+  }
+
+  /** Whether a session was stored by `ts` and, by the audit log, never by a
+      device or a chat app. */
+  untouchedSince(vaultId: string, blobId: string, sessionId: string, ts: number): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM blobs WHERE vault_id = @vaultId AND id = @blobId AND updated_at <= @ts AND NOT EXISTS (
+             SELECT 1 FROM audit WHERE vault_id = @vaultId AND (
+               (action = 'blob.push' AND json_extract(detail, '$.id') = @pushed AND json_extract(detail, '$.stored') = 1)
+               OR (action IN ('mcp.save_session', 'mcp.ingest_context') AND json_extract(detail, '$.session') = @sessionId)
+             ))`
+        )
+        .get({ vaultId, blobId, ts, pushed: blobId.slice(0, 8), sessionId }) !== undefined
+    );
+  }
+
   getBlobMeta(vaultId: string, id: string): SyncBlobMeta | null {
     const row = this.db.prepare("SELECT id, version, deleted FROM blobs WHERE vault_id = ? AND id = ?").get(vaultId, id) as
       | { id: string; version: number; deleted: number }
