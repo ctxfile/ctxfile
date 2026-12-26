@@ -17,7 +17,7 @@ The app bundles Node and the ctxfile server. Install provider clients separately
 
 For a project question, use **Project** to choose the repository root. The folder name stays beside your draft. **Review & send** refreshes local Git history and changed paths, including cached branch history when available. The folder menu lets you add a file brief or remove the project. Git details include names and commit subjects, so review them before sending.
 
-Use **Check GitHub** in the review for recent merged pull requests on the default branch. It uses your signed-in GitHub CLI for a GitHub.com origin. Each check reads up to 100 recently updated closed pull requests and shows up to eight merges. You can send with local history alone. A ChatGPT sign-in doesn’t connect GitHub to the app.
+Use **Check GitHub** in the review for recent merged pull requests on the default branch. It uses your signed-in GitHub CLI for a GitHub.com origin. Each check reads up to 100 recently updated closed pull requests and shows up to eight merges. Asking the voice about pull requests makes the same check. You can send with local history alone. A ChatGPT sign-in doesn’t connect GitHub to the app.
 
 Use **Tag** to ask specific assistants to collaborate on one turn. Follow an MCP thread in **Shared context** to refresh it before sending. Saving replies to that thread is optional and creates a separate copy outside encrypted Mac history. Web chat tabs have independent sessions.
 
