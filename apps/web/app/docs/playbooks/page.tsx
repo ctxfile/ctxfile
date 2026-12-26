@@ -37,9 +37,9 @@ export default function PlaybooksPage() {
           machine</strong>; a cloud key is your explicit choice.
         </li>
         <li>
-          Candidates land in the playbook library: encrypted at rest (AES-256-GCM, key in your OS keychain, or in a file only you can read where there is none),
-          provenance on every entry (which model, which sessions), redacted before write like everything
-          ctxfile stores.
+          Candidates land in the playbook library. The prompt is encrypted at rest (AES-256-GCM, key in your OS keychain, or in a file only you can read where there is none).
+          Its title and source are not encrypted, so that lists work without the key; the source says which
+          model made it and names the thread. All of it is redacted before write like everything ctxfile stores.
         </li>
         <li>
           Reuse anywhere: playbooks appear in the <code>ctxfile ui</code> dashboard with one-click copy, and

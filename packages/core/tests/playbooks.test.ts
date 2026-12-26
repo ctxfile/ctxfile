@@ -71,6 +71,15 @@ describe("PlaybookLibrary (encrypted store)", () => {
   });
 });
 
+it("removes a secret from the source of a playbook too, which is stored unencrypted", () => {
+  const file = path.join(dir, "source.db");
+  const lib = new PlaybookLibrary(file, KEY);
+  const added = lib.add({ title: "Third", prompt: "A reusable prompt body.", provenance: 'distilled from 1 session(s) in thread "Rotate sk-abc123def456ghi789jkl012mno345pqr"' });
+  expect(added.provenance).toBe('distilled from 1 session(s) in thread "Rotate [REDACTED:api-key]"');
+  expect(lib.get(added.id)).toEqual(added);
+  lib.close();
+});
+
 describe("distillation", () => {
   it("builds token-lean context (transcripts capped) and parses provider output", async () => {
     const long = "x".repeat(50_000);
