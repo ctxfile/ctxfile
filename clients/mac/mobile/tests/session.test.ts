@@ -177,6 +177,25 @@ describe("an answer that comes too late", () => {
     expect(computer.commands()).toEqual(["start", "stop"]);
     expect(session.getSnapshot().problem).toBe("late");
   });
+  it("isn’t expected any more once the computer said why it can’t start", async () => {
+    await join();
+    await session.begin();
+    computer.show({ notice: "Add a voice key first." });
+    await pass(6_000);
+    computer.talk({ notice: undefined });
+    expect(computer.commands()).toEqual(["start"]);
+    expect(session.getSnapshot()).toMatchObject({ talking: false, problem: undefined });
+  });
+  it("is still expected when all it said is from before the tap", async () => {
+    const notice = "The connection to the voice service was lost.";
+    await join(state({ notice }));
+    await session.begin();
+    computer.show({ notice });
+    await pass(6_000);
+    computer.talk({ notice: undefined });
+    expect(computer.commands()).toEqual(["start", "stop"]);
+    expect(session.getSnapshot().problem).toBe("late");
+  });
   it("counts for a second tap", async () => {
     await join();
     await session.begin();

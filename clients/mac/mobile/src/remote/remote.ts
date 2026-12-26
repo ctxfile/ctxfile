@@ -94,6 +94,9 @@ export class Remote {
   /** Someone tapped to talk on this phone. The computer can't turn the microphone on by itself. */
   private asked = false;
   private askedAt = 0;
+  /** The notice there was at that tap. Another one is the computer saying why it can't start. */
+  private noticed?: string;
+  private declined = false;
   /** That tap got no answer in time. One may still come. */
   private overdue = false;
   /** Muted here. Only this phone can lift it, whatever the computer says. */
@@ -157,7 +160,8 @@ export class Remote {
       if (command.type === "start") {
         this.asked = true;
         this.askedAt = Date.now();
-        this.overdue = this.quiet = false;
+        this.noticed = this.told?.notice;
+        this.declined = this.overdue = this.quiet = false;
       }
       if (command.type === "mute") this.quiet = command.on;
       if (command.type === "stop") this.hangUp();
@@ -263,10 +267,11 @@ export class Remote {
 
   private hearState(voice: VoiceState) {
     const before = this.talking;
+    if (this.asked && voice.notice && voice.notice !== this.noticed) this.declined = true;
     // A tap counts for the conversation it starts, not for one the computer starts later. Typing needs no microphone.
     if (this.asked && !before && !voice.provider.typed && Date.now() - this.askedAt > (this.options.answer ?? 5_000)) {
       this.asked = false;
-      this.overdue = true;
+      this.overdue = !this.declined;
     }
     this.update({ voice });
     // It ended there, or moved to another screen. Talking here again takes another tap.
