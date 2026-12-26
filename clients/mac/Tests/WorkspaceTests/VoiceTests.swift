@@ -6,14 +6,6 @@ import Testing
 import os
 @testable import Workspace
 
-private let fixtures = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures").standardizedFileURL
-private func lines(_ name: String) throws -> [Data] {
-    try String(contentsOf: fixtures.appending(path: name), encoding: .utf8).split(separator: "\n").map { Data($0.utf8) }
-}
-private func frames() throws -> [StationFrame] {
-    try lines("voice-frames.jsonl").map { try JSONDecoder().decode(StationFrame.self, from: $0) }
-}
-
 // MARK: Contract
 
 @Test func framesFromTheStationDecode() throws {
@@ -229,127 +221,6 @@ func theSoundHardwareAcceptsOurSetup(listening: Bool) throws {
 }
 
 // MARK: Model
-
-private final class FakeConnection: VoiceConnection {
-    let frames: AsyncStream<StationFrame>
-    let feed: AsyncStream<StationFrame>.Continuation
-    private let log = OSAllocatedUnfairLock(initialState: [String]())
-    init() { (frames, feed) = AsyncStream.makeStream(of: StationFrame.self) }
-    func send(_ value: some Encodable & Sendable) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let text = (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        log.withLock { $0.append(text) }
-    }
-    func stop() { feed.finish() }
-    var sent: [String] { log.withLock { $0 } }
-    var configurations: [String] { sent.filter { $0.contains("configure") } }
-}
-
-private final class FakeSound: VoiceSound {
-    enum Event: Equatable { case start(VoiceUse), stop, play(Int), flush, mute(Bool) }
-    private struct Memory { var events: [Event] = [], capture: (@Sendable (Data) -> Void)?, failed: (@Sendable () -> Void)? }
-    private let memory = OSAllocatedUnfairLock(initialState: Memory())
-    var levels: VoiceLevels { VoiceLevels(you: 0.5, voice: 0.25) }
-    /// Muting repeats with every state, so it is left out unless it is on.
-    var events: [Event] { memory.withLock { $0.events.filter { $0 != .mute(false) } } }
-    func hear(_ data: Data) { memory.withLock { $0.capture }?(data) }
-    func fail() { memory.withLock { $0.failed }?() }
-    func mute(_ on: Bool) { memory.withLock { $0.events.append(.mute(on)) } }
-    func start(_ use: VoiceUse, capture: @escaping @Sendable (Data) -> Void, failed: @escaping @Sendable () -> Void) {
-        memory.withLock {
-            $0.events.append(.start(use))
-            $0.capture = use == .playing ? nil : capture
-            $0.failed = failed
-        }
-    }
-    func stop() { memory.withLock { $0.events.append(.stop) } }
-    func play(_ data: Data) { memory.withLock { $0.events.append(.play(data.count)) } }
-    func flush() { memory.withLock { $0.events.append(.flush) } }
-}
-
-private final class FakeNames: NameListening {
-    private struct Memory {
-        var matcher: NameMatcher?, practicing = false, heard: (@Sendable (NameEvent) -> Void)?, failed: (@Sendable () -> Void)?, audio = Data()
-    }
-    private let memory = OSAllocatedUnfairLock(initialState: Memory())
-    var matcher: NameMatcher? { memory.withLock { $0.matcher } }
-    var practicing: Bool { memory.withLock { $0.practicing } }
-    func start(_ matcher: NameMatcher, practicing: Bool, heard: @escaping @Sendable (NameEvent) -> Void, failed: @escaping @Sendable () -> Void) {
-        memory.withLock { $0 = Memory(matcher: matcher, practicing: practicing, heard: heard, failed: failed) }
-    }
-    func hear(_ data: Data) { memory.withLock { $0.audio.append(data) } }
-    func audio(from: Int) -> Data { memory.withLock { Data($0.audio.dropFirst(from)) } }
-    func stop() { memory.withLock { $0 = Memory() } }
-    func say(_ event: NameEvent) { memory.withLock { $0.heard }?(event) }
-    func fail() { memory.withLock { $0.failed }?() }
-}
-
-/// Lets what was handed to the main actor happen.
-@MainActor private func settle() async { for _ in 0..<20 { await Task.yield() } }
-
-@MainActor private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
-
-@MainActor private struct Kit {
-    let model: VoiceModel
-    let sound = FakeSound()
-    let names = FakeNames()
-    let connections: () -> [FakeConnection]
-    let stored: () -> [String: String]
-    let store: UserDefaults
-    /// Stands still unless a test moves it, so a slow computer changes nothing.
-    let clock = Clock()
-    var connection: FakeConnection { connections()[connections().count - 1] }
-
-    init(keys: [String: String] = [:], microphone: Bool = true, launches: Bool = true, store: UserDefaults? = nil,
-         read: (@Sendable (String) throws -> String?)? = nil) throws {
-        let made = OSAllocatedUnfairLock(initialState: [FakeConnection]())
-        let saved = OSAllocatedUnfairLock(initialState: keys)
-        let store = try store ?? #require(UserDefaults(suiteName: "voice-tests-" + UUID().uuidString))
-        self.store = store
-        connections = { made.withLock { $0 } }
-        stored = { saved.withLock { $0 } }
-        model = VoiceModel(
-            sound: sound, names: names,
-            launch: {
-                guard launches else { throw WorkspaceFailure.helper }
-                let connection = FakeConnection()
-                made.withLock { $0.append(connection) }
-                return connection
-            },
-            allowed: { microphone },
-            keys: VoiceKeys(read: read ?? { name in saved.withLock { $0[name] } }, write: { value, name in saved.withLock { $0[name] = value } }),
-            store: store, clock: { [clock] in clock.now })
-    }
-
-    /// Opens the model and gives it the providers and an idle state, the way a real station does.
-    func open() throws {
-        model.open()
-        model.receive(try frames()[0])
-        model.receive(try state())
-    }
-}
-
-private func state(_ phase: String = "idle", floor: String? = nil, muted: Bool = false, typed: Bool = false,
-                   jobs: [[String: Any]] = [], name: String = "Jarvis", calls: Int? = nil, announcing: Bool = false) throws -> StationFrame {
-    var object = try #require(JSONSerialization.jsonObject(with: lines("voice-frames.jsonl")[1]) as? [String: Any])
-    var state = try #require(object["state"] as? [String: Any])
-    var provider = try #require(state["provider"] as? [String: Any])
-    provider["typed"] = typed
-    state["provider"] = provider
-    state["phase"] = phase
-    state["muted"] = muted
-    state["floor"] = floor
-    state["jobs"] = jobs
-    state["name"] = name
-    state["setup"] = calls.map { ["named": name != VoiceState.unnamed, "calls": $0] }
-    if announcing { state["announcing"] = true }
-    object["state"] = state
-    return try JSONDecoder().decode(StationFrame.self, from: JSONSerialization.data(withJSONObject: object))
-}
-private func job(_ id: String, _ status: String) -> [String: Any] {
-    ["id": id, "kind": "solo", "lead": "claude", "agents": ["claude"], "task": "T", "access": "answer", "state": status, "startedAt": 1]
-}
 
 @Test @MainActor func openingSendsTheWorkspaceOnceAndAgainOnlyWhenItChanges() throws {
     let kit = try Kit(keys: ["grok": "secret"])
@@ -850,22 +721,6 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     }
 }
 
-/// Draws a view in a real window with the theme of the app. Set VOICE_STILLS to a folder to also save what it looks like.
-@MainActor private func draw(_ view: some View, light: Bool, name: String) throws -> CGSize {
-    let host = NSHostingView(rootView: view.background(Color.dusk))
-    let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .titled, backing: .buffered, defer: false)
-    window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
-    if let folder = ProcessInfo.processInfo.environment["VOICE_STILLS"] {
-        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: image)
-        try image.representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "\(name)-\(light ? "light" : "dark").png"))
-    }
-    return host.fittingSize
-}
-
 @Test func theTourSkipsWhatThisMacDoesNotNeed() {
     func walk(_ path: TourPath) -> [TourStep] {
         var steps = [TourStep.hello]
@@ -1026,7 +881,6 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     await kit.model.attend(true)
     #expect(kit.model.waiting && kit.sound.events == [.start(.waiting)])
     #expect(kit.names.matcher == NameMatcher(name: "Jarvis"))
-    #expect(kit.connection.configurations.last?.contains(#""attentive":true"#) == true)
     // Everything stays on this Mac until the name is called.
     kit.sound.hear(Data([1, 2]))
     #expect(!kit.connection.sent.contains { $0.contains("audio") })
@@ -1050,6 +904,27 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     #expect(!keyless.model.attentive)
 }
 
+/// The app promises that nothing is sent or billed until it hears the name. Finished work counts too: a station that
+/// may speak up by itself opens a paid conversation for it.
+@Test @MainActor func theStationMaySpeakUpOnlyInAConversation() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    kit.model.receive(try state(jobs: [job("1", "working")]))
+    kit.model.receive(try state(jobs: [job("1", "done")]))
+    #expect(kit.model.waiting && kit.connection.configurations.allSatisfy { $0.contains(#""attentive":false"#) })
+    kit.names.say(.called(at: 0))
+    await settle()
+    for phase in ["connecting", "listening"] { kit.model.receive(try state(phase, floor: "mac")) }
+    // Now it is told, and pauses soon when nobody talks, because the name brings the conversation back.
+    #expect(kit.connection.configurations.last?.contains(#""attentive":true"#) == true)
+    let sent = kit.connection.configurations.count
+    kit.model.receive(try state("speaking", floor: "mac"))
+    #expect(kit.connection.configurations.count == sent)
+    kit.model.receive(try state())
+    #expect(kit.model.waiting && kit.connection.configurations.last?.contains(#""attentive":false"#) == true)
+}
+
 @Test @MainActor func callingTheNameLosesNothingSaidInTheSameBreath() async throws {
     let kit = try Kit(keys: ["grok": "k"])
     try kit.open()
@@ -1071,6 +946,23 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     #expect(kit.sound.events.count == 3)
     kit.model.receive(try state())
     #expect(kit.sound.events.last == .start(.waiting) && kit.names.matcher != nil)
+}
+
+/// "Hey Jarvis, go to sleep", before the station has even taken over.
+@Test @MainActor func aCallTakenBackEndsRightAwayAndTheNextOneCounts() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    kit.names.say(.called(at: 0))
+    kit.names.say(.rest(.asleep))
+    await settle()
+    #expect(kit.connection.sent.suffix(2) == [#"{"type":"start"}"#, #"{"type":"stop"}"#])
+    kit.sound.hear(Data([1, 1]))
+    #expect(!kit.connection.sent.contains { $0.contains("audio") })
+    kit.names.say(.called(at: 2))
+    await settle()
+    kit.sound.hear(Data([2, 2]))
+    #expect(kit.connection.sent.suffix(2) == [#"{"type":"start"}"#, #"{"data":"AgI=","type":"audio"}"#])
 }
 
 @Test @MainActor func mutingByVoiceLastsUntilItIsTurnedOnByHand() async throws {
@@ -1167,6 +1059,35 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     #expect(!kit.model.waiting && kit.model.problem != nil)
 }
 
+@Test @MainActor func aLateFailureOfAnEarlierStartChangesNothing() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    await kit.model.begin()
+    kit.model.receive(try state("speaking", floor: "mac"))
+    // They end it while the hardware is still failing to switch to both ways.
+    kit.model.receive(try state())
+    #expect(kit.sound.uses == [.waiting, .talking, .waiting])
+    kit.sound.fail(earlier: 1)
+    await settle()
+    #expect(kit.model.waiting && kit.model.problem == nil && kit.connection.sent.last?.contains("stop") == false)
+    // The same when nothing should be on any more.
+    await kit.model.attend(false)
+    kit.sound.fail()
+    kit.names.fail()
+    await settle()
+    #expect(kit.model.problem == nil)
+
+    await kit.model.attend(true)
+    kit.names.fail(earlier: 1)
+    await settle()
+    #expect(kit.model.waiting && kit.model.problem == nil)
+    // The one that counts still does, and leaves nothing running.
+    kit.sound.fail()
+    await settle()
+    #expect(!kit.model.waiting && kit.model.problem != nil && kit.sound.uses.last == .some(nil))
+}
+
 @Test @MainActor func aSpokenLookReachesTheApp() throws {
     let kit = try Kit()
     var looks: [Look] = []
@@ -1200,15 +1121,16 @@ func theMacRecognizesItsNameInSpeech() async throws {
     try sound.read(into: buffer)
     let samples = try #require(buffer.int16ChannelData?[0])
     let speech = Data(bytes: samples, count: Int(buffer.frameLength) * 2) + Data(count: 96_000)
-    let listener = NameListener()
+    let listener = NameListener(recognize: LocalSpeech.recognize)
+    defer { listener.stop() }
     let (events, feed) = AsyncStream.makeStream(of: NameEvent.self)
     listener.start(NameMatcher(name: "Jarvis"), practicing: false, heard: { feed.yield($0) }, failed: { feed.finish() })
     for start in stride(from: 0, to: speech.count, by: 4_800) { listener.hear(speech.subdata(in: start..<min(start + 4_800, speech.count))) }
-    let first = await events.first { _ in true }
-    guard case .called(let at) = first else { throw WorkspaceFailure.invalid }
+    // Fetching the speech files comes first, the first time. A name that isn't recognized is no event at all.
+    let first = await firstEvent(events, within: .seconds(120))
+    guard case .called(let at) = try #require(first, "The name wasn’t recognized") else { throw WorkspaceFailure.invalid }
     // The name comes after the first sentence, and the request after the name is still there.
     #expect(at > 48_000 && listener.audio(from: at).count > 96_000)
-    listener.stop()
 }
 
 @Test func headphonesComingOrGoingNeverRestartWhatWasStopped() async throws {

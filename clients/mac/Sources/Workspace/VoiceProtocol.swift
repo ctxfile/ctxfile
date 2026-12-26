@@ -215,6 +215,8 @@ enum StationFrame: Decodable, Sendable {
 }
 
 struct VoiceConfiguration: Encodable, Equatable, Sendable {
+    /// The names of models and voices are at most this long. The station counts in UTF-16.
+    static func takes(_ name: String) -> Bool { name.utf16.count <= 128 }
     let type = "configure"
     var provider: String
     var key = ""
@@ -234,7 +236,7 @@ struct VoiceConfiguration: Encodable, Equatable, Sendable {
     /// What happens in a private chat stays out of other work.
     var isPrivate = false
     var phone = false
-    /// Whether this Mac listens for the voice's name between conversations.
+    /// Whether this Mac listens for the voice's name between conversations. The station may then speak up by itself.
     var attentive = false
     /// Whether it could, if the user wanted it to.
     var hears = false
@@ -244,6 +246,8 @@ struct VoiceConfiguration: Encodable, Equatable, Sendable {
 }
 
 enum VoiceCommand: Encodable, Equatable, Sendable {
+    /// The station drops longer ones without a word. It counts in UTF-16.
+    static let longestName = 60, longestText = 6_000
     case start, stop, interrupt, renew
     case mute(Bool)
     case text(String)

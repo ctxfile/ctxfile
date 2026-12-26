@@ -45,11 +45,13 @@ struct NameMatcher: Equatable, Sendable {
     }
 
     /// Ends with the name and a request for quiet, and nothing after it. "Jarvis, mute the video" is a job for an agent.
-    func rest(in words: [String]) -> VoiceRest? {
+    func rest(in words: [String]) -> VoiceRest? { quiet(in: words)?.how }
+    /// The same, and at which word the name is.
+    func quiet(in words: [String]) -> (at: Int, how: VoiceRest)? {
         for start in words.indices.reversed() {
             guard let name = length(in: words, from: start) else { continue }
             let left = words[(start + name)...].filter { !Self.fillers.contains($0) }.joined(separator: " ")
-            return Self.phrases.first { $0.value.contains(left) }?.key
+            return Self.phrases.first { $0.value.contains(left) }.map { (start, $0.key) }
         }
         return nil
     }
@@ -98,13 +100,40 @@ protocol NameListening: Sendable {
     func stop()
 }
 
-@available(macOS 26.0, *)
+/// A piece of what the microphone heard, and where it begins, in bytes since listening started.
+struct Piece: Equatable, Sendable {
+    let data: Data, at: Int
+    static let bytesPerSecond = 48_000
+}
+
+/// Finds the places where pieces got lost. A recognizer counts on from what it was given, so without being told
+/// it would take everything after a gap for something said earlier.
+struct Timeline {
+    private var next = 0
+    /// When this piece begins, if it doesn't follow the one before.
+    mutating func jump(to piece: Piece) -> CMTime? {
+        defer { next = piece.at + piece.data.count }
+        return piece.at == next ? nil : CMTime(value: Int64(piece.at / 2), timescale: CMTimeScale(Piece.bytesPerSecond / 2))
+    }
+}
+
+/// What a stretch of sound says so far, in seconds since listening started. It can still change unless it is final.
+struct Recognized: Sendable {
+    let text: String
+    let start, end: Double
+    var final = false
+}
+
+/// Turns sound into words without sending it anywhere, until the sound ends. `hints` are likely to be said.
+typealias Recognizer = @Sendable (_ sound: AsyncStream<Piece>, _ hints: [String], _ result: @escaping @Sendable (Recognized) -> Void) async throws -> Void
+
 final class NameListener: NameListening, @unchecked Sendable {
     private struct Session {
+        let id: UUID
         let matcher: NameMatcher
         let practicing: Bool
         let heard: @Sendable (NameEvent) -> Void
-        let input: AsyncStream<Data>.Continuation
+        let input: AsyncStream<Piece>.Continuation
         var task: Task<Void, Never>?
         /// The last seconds, and how much came before them.
         var recent = Data(), before = 0
@@ -112,45 +141,42 @@ final class NameListener: NameListening, @unchecked Sendable {
         var start = -1.0, end = 0.0, since: [Double] = []
         /// Counts changes, to notice that nothing more was said.
         var turn = 0
-        /// Nothing that began before this moment is reported again when the Mac rethinks what it heard.
-        var reported = 0.0
+        /// Nothing that began before these moments is reported again when the Mac rethinks what it heard: calls, and requests for quiet.
+        var reported = 0.0, rested = 0.0
+
+        /// Everything up to now was "Jarvis, mute" or came before it.
+        mutating func quieted() { (reported, rested) = (max(reported, end), end) }
+
+        /// Where a call begins. Words that turned up together have only one time, so their length has to tell what was said before the name.
+        func began(_ call: Int, in words: [String]) -> Double {
+            let together = since.indices.filter { since[$0] == since[call] && $0 < words.count }
+            let until = since.first { $0 > since[call] } ?? end
+            let all = together.reduce(0) { $0 + words[$1].count }, earlier = together.filter { $0 < call }.reduce(0) { $0 + words[$1].count }
+            return max(since[call] + (until - since[call]) * Double(earlier) / Double(all), end - NameListener.longest)
+        }
     }
-    private static let bytesPerSecond = 48_000
-    private static let memory = 12 * bytesPerSecond
+    private static let memory = 12 * Piece.bytesPerSecond
     /// Longer than anyone takes to say "hey" and a name.
     private static let longest = 2.5
     private let session = OSAllocatedUnfairLock<Session?>(initialState: nil)
+    private let recognize: Recognizer
 
-    static func locale() async -> Locale? {
-        if let own = await DictationTranscriber.supportedLocale(equivalentTo: .current) { return own }
-        return await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
-    }
-    private static func transcriber(_ locale: Locale) -> DictationTranscriber {
-        DictationTranscriber(
-            locale: locale, contentHints: [.shortForm, .farField], transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange])
-    }
-    /// Has macOS fetch its speech files for this language if they are missing.
-    static func install() async throws {
-        guard let locale = await locale() else { throw WorkspaceFailure.microphone }
-        try await AssetInventory.reserve(locale: locale)
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber(locale)]) {
-            try await request.downloadAndInstall()
-        }
-    }
+    init(recognize: @escaping Recognizer) { self.recognize = recognize }
 
     func start(_ matcher: NameMatcher, practicing: Bool, heard: @escaping @Sendable (NameEvent) -> Void, failed: @escaping @Sendable () -> Void) {
         stop()
-        let (stream, input) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(1_000))
-        session.withLock { $0 = Session(matcher: matcher, practicing: practicing, heard: heard, input: input) }
-        let task = Task { [weak self] in
-            do { try await self?.run(stream, matcher) } catch {
+        // Fetching the speech files can take long. What doesn't fit any more is lost from the beginning.
+        let (sound, input) = AsyncStream.makeStream(of: Piece.self, bufferingPolicy: .bufferingNewest(1_000)), id = UUID()
+        session.withLock { $0 = Session(id: id, matcher: matcher, practicing: practicing, heard: heard, input: input) }
+        let hints = matcher.spellings.flatMap { ["Hey " + $0, $0] }
+        let task = Task { [weak self, recognize] in
+            do { try await recognize(sound, hints) { [weak self] in self?.consider($0, in: id) } } catch {
                 guard !Task.isCancelled else { return }
                 Logger(subsystem: "dev.ctxfile", category: "voice").error("Name recognition ended: \((error as NSError).domain, privacy: .public)")
                 failed()
             }
         }
-        session.withLock { $0?.task = task }
+        session.withLock { if $0?.id == id { $0?.task = task } else { task.cancel() } }
     }
 
     func stop() {
@@ -167,13 +193,14 @@ final class NameListener: NameListening, @unchecked Sendable {
             guard var session = value else { return }
             // Emptied first, so appending below doesn't copy the last seconds each time.
             value = nil
+            let piece = Piece(data: data, at: session.before + session.recent.count)
             session.recent.append(data)
             let extra = session.recent.count - Self.memory
             if extra > Self.memory {
                 session.recent = Data(session.recent.suffix(Self.memory))
                 session.before += extra
             }
-            session.input.yield(data)
+            session.input.yield(piece)
             value = session
         }
     }
@@ -182,34 +209,12 @@ final class NameListener: NameListening, @unchecked Sendable {
         session.withLock { Data($0?.recent.dropFirst(max(0, from - ($0?.before ?? 0))) ?? Data()) }
     }
 
-    private func run(_ audio: AsyncStream<Data>, _ matcher: NameMatcher) async throws {
-        try await Self.install()
-        guard let locale = await Self.locale(),
-            let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: true)
-        else { throw WorkspaceFailure.microphone }
-        let transcriber = Self.transcriber(locale)
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: source),
-            let converter = AVAudioConverter(from: source, to: format)
-        else { throw WorkspaceFailure.microphone }
-        let context = AnalysisContext()
-        context.contextualStrings = [.general: matcher.spellings.flatMap { ["Hey " + $0, $0] }]
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        try await analyzer.setContext(context)
-        let feed = audio.compactMap { data in Self.convert(data, converter, source, format).map(AnalyzerInput.init(buffer:)) }
-        try await analyzer.start(inputSequence: feed)
-        try await withTaskCancellationHandler {
-            for try await result in transcriber.results { consider(result) }
-        } onCancel: {
-            Task { await analyzer.cancelAndFinishNow() }
-        }
-    }
-
-    private func consider(_ result: DictationTranscriber.Result) {
-        let words = NameMatcher.words(String(result.text.characters))
+    private func consider(_ result: Recognized, in id: UUID) {
+        let words = NameMatcher.words(result.text)
         guard !words.isEmpty else { return }
-        let start = result.range.start.seconds, end = result.range.end.seconds, final = result.isFinal
+        let (start, end, final) = (result.start, result.end, result.final)
         let found = session.withLock { value -> (events: [NameEvent], rest: VoiceRest?, turn: Int, heard: @Sendable (NameEvent) -> Void)? in
-            guard var session = value else { return nil }
+            guard var session = value, session.id == id else { return nil }
             value = nil
             defer { value = session }
             // Times come only with the final text, which is too late. A word began after everything that was known before it.
@@ -219,12 +224,20 @@ final class NameListener: NameListening, @unchecked Sendable {
             session.turn += 1
             var events: [NameEvent] = []
             if let call = session.matcher.calls(in: words).first(where: { session.since[$0] >= session.reported }) {
-                session.reported = end
-                events.append(.called(at: Int(max(session.since[call], end - Self.longest) * 24_000) * 2))
+                session.reported = session.end
+                let at = Int(session.began(call, in: words) * 24_000) * 2
+                // A Mac that was busy fetching its speech files catches up. Nobody expects an answer to what they said long ago.
+                let fresh = at >= session.before + session.recent.count - Self.memory
+                if fresh || session.practicing { events.append(.called(at: at)) }
             } else if session.practicing, final, start >= session.reported, let said = session.matcher.attempt(in: words) {
                 events.append(.almost(said))
             }
-            let rest = end > session.reported || !events.isEmpty ? session.matcher.rest(in: words) : nil
+            let rest = session.matcher.quiet(in: words).flatMap { session.since[$0.at] >= session.rested ? $0.how : nil }
+            // Nothing more can follow.
+            if final, let rest {
+                session.quieted()
+                return (events + [.rest(rest)], nil, session.turn, session.heard)
+            }
             return (events, rest, session.turn, session.heard)
         }
         guard let found else { return }
@@ -232,13 +245,64 @@ final class NameListener: NameListening, @unchecked Sendable {
         guard let rest = found.rest else { return }
         // More words may follow: "mute the video".
         Task { [session] in
-            try? await Task.sleep(for: .seconds(final ? 0 : 0.8))
+            try? await Task.sleep(for: .seconds(0.8))
             let quiet = session.withLock { value in
-                guard value?.turn == found.turn else { return false }
-                value?.reported = .greatestFiniteMagnitude
+                guard value?.id == id, value?.turn == found.turn else { return false }
+                value?.quieted()
                 return true
             }
             if quiet { found.heard(.rest(rest)) }
+        }
+    }
+}
+
+/// macOS' own recognizer.
+@available(macOS 26.0, *)
+enum LocalSpeech {
+    private static func locale() async -> Locale? {
+        if let own = await DictationTranscriber.supportedLocale(equivalentTo: .current) { return own }
+        return await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+    }
+    private static func transcriber(_ locale: Locale) -> DictationTranscriber {
+        DictationTranscriber(
+            locale: locale, contentHints: [.shortForm, .farField], transcriptionOptions: [],
+            reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange])
+    }
+    /// Has macOS fetch its speech files for this language if they are missing.
+    private static func install(_ locale: Locale) async throws {
+        try await AssetInventory.reserve(locale: locale)
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber(locale)]) {
+            try await request.downloadAndInstall()
+        }
+    }
+
+    @Sendable static func recognize(_ sound: AsyncStream<Piece>, hints: [String], result: @escaping @Sendable (Recognized) -> Void) async throws {
+        guard let locale = await locale(),
+            let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(Piece.bytesPerSecond / 2), channels: 1, interleaved: true)
+        else { throw WorkspaceFailure.microphone }
+        try await install(locale)
+        let transcriber = transcriber(locale)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber], considering: source),
+            let converter = AVAudioConverter(from: source, to: format)
+        else { throw WorkspaceFailure.microphone }
+        let context = AnalysisContext()
+        context.contextualStrings = [.general: hints]
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        try await analyzer.setContext(context)
+        let timeline = OSAllocatedUnfairLock(initialState: Timeline())
+        let feed = sound.compactMap { piece -> AnalyzerInput? in
+            let jump = timeline.withLock { $0.jump(to: piece) }
+            // It still holds the end of what came before the gap.
+            if jump != nil { converter.reset() }
+            return convert(piece.data, converter, source, format).map { AnalyzerInput(buffer: $0, bufferStartTime: jump) }
+        }
+        try await analyzer.start(inputSequence: feed)
+        try await withTaskCancellationHandler {
+            for try await one in transcriber.results {
+                result(Recognized(text: String(one.text.characters), start: one.range.start.seconds, end: one.range.end.seconds, final: one.isFinal))
+            }
+        } onCancel: {
+            Task { await analyzer.cancelAndFinishNow() }
         }
     }
 

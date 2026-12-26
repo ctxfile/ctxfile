@@ -9,14 +9,14 @@ struct MemoryScreen: View {
 
     var body: some View {
         ZStack {
-            if map, MapRenderer.shared != nil {
+            if map, ScenePainter.shared != nil {
                 MapView(model: model) { map = false }.transition(.opacity)
             } else {
                 MemoryCenter(model: model).transition(.opacity)
             }
         }
         .overlay(alignment: .topTrailing) {
-            if MapRenderer.shared != nil {
+            if ScenePainter.shared != nil {
                 Picker("Show memory as", selection: $map) {
                     Label("Map", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
                     Label("List", systemImage: "list.bullet").tag(false)
@@ -43,12 +43,16 @@ struct MemoryScreen: View {
     @ObservationIgnored let renderer: MapRenderer?
     @ObservationIgnored private let run: ClientRun
 
-    init(renderer: MapRenderer? = .shared, run: @escaping ClientRun = Bridge.run) {
+    init(renderer: MapRenderer?, run: @escaping ClientRun = Bridge.run) {
         self.renderer = renderer
         self.run = run
     }
+    /// Every map gets a renderer of its own. A shared one would still show, and offer to click, what the last map had.
+    convenience init(painter: ScenePainter? = .shared, run: @escaping ClientRun = Bridge.run) {
+        self.init(renderer: MapRenderer(painter: painter), run: run)
+    }
 
-    var point: MemoryMap.Point? { chosen.map { map.points[$0] } }
+    var point: MemoryMap.Point? { chosen.flatMap { map.points.indices.contains($0) ? map.points[$0] : nil } }
     /// Points whose words contain what was typed, best first.
     var found: [Int] {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,11 +108,13 @@ struct MemoryScreen: View {
         }
     }
 
+    /// Chooses something on this map, but not its middle.
     func choose(_ index: Int?) {
+        let index = index.flatMap { map.points.indices.contains($0) && map.points[$0].kind != .core ? $0 : nil }
         // Going to something hidden shows its kind again.
-        if let index, map.points.indices.contains(index), off.remove(map.points[index].kind) != nil { filter() }
+        if let index, off.remove(map.points[index].kind) != nil { filter() }
         renderer?.stage.choose(index)
-        chosen = renderer?.stage.chosen ?? index
+        chosen = index
     }
 
     func toggle(_ kind: MemoryMap.Kind) {
@@ -127,8 +133,14 @@ struct MemoryScreen: View {
         renderer?.stage.hidden = Set(map.points.indices.filter { off.contains(map.points[$0].kind) })
     }
 
-    func follow(_ labels: [MapLabel]) {
-        if labels != self.labels { self.labels = labels }
+    /// Keeps the names where their points are, in a view of this size.
+    func followNames(in size: @escaping @MainActor () -> CGSize?) {
+        // This model holds the renderer, so the renderer must not hold the model.
+        renderer?.moved = { [weak self] stage, camera, elapsed in
+            guard let self, let size = size() else { return }
+            let next = stage.name(camera: camera, size: size, elapsed: elapsed)
+            if next != labels { labels = next }
+        }
     }
 
     /// Changes a fact the same way the list does, after making sure it is still the one that was shown.
@@ -139,9 +151,15 @@ struct MemoryScreen: View {
         let scope = point.root == nil ? "global" : "project"
         do {
             let list = try await run(Request(action: "library", root: point.root, operation: "list", scope: scope))
-            guard let fact = list.facts?.first(where: { $0.id == id }) else { throw WorkspaceFailure.sync }
+            // A number stays when a fact changes, so its time has to tell whether this is what they read.
+            guard let fact = list.facts?.first(where: { $0.id == id && $0.scope == scope }), fact.changed == point.at else { throw WorkspaceFailure.sync }
             let reply = try await run(Request(action: "library", text: text, root: point.root, operation: operation, scope: scope, fact: fact))
-            guard reply.facts != nil else { throw WorkspaceFailure.sync }
+            guard let facts = reply.facts else { throw WorkspaceFailure.sync }
+            if operation == "edit", text != fact.text, facts.contains(where: { $0.id == id && $0.text == fact.text }) {
+                problem = "That wasn’t saved, because only capital letters, spaces or the end are different. Change a word as well."
+                await loadQuietly()
+                return false
+            }
             await load()
             return true
         } catch {
@@ -155,6 +173,13 @@ struct MemoryScreen: View {
         let message = problem
         await load()
         problem = message
+    }
+}
+
+private extension MemoryFact {
+    /// Milliseconds since 1970, as on the map.
+    var changed: Double? {
+        (try? Date(updatedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))).map { ($0.timeIntervalSince1970 * 1000).rounded() }
     }
 }
 
@@ -501,9 +526,7 @@ private struct MapScene: NSViewRepresentable {
     func updateNSView(_ view: MapSurface, context: Context) {
         guard let renderer = memory.renderer else { return }
         renderer.still = still
-        renderer.moved = { [memory, weak view] stage, camera, elapsed in
-            if let view { memory.follow(stage.name(camera: camera, size: view.bounds.size, elapsed: elapsed)) }
-        }
+        memory.followNames { [weak view] in view?.bounds.size }
     }
 }
 

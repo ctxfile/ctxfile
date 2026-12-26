@@ -3,7 +3,14 @@ import SwiftUI
 import os
 
 struct VoiceSettings: Codable, Equatable {
-    struct Choice: Codable, Equatable { var model = "", voice = "" }
+    struct Choice: Codable, Equatable {
+        var model = "", voice = ""
+        /// Why the station can't use it.
+        var problem: String? {
+            let long = VoiceConfiguration.takes(model) ? VoiceConfiguration.takes(voice) ? nil : "voice" : "model"
+            return long.map { "The name of that \($0) is too long. Check it in voice settings." }
+        }
+    }
     var provider = "grok"
     /// Model and voice, remembered per provider. Empty means the provider's default.
     var choices: [String: Choice] = [:]
@@ -100,6 +107,10 @@ struct VoiceKeys: Sendable {
     private var deaf = false
     /// When the name was called, until the station has taken over.
     @ObservationIgnored private var answering: Date?
+    /// Counts the choices about listening for the name, because macOS may still be asking about an earlier one.
+    @ObservationIgnored private var choices = 0
+    /// A typed message waits for macOS to ask about the microphone.
+    @ObservationIgnored private var sending = false
     @ObservationIgnored private let sound: any VoiceSound
     @ObservationIgnored private let launch: () throws -> any VoiceConnection
     @ObservationIgnored private let allowed: () async -> Bool
@@ -112,6 +123,9 @@ struct VoiceKeys: Sendable {
     /// The provider whose key macOS wouldn't hand over. Not asked for again until the user starts.
     @ObservationIgnored private var refused: String?
     @ObservationIgnored private var use: VoiceUse?
+    /// Count what the hardware and the recognizer were asked to do. They fail later, when it may be about something else by now.
+    @ObservationIgnored private var sounds = 0
+    @ObservationIgnored private var hearings = 0
     @ObservationIgnored private var awake: (options: ProcessInfo.ActivityOptions, token: any NSObjectProtocol)?
 
     init(sound: any VoiceSound = VoiceAudio(), names: (any NameListening)? = VoiceModel.listener, launch: @escaping () throws -> any VoiceConnection = VoiceStation.bundled,
@@ -134,7 +148,7 @@ struct VoiceKeys: Sendable {
     var needsKey: Bool { provider?.needsKey == true && !hasKey }
 
     static var listener: (any NameListening)? {
-        if #available(macOS 26.0, *) { NameListener() } else { nil }
+        if #available(macOS 26.0, *) { NameListener(recognize: LocalSpeech.recognize) } else { nil }
     }
     var canListen: Bool { names != nil }
     var name: String { state?.name ?? VoiceState.unnamed }
@@ -145,6 +159,9 @@ struct VoiceKeys: Sendable {
     }
     /// Listening for the name right now.
     var waiting: Bool { attentive && running && !live }
+    /// What the station hears of it. A station that knows this Mac listens speaks up by itself when work is done, and
+    /// between conversations that would open a paid one and send the result before anyone called the name.
+    private var maySpeakUp: Bool { attentive && live }
     var muted: Bool { settings.muted || state?.muted == true }
     /// What it is doing, in a word or two.
     var status: String {
@@ -200,11 +217,13 @@ struct VoiceKeys: Sendable {
         }
         if refused != nil { problem = WorkspaceFailure.keychain.message }
         hasKey = !value.key.isEmpty
-        value.model = choice.model.isEmpty ? nil : choice.model
-        value.voice = choice.voice.isEmpty ? nil : choice.voice
+        // The settings after these may take a right away, so a name the station can't take is left out.
+        if let unusable = choice.problem { problem = unusable }
+        value.model = choice.model.isEmpty || !VoiceConfiguration.takes(choice.model) ? nil : choice.model
+        value.voice = choice.voice.isEmpty || !VoiceConfiguration.takes(choice.voice) ? nil : choice.voice
         value.edits = settings.edits
         value.control = settings.control
-        value.models = now.models.filter { !$0.value.isEmpty }
+        value.models = now.models.filter { !$0.value.isEmpty && VoiceConfiguration.takes($0.value) }
         value.root = now.root
         value.folders = now.folders
         value.reference = now.reference
@@ -212,7 +231,7 @@ struct VoiceKeys: Sendable {
         value.thread = now.thread
         value.isPrivate = now.isPrivate
         value.phone = settings.phone
-        value.attentive = attentive
+        value.attentive = maySpeakUp
         value.hears = canListen
         guard value != sent else { return }
         sent = value
@@ -247,8 +266,8 @@ struct VoiceKeys: Sendable {
             sound.play(data)
         case .theme(let look): restyle(look)
         case .rest(let how):
-            if how == .muted, settings.wake { change { $0.muted = true } }
-        case .listen(let on): Task { await attend(on) }
+            if how == .muted { change { $0.muted = true } }
+        case .listen(let on): Task { await attend(on, byHand: false) }
         case .clear: sound.flush()
         case .show(let screen): show(screen)
         case .providers(let list):
@@ -271,7 +290,11 @@ struct VoiceKeys: Sendable {
 
     /// The station speaks up and pauses differently when this Mac listens for the name.
     private func adjust() {
-        if sent != nil, sent?.attentive != attentive { refresh() }
+        if var value = sent, value.attentive != maySpeakUp {
+            value.attentive = maySpeakUp
+            sent = value
+            connection?.send(value)
+        }
         tune()
     }
 
@@ -281,14 +304,19 @@ struct VoiceKeys: Sendable {
         let announcing = here && state?.announcing == true
         // Until the reply begins the microphone stays as it is. Switching it would swallow part of the first sentence.
         let opening = use == .waiting && !announcing && !replying && [.connecting, .listening, .hearing].contains(state?.phase)
-        let wanted: VoiceUse? = here ? (typed ? .playing : opening ? .waiting : .talking) : waiting ? .waiting : nil
+        // Typing never opens a microphone that was switched off. One that is open already only falls silent, or the reply would be cut.
+        let silent = typed || (settings.muted && use != .talking)
+        let wanted: VoiceUse? = here ? (silent ? .playing : opening ? .waiting : .talking) : waiting ? .waiting : nil
         let practicing = here && !typed && names != nil && (state?.setup.map { $0.named && $0.calls < VoiceState.Setup.calls } ?? false)
-        let next = Route(station: (here && !announcing) || answering != nil, name: waiting || announcing || practicing || (opening && state?.phase == .connecting))
+        let next = Route(
+            station: !muted && ((here && !announcing) || answering != nil),
+            name: !muted && (waiting || announcing || practicing || (opening && state?.phase == .connecting)))
         route.withLock { $0 = next }
         listen(for: next.name && named ? Listening(matcher: matcher, practicing: practicing) : nil)
         sound.mute(muted)
         if wanted != use {
             use = wanted
+            sounds += 1
             if let wanted { start(wanted) } else { sound.stop() }
         }
         let options: ProcessInfo.ActivityOptions? =
@@ -300,21 +328,21 @@ struct VoiceKeys: Sendable {
     }
 
     private func start(_ wanted: VoiceUse) {
-        let connection = connection, names = names, route = route
+        let connection = connection, names = names, route = route, mine = sounds
         sound.start(wanted) { data in
             route.withLock {
                 if $0.name { names?.hear(data) }
                 if $0.station { connection?.send(VoiceCommand.audio(data)) }
             }
         } failed: { [weak self] in
-            Task { @MainActor in self?.lostSound() }
+            Task { @MainActor in self?.lostSound(mine) }
         }
     }
 
-    private func lostSound() {
+    private func lostSound(_ start: Int) {
+        guard start == sounds else { return }
         problem = "Couldn’t use the microphone or speaker. Check them in System Settings, Sound."
         deaf = true
-        use = nil
         connection?.send(VoiceCommand.stop)
         adjust()
     }
@@ -326,23 +354,31 @@ struct VoiceKeys: Sendable {
     private func listen(for wanted: Listening?) {
         guard let names, wanted != listening else { return }
         listening = wanted
+        hearings += 1
+        let mine = hearings
         guard let wanted else { return names.stop() }
         names.start(wanted.matcher, practicing: wanted.practicing) { [weak self] event in
-            Task { @MainActor in self?.noticed(event) }
+            Task { @MainActor in self?.noticed(event, mine) }
         } failed: { [weak self] in
-            Task { @MainActor in
-                self?.problem = "This Mac can’t listen for a name right now. Try again when it’s online, so macOS can get its speech files."
-                self?.deaf = true
-                self?.adjust()
-            }
+            Task { @MainActor in self?.lostName(mine) }
         }
     }
 
-    private func noticed(_ event: NameEvent) {
+    private func lostName(_ start: Int) {
+        guard start == hearings else { return }
+        problem = "This Mac can’t listen for a name right now. Try again when it’s online, so macOS can get its speech files."
+        deaf = true
+        adjust()
+    }
+
+    private func noticed(_ event: NameEvent, _ start: Int) {
+        // Someone who asked for quiet gets it, however late that comes. A call is about what was remembered back then.
+        if case .rest(let how) = event { return rest(how) }
+        guard start == hearings else { return }
         switch event {
         case .called(let at):
             if listening?.practicing == true { connection?.send(VoiceCommand.called) } else if waiting || state?.announcing == true { answer(at) }
-        case .rest(let how): rest(how)
+        case .rest: break
         case .almost(let said):
             guard listening?.practicing == true, matcher.resembles(said) else { return }
             connection?.send(VoiceCommand.called)
@@ -354,7 +390,8 @@ struct VoiceKeys: Sendable {
     private func answer(_ position: Int) {
         guard let connection, let names, answering == nil else { return }
         problem = nil
-        answering = .now
+        let now = Date.now
+        answering = now
         connection.send(VoiceCommand.start)
         route.withLock {
             var early = names.audio(from: position)
@@ -367,6 +404,7 @@ struct VoiceKeys: Sendable {
         // Should the station not start, what the microphone hears goes nowhere again.
         Task {
             try? await Task.sleep(for: .seconds(4))
+            guard answering == now else { return }
             answering = nil
             tune()
         }
@@ -377,24 +415,43 @@ struct VoiceKeys: Sendable {
         adjust()
     }
 
-    /// Turns listening for the name on or off.
-    func attend(_ on: Bool) async {
+    /// Turns listening for the name on or off, and returns whether that worked. Only turning it on by hand
+    /// also turns a muted microphone on again.
+    @discardableResult func attend(_ on: Bool, byHand: Bool = true) async -> Bool {
+        choices += 1
+        let mine = choices
         deaf = false
         if on {
             await allowListening()
-            guard microphone else { return problem = WorkspaceFailure.microphone.message }
+            guard mine == choices else { return false }
+            guard microphone else {
+                problem = WorkspaceFailure.microphone.message
+                return false
+            }
         }
         change {
             $0.wake = on
-            $0.muted = false
+            if on, byHand { $0.muted = false }
         }
+        return true
     }
 
     func rest(_ how: VoiceRest) {
-        if how == .muted, settings.wake { change { $0.muted = true } }
+        if how == .muted { change { $0.muted = true } }
         if answering != nil || (live && state?.isHere == true) { connection?.send(VoiceCommand.stop) }
+        guard answering != nil else { return }
+        // The next call may come right away, and until then nothing goes to the station.
+        answering = nil
+        tune()
     }
-    func rename(_ name: String) { connection?.send(VoiceCommand.name(name)) }
+    /// The station decides which names it takes. It doesn't answer to one that is far too long, so that is said here.
+    @discardableResult func rename(_ name: String) -> Bool {
+        let fits = name.utf16.count <= VoiceCommand.longestName
+        problem = fits ? nil : "Use a name of 2 to 24 letters."
+        guard fits else { return false }
+        connection?.send(VoiceCommand.name(name))
+        return true
+    }
 
     // MARK: Tour
 
@@ -437,11 +494,16 @@ struct VoiceKeys: Sendable {
     }
 
     func end() { connection?.send(VoiceCommand.stop) }
-    /// With a name to listen for, muting turns the microphone off altogether until the user turns it on again.
+    /// Muting lasts until the user turns the microphone on again, also for a conversation that is typed later.
+    /// With a name to listen for it ends this one, because the microphone is off altogether.
     func mute() {
-        if settings.muted { change { $0.muted = false } } else if settings.wake { rest(.muted) } else {
-            connection?.send(VoiceCommand.mute(state?.muted != true))
-        }
+        let on = !muted
+        if on, settings.wake { return rest(.muted) }
+        // The station knows about a mute only while it has the conversation that was muted.
+        if on || state?.muted == true { connection?.send(VoiceCommand.mute(on)) }
+        settings.muted = on
+        settings.save(store)
+        adjust()
     }
     func interrupt() { connection?.send(VoiceCommand.interrupt) }
     func cancel(_ job: String) { connection?.send(VoiceCommand.cancel(job)) }
@@ -452,14 +514,24 @@ struct VoiceKeys: Sendable {
     func prefer(_ choice: Preferred?, for kind: WorkKind) { connection?.send(VoiceCommand.prefer(kind, choice)) }
 
     /// Typed words start a conversation on their own, so the microphone question has to come first here too.
-    func say(_ text: String) async {
+    /// Returns whether they are on their way. Until then they belong in the field they were typed into.
+    @discardableResult func say(_ text: String) async -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        if state?.isHere != true || !live {
-            await begin(speaking: false)
-            guard problem == nil, !needsKey, provider != nil else { return }
+        guard !words.isEmpty, !sending else { return false }
+        guard words.utf16.count <= VoiceCommand.longestText else {
+            problem = "That message is too long. Shorten it to 6,000 characters."
+            return false
         }
-        connection?.send(VoiceCommand.text(words))
+        problem = nil
+        if state?.isHere != true || !live {
+            sending = true
+            defer { sending = false }
+            await begin(speaking: false)
+            guard problem == nil, !needsKey, provider != nil else { return false }
+        }
+        guard let connection else { return false }
+        connection.send(VoiceCommand.text(words))
+        return true
     }
 
     // MARK: Settings
@@ -472,13 +544,17 @@ struct VoiceKeys: Sendable {
         tune()
     }
 
-    func choose(model: String? = nil, voice: String? = nil) {
-        change {
-            var choice = $0.choices[$0.provider] ?? .init()
-            if let model { choice.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if let voice { choice.voice = voice.trimmingCharacters(in: .whitespacesAndNewlines) }
-            $0.choices[$0.provider] = choice
+    /// Returns whether the names can be used. Others aren't kept.
+    @discardableResult func choose(model: String? = nil, voice: String? = nil) -> Bool {
+        var choice = choice
+        if let model { choice.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let voice { choice.voice = voice.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let unusable = choice.problem {
+            problem = unusable
+            return false
         }
+        change { $0.choices[$0.provider] = choice }
+        return true
     }
 
     /// Returns whether the key was stored. An empty value removes it.

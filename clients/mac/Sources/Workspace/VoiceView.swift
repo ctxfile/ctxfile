@@ -14,8 +14,17 @@ import SwiftUI
     }
 }
 
+/// What someone is doing in the voice room. Any change starts the time until it comes to rest again.
+struct Idle: Equatable {
+    var waiting = false, touring = false, typing = false, draft = "", stirred = 0
+    /// Nobody uses the room while it waits for its name, so only the scene has to stay.
+    var rests: Bool { waiting && !touring && !typing && draft.isEmpty }
+}
+
 struct VoiceView: View {
     @Bindable var model: WorkspaceModel
+    /// How long nothing has to happen before only the scene stays.
+    var patience = Duration.seconds(15)
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var places = VoicePlaces()
     @State private var draft = ""
@@ -24,6 +33,9 @@ struct VoiceView: View {
     @State private var resting = false
     @FocusState private var typing: Bool
     private var voice: VoiceModel { model.voice }
+    private var idle: Idle {
+        Idle(waiting: voice.waiting, touring: voice.showsTour, typing: typing, draft: draft, stirred: Int(stirred.timeIntervalSince1970))
+    }
 
     var body: some View {
         @Bindable var voice = model.voice
@@ -48,13 +60,12 @@ struct VoiceView: View {
         .animation(still ? nil : .smooth(duration: 0.3), value: voice.state?.request)
         .animation(still ? nil : .smooth(duration: 0.35), value: voice.waiting)
         .animation(still ? nil : .easeInOut(duration: 1.2), value: resting)
-        // Left alone while it waits for its name, only the scene stays.
         .onContinuousHover { _ in stirred = .now }
-        .task(id: "\(voice.waiting)-\(stirred.timeIntervalSince1970.rounded())") {
+        .task(id: idle) {
             resting = false
-            guard voice.waiting, !voice.showsTour, draft.isEmpty else { return }
-            do { try await Task.sleep(for: .seconds(15)) } catch { return }
-            resting = true
+            guard idle.rests else { return }
+            do { try await Task.sleep(for: patience) } catch { return }
+            resting = idle.rests
         }
         .task {
             voice.open()
@@ -176,9 +187,8 @@ struct VoiceView: View {
 
     private func send() {
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        draft = ""
-        Task { await voice.say(text) }
+        // What they changed in the meantime is theirs, too.
+        Task { if await voice.say(text), draft == text { draft = "" } }
     }
 
     // MARK: Work
@@ -235,16 +245,22 @@ struct Captions: View {
         return kept
     }
 
+    /// What to show. A reply before the latest question has answered an earlier one, unless it is still being spoken.
+    /// The order counts and not the numbers, because a question that is understood late still comes before its answer.
+    nonisolated static func latest(_ lines: [VoiceState.Line]) -> (you: VoiceState.Line?, reply: VoiceState.Line?) {
+        let you = lines.lastIndex { $0.who == .you }, reply = lines.lastIndex { $0.who == .voice }
+        let shown = reply.flatMap { $0 > (you ?? -1) || !lines[$0].final ? lines[$0] : nil }
+        return (you.map { lines[$0] }, shown)
+    }
+
     var body: some View {
-        let reply = lines.last { $0.who == .voice }
-        let you = lines.last { $0.who == .you }
+        let (you, reply) = Self.latest(lines)
         VStack(alignment: .leading, spacing: 10) {
             if let you {
                 Text(you.text).font(.system(size: 16)).foregroundStyle(Color.frost).lineLimit(2).truncationMode(.head)
                     .accessibilityLabel("You said: \(you.text)")
             }
-            // A reply older than the question has been answered already.
-            if let reply, reply.id > (you?.id ?? 0) || !reply.final {
+            if let reply {
                 Text(Self.recent(reply.text)).font(.system(size: 25, weight: .medium)).tracking(-0.35).lineSpacing(3)
                     .foregroundStyle(Color.ink).lineLimit(4).truncationMode(.head).textSelection(.enabled)
                     .accessibilityLabel("\(name) said: \(reply.text)")
@@ -335,13 +351,30 @@ struct VoicePill: View {
                     Text(voice.state?.remote.map { "\(voice.named ? voice.name : "Voice") on \($0.name)" } ?? (voice.live ? "\(voice.named ? voice.name : "Voice") is on" : voice.status)).font(.system(size: 13, weight: .medium))
                 }
             }.buttonStyle(.plain).accessibilityHint("Opens voice mode")
-            if voice.live { Button("End") { voice.end() }.buttonStyle(GlassButton()) } else {
+            if voice.live { ConversationButton(voice: voice, short: true).buttonStyle(GlassButton()) } else {
                 Button("Mute", systemImage: "mic.fill") { voice.mute() }.labelStyle(.iconOnly).buttonStyle(GlassButton()).help("Mute")
             }
         }
         .foregroundStyle(Color.ink).padding(.leading, 16).padding(.trailing, 7).padding(.vertical, 6)
         .background(Color.dusk.opacity(0.94), in: Capsule()).overlay(Capsule().strokeBorder(Color.ink.opacity(0.14)))
         .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
+    }
+}
+
+/// Starts the conversation or ends it. One on a phone can only be ended there, or moved here first.
+struct ConversationButton: View {
+    let voice: VoiceModel
+    /// Next to a text that says where it is.
+    var short = false
+    var body: some View {
+        if let phone = voice.state?.remote, voice.live {
+            let move = "Move here from \(phone.name)"
+            Button(short ? "Move here" : move) { Task { await voice.begin() } }.accessibilityLabel(move)
+        } else if voice.live {
+            Button(short ? "End" : "End conversation") { voice.end() }
+        } else {
+            Button("Start talking") { Task { await voice.begin() } }
+        }
     }
 }
 
