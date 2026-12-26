@@ -95,6 +95,8 @@ export function Tasks({ onServerGone }: TasksProps) {
   const [effecting, setEffecting] = useState<TaskView | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Why tasks stayed off although the user turned them on. It names what to do, so it stays until they are on. */
+  const [stillOff, setStillOff] = useState<string | null>(null);
   const { toast } = useToast();
   const now = useNow();
   const seq = useRef(0);
@@ -108,6 +110,7 @@ export function Tasks({ onServerGone }: TasksProps) {
       .then((next) => {
         if (id !== seq.current) return; // a newer request already answered
         setData(next);
+        if (!next.off) setStillOff(null);
         setError(null);
         setUnavailable(false);
       })
@@ -126,12 +129,14 @@ export function Tasks({ onServerGone }: TasksProps) {
     return () => clearInterval(timer);
   }, [load]);
 
-  /** Runs one decision, toasts its outcome, closes any sheet, and reloads
-      either way (a 409 means the task moved on; the reload shows how). */
-  const act = (run: () => Promise<string>): void => {
+  /** Runs one decision, toasts its outcome if the page doesn't say it itself, closes any sheet,
+      and reloads either way (a 409 means the task moved on; the reload shows how). */
+  const act = (run: () => Promise<string | null>): void => {
     setBusy(true);
     run()
-      .then((done) => toast(done, "ok"))
+      .then((done) => {
+        if (done !== null) toast(done, "ok");
+      })
       .catch((err: unknown) => toast(friendlyError(err, onServerGone), "err"))
       .finally(() => {
         setBusy(false);
@@ -171,6 +176,17 @@ export function Tasks({ onServerGone }: TasksProps) {
     // Off is the safe direction and takes one click; back on asks first.
     if (off) setConfirm({ kind: "turn-on" });
     else act(() => api.setTasksOff(true).then(() => "Tasks are off for every agent"));
+  };
+
+  const turnOn = async (): Promise<string | null> => {
+    try {
+      await api.setTasksOff(false);
+      return "Tasks are on";
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 409) throw err;
+      setStillOff(err.message);
+      return null;
+    }
   };
 
   const cardActions = (task: TaskView): ReactNode => {
@@ -263,8 +279,8 @@ export function Tasks({ onServerGone }: TasksProps) {
         <div className="banner banner-warn" role="status">
           <Icon name="stop" size={15} />
           <span>
-            Tasks are off. Every agent&apos;s task tools refuse until you turn them back on; nothing here changes in the
-            meantime.
+            {stillOff ??
+              "Tasks are off. Every agent's task tools refuse until you turn them back on; nothing here changes in the meantime."}
           </span>
         </div>
       )}
@@ -423,7 +439,7 @@ export function Tasks({ onServerGone }: TasksProps) {
                 act(() => api.freezeThread(confirm.thread, false).then(() => "The thread accepts tasks again"));
                 return;
               case "turn-on":
-                act(() => api.setTasksOff(false).then(() => "Tasks are on"));
+                act(turnOn);
                 return;
             }
           }}

@@ -303,6 +303,37 @@ describe("Tasks view", () => {
     expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ off: true }, { off: false }]);
   });
 
+  it("keeps saying why tasks are still off after they were turned on, until they are on", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const why = "Tasks are still OFF for this project: an older version of ctxfile stored that in /data/other. Run 'ctxfile allow', then 'ctxfile tasks on' again.";
+    let off = true;
+    installFetch({
+      "GET /api/internal/tasks": () => jsonResponse(200, list({ off })),
+      "POST /api/internal/tasks/switch": () => jsonResponse(409, { error: why }),
+    });
+    renderTasks(vi.fn());
+    fireEvent.click(await screen.findByRole("switch", { checked: false }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /turn tasks on/i }));
+
+    // Only there, not also in a message that goes away while the user is still reading it.
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.queryByText(/^Tasks are off\. Every agent/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const poll = () => act(async () => void (await vi.advanceTimersByTimeAsync(TASK_POLL_MS)));
+    await poll();
+    expect(screen.getByText(why)).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+
+    off = false;
+    await poll();
+    await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByText(why)).toBeNull();
+    // Turned off again later, it is just off.
+    off = true;
+    await poll();
+    expect(await screen.findByText(/^Tasks are off\. Every agent/)).toBeInTheDocument();
+  });
+
   it("polls every 10 seconds while open, and stops when closed", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const calls = installFetch();
