@@ -14,6 +14,8 @@ import {
   setSessionSources,
   settingsAllowed,
   settingsRequest,
+  wholeAllowed,
+  wholeRequest,
 } from "../src/permissions.js";
 import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { ContextObject } from "../src/engine/types.js";
@@ -209,11 +211,71 @@ describe("what a project may do beyond reading itself", () => {
       expect(said.mock.calls.join()).toContain("ctxfile allow");
       expect(settingsRequest(waiting)?.asks).toEqual([`keep ctxfile's data, with your approvals and memories, in ${path.join(realpathSync.native(root), "data")}`]);
       allowSettings(waiting, settingsRequest(waiting)!.hash, home);
-      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      const agreed = path.join(realpathSync.native(root), "data");
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(agreed);
       mkdirSync(path.join(root, "data")); // the yes outlives making the folder
-      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(agreed);
       expect(project({ cacheDir: "elsewhere" }).cacheDir).toBe(usual);
       said.mockRestore();
+    });
+
+    it.skipIf(process.platform === "win32")("stays with the data folder the user agreed to when a link later leads elsewhere", () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const [first, second] = ["first", "second"].map((name) => path.join(home, name));
+      for (const dir of [first!, second!]) mkdirSync(dir);
+      const link = path.join(root, "store");
+      symlinkSync(first!, link);
+      const settings = { cacheDir: "store" };
+      allowSettings(project(settings), settingsRequest(project(settings))!.hash, home);
+      const running = project(settings);
+      expect(running.cacheDir).toBe(realpathSync.native(first!));
+      rmSync(link);
+      symlinkSync(second!, link);
+      expect(realpathSync.native(running.cacheDir)).toBe(realpathSync.native(first!));
+      expect(project(settings).cacheDir).toBe(path.join(home, ".ctxfile"));
+      said.mockRestore();
+    });
+
+    it("keeps one data folder, whichever tokens and addresses ctxfile is started with", () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const settings = { cacheDir: "data", notion: { pageIds: ["page-1"] }, ollama: { summarize: true, model: "m" } };
+      const plain = project(settings);
+      allowSettings(plain, settingsRequest(plain)!.hash, home);
+      const agreed = path.join(realpathSync.native(root), "data");
+      for (const env of [{}, { NOTION_TOKEN: "ntn_test" }, { OLLAMA_BASE_URL: "http://127.0.0.1:9" }, { OLLAMA_BASE_URL: "http://models.example:1" }]) {
+        expect(loadConfig({ root, env, homedir: home }).cacheDir).toBe(agreed);
+      }
+      // Asking for more later doesn't move the data back either.
+      expect(project({ ...settings, ...service }).cacheDir).toBe(agreed);
+      said.mockRestore();
+    });
+
+    it("takes one yes for every way ctxfile is started: a token is often known to one tool only", () => {
+      const settings = { ...service, notion: { pageIds: ["page-1"] } };
+      const plain = project(settings);
+      const withToken = loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home });
+      const local = loadConfig({ root, env: { OLLAMA_BASE_URL: "http://localhost:9" }, homedir: home });
+      expect(settingsRequest(plain)!.asks).toContain("read the Notion pages page-1 with your NOTION_TOKEN");
+      expect(settingsRequest(withToken)).toEqual(settingsRequest(plain));
+      allowSettings(plain, settingsRequest(plain)!.hash, home);
+      for (const config of [plain, withToken, local]) expect(settingsAllowed(config, home)).toBe(true);
+    });
+
+    it("shows the Notion pages a project names before a token is there, and can take the yes for them", () => {
+      const config = project({ notion: { pageIds: ["page-1"] } });
+      expect(settingsRequest(config)).toBeNull(); // nothing can happen in this run
+      expect(wholeRequest(config)!.asks).toEqual(["read the Notion pages page-1 with your NOTION_TOKEN"]);
+      expect(wholeAllowed(config, home)).toBe(false);
+      allowSettings(config, wholeRequest(config)!.hash, home);
+      expect(wholeAllowed(config, home)).toBe(true);
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home }), home)).toBe(true);
+    });
+
+    it("doesn't take a yes to notes for a yes to Notion pages that wait for a token", () => {
+      const before = project({ notion: { pageIds: ["page-1"] } });
+      const after = project({ notion: { pageIds: ["page-1"] }, vaults: [{ path: home }] });
+      expect(allowVault(before, after, { path: home, exclude: [] }, home)).toBe(false);
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home }), home)).toBe(false);
     });
 
     it("needs no OK for the usual data folder, however it is written", () => {

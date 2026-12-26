@@ -9,9 +9,9 @@ import {
   SESSION_SOURCES,
   sessionSources,
   setSessionSources,
-  settingsAllowed,
-  settingsRequest,
   type SessionSource,
+  wholeAllowed,
+  wholeRequest,
 } from "./permissions.js";
 
 /**
@@ -72,13 +72,13 @@ const say = (text: string): void => console.error(text);
 export async function runAllow(argv: string[], { homedir, confirm = confirmOnTerminal, out = say }: AccessDeps = {}): Promise<void> {
   const args = parse(argv, []);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const request = settingsRequest(config);
+  const request = wholeRequest(config);
   if (request === null) {
     out("ctxfile: this project asks for nothing that needs your OK.");
     return;
   }
   out(`This project wants to:\n${request.asks.map((ask) => `  - ${ask}`).join("\n")}`);
-  if (settingsAllowed(config, homedir)) {
+  if (wholeAllowed(config, homedir)) {
     out("ctxfile: you already said yes to this. If these settings change, ctxfile asks again.");
     return;
   }

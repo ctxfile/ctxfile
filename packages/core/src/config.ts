@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSection } from "./export.js";
 import { futurePath } from "./paths.js";
-import { settingsAllowed } from "./permissions.js";
+import { agreedDataDir } from "./permissions.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
     Tokens configured with an explicit scope list never gain new scopes on
@@ -195,7 +195,9 @@ export interface ResolvedConfig {
   root: string;
   tokenBudget: number;
   maxFileTokens: number;
-  /** Where ctxfile keeps its data: ~/.ctxfile, or another folder the user agreed to. */
+  /** ctxfile's own folder, ~/.ctxfile. No project's settings move it, so what stops agents is kept here (see switches.ts). */
+  ownDir: string;
+  /** Where ctxfile keeps its data: ~/.ctxfile, or the true path of another folder the user agreed to. */
   cacheDir: string;
   /** Another data folder this project's settings name, agreed to or not. */
   askedCacheDir: string | null;
@@ -203,7 +205,8 @@ export interface ResolvedConfig {
   include: string[];
   exclude: string[];
   vaults: VaultSpec[];
-  notion: { token: string | null; pageIds: string[] };
+  /** `askedPageIds` are the pages the settings name; `pageIds` those that can be read, so none without a token. */
+  notion: { token: string | null; pageIds: string[]; askedPageIds: string[] };
   ollama: { baseUrl: string; model: string | null; summarize: boolean };
   voice: { whisperPath: string | null; modelPath: string | null; audioDir: string | null };
   consult: { providers: ConsultProviderSpec[] };
@@ -285,11 +288,11 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
 
   const homedir = opts.homedir ?? os.homedir();
   const readPath: PathReader = (p) => path.resolve(root, expandHome(p, homedir));
-  const usualDir = path.join(homedir, ".ctxfile");
-  const askedDir = fileConfig.cacheDir === undefined ? usualDir : readPath(fileConfig.cacheDir);
+  const ownDir = path.join(homedir, ".ctxfile");
+  const askedDir = fileConfig.cacheDir === undefined ? ownDir : readPath(fileConfig.cacheDir);
 
   const notionToken = env.NOTION_TOKEN?.trim() || null;
-  const pageIds = notionToken ? (fileConfig.notion?.pageIds ?? []) : [];
+  const askedPageIds = fileConfig.notion?.pageIds ?? [];
 
   // Overlap between a vault and the project root is double-reading in
   // BOTH directions: a vault nested under the root is walked by the file
@@ -323,13 +326,14 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     root,
     tokenBudget: fileConfig.tokenBudget ?? 50_000,
     maxFileTokens: fileConfig.maxFileTokens ?? 4_000,
-    cacheDir: usualDir,
-    askedCacheDir: futurePath(askedDir) === futurePath(usualDir) ? null : askedDir,
+    ownDir,
+    cacheDir: ownDir,
+    askedCacheDir: futurePath(askedDir) === futurePath(ownDir) ? null : askedDir,
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
     exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
     vaults,
-    notion: { token: notionToken, pageIds },
+    notion: { token: notionToken, pageIds: notionToken ? askedPageIds : [], askedPageIds },
     ollama: {
       baseUrl: env.OLLAMA_BASE_URL?.trim() || fileConfig.ollama?.baseUrl || "http://localhost:11434",
       model: fileConfig.ollama?.model ?? null,
@@ -370,7 +374,10 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     },
   };
   if (config.askedCacheDir === null) return config;
-  if (settingsAllowed(config, homedir)) return { ...config, cacheDir: config.askedCacheDir };
+  // Only this yes counts here, not the one for the other settings: those can
+  // differ with the environment, and a project must not end up with two stores.
+  const agreed = agreedDataDir(config, homedir);
+  if (agreed !== null) return { ...config, cacheDir: agreed };
   console.error("ctxfile: this project's settings name another data folder. Until you say yes with 'ctxfile allow', ctxfile keeps using ~/.ctxfile.");
   return config;
 }

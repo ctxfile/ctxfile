@@ -11,7 +11,7 @@ import { extractJsonPayload, memoryImportPrompt, memoryInputSchema, withMemoryDe
 import type { IngestStore } from "../storage/ingest-store.js";
 import type { MemoryListScope, MemoryListStatus, MemoryStore } from "../storage/memory-store.js";
 import { isThisComputer, providerTarget } from "../permissions.js";
-import { readTasksSwitch, writeTasksSwitch } from "../storage/task-store.js";
+import { switchTasks, tasksOff } from "../switches.js";
 import {
   isOpenState,
   TASK_CAPABILITIES,
@@ -419,7 +419,7 @@ export function createUiServer(deps: UiServerDeps): Server {
     const open = every.filter((t) => isOpenState(t.state));
     return {
       tasks: every.filter((t) => all || isOpenState(t.state)).map((t) => taskView(t, now, frozen(t.thread))),
-      off: readTasksSwitch(deps.config.cacheDir).off,
+      off: tasksOff(deps.config),
       proposals: deps.config.tasks.proposals,
       counts: {
         open: open.length,
@@ -492,7 +492,7 @@ export function createUiServer(deps: UiServerDeps): Server {
       const body = await readObjectBody(req);
       const off = body["off"];
       if (typeof off !== "boolean") throw new BodyError('body must be {"off": boolean}');
-      writeTasksSwitch(deps.config.cacheDir, { off, at: new Date(now).toISOString() });
+      switchTasks(deps.config, { off, at: new Date(now).toISOString() });
       sendJson(res, 200, { off });
       return;
     }

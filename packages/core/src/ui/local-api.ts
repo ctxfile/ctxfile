@@ -5,7 +5,7 @@ import type { ResolvedConfig } from "../config.js";
 import type { Provider } from "../consult/providers.js";
 import { consultProject } from "../local-tools.js";
 import type { EncryptedStores } from "../memory/stores.js";
-import { allowSettings, SESSION_SOURCES, sessionSources, setSessionSources, settingsAllowed, settingsRequest } from "../permissions.js";
+import { agreedDataDir, allowSettings, SESSION_SOURCES, sessionSources, setSessionSources, wholeAllowed, wholeRequest } from "../permissions.js";
 import { UserError } from "../user-error.js";
 import { openEventStream, readJsonBody, sendJson } from "./http.js";
 
@@ -34,10 +34,10 @@ const consultBody = z.object({ question: z.string().trim().min(1) });
 
 /** How each feature stands and what the user allowed, for GET /state. */
 export function localState({ config, homedir, env }: LocalApiDeps): Record<string, unknown> {
-  const request = settingsRequest(config);
-  const allowed = settingsAllowed(config, homedir);
+  const request = wholeRequest(config);
+  const allowed = wholeAllowed(config, homedir);
   // A running ctxfile keeps the data folder it started with.
-  const restart = allowed && config.askedCacheDir !== null && config.askedCacheDir !== config.cacheDir;
+  const restart = allowed && ![null, config.cacheDir].includes(agreedDataDir(config, homedir));
   return {
     capabilities: capabilities(config, { homedir, env }),
     permissions: {

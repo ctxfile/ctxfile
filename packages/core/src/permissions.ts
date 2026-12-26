@@ -22,6 +22,8 @@ interface Stored {
   sessions?: SessionSource[];
   /** The settings the user said yes to, as a hash. */
   settings?: string;
+  /** The data folder the user said yes to, by its true path. */
+  data?: string;
 }
 interface PermissionsFile {
   everywhere: Stored;
@@ -34,10 +36,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 function parseStored(value: unknown): Stored {
   if (!isRecord(value)) return {};
-  const { sessions, settings } = value;
+  const { sessions, settings, data } = value;
   return {
     ...(Array.isArray(sessions) ? { sessions: SESSION_SOURCES.filter((source) => sessions.includes(source)) } : {}),
     ...(typeof settings === "string" ? { settings } : {}),
+    ...(typeof data === "string" ? { data } : {}),
   };
 }
 
@@ -78,6 +81,8 @@ function update(homedir: string, root: string, change: Stored): void {
   const key = projectKey(root);
   write(homedir, { ...file, projects: { ...file.projects, [key]: { ...file.projects[key], ...change } } });
 }
+
+const stored = (homedir: string, root: string): Stored => read(homedir).projects[projectKey(root)] ?? {};
 
 /** The tools whose chats may be read for this project; its own choice wins over the general one. */
 export function sessionSources(root: string, homedir = os.homedir()): SessionSource[] {
@@ -147,8 +152,23 @@ export function serveAsks({ serve }: ResolvedConfig): string[] {
   ];
 }
 
-/** What this project's settings need the user's yes for; null when they ask for nothing beyond the project. */
+const askedDataDir = ({ askedCacheDir }: ResolvedConfig): string | null => (askedCacheDir === null ? null : futurePath(askedCacheDir));
+
+/**
+ * What this project's settings need the user's yes for in this run; null when
+ * they ask for nothing beyond the project. It is the whole request, so one yes
+ * serves every way ctxfile is started.
+ */
 export function settingsRequest(config: ResolvedConfig): SettingsRequest | null {
+  const request = wholeRequest(config);
+  const { askedPageIds, pageIds } = config.notion;
+  // Without a token nothing can be read from Notion, so pages alone don't need a yes yet.
+  const onlyPages = request?.asks.length === 1 && askedPageIds.length > 0 && pageIds.length === 0;
+  return onlyPages ? null : request;
+}
+
+/** Everything the settings name beyond the project, also Notion pages that wait for a token: often only the tool that starts ctxfile has it. */
+export function wholeRequest(config: ResolvedConfig): SettingsRequest | null {
   const asks: string[] = [];
   for (const spec of config.consult.providers) {
     const { url, keyEnv } = providerTarget(spec, config);
@@ -156,6 +176,7 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
     asks.push(`send this project's content${keyEnv === null ? "" : `, with the key in ${singleLine(keyEnv)},`} to ${singleLine(url) || "an unknown address"}`);
   }
   const { baseUrl, summarize } = config.ollama;
+  const usesOllama = summarize || config.consult.providers.some((spec) => spec.type === "ollama" && spec.baseUrl === undefined);
   const summary = summarize && !isThisComputer(baseUrl) ? `send this project's content to ${singleLine(baseUrl)}` : null;
   if (summary !== null && !asks.includes(summary)) asks.push(summary);
   const program = whisperProgram(config);
@@ -169,10 +190,10 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
     return notes === null ? [] : [{ notes, include: vault.include, exclude: vault.exclude }];
   });
   asks.push(...vaults.map(({ notes }) => `read the notes in ${singleLine(notes)}`));
-  const { pageIds } = config.notion;
+  const pageIds = config.notion.askedPageIds;
   if (pageIds.length > 0) asks.push(`read the Notion pages ${singleLine(pageIds.join(", "))} with your NOTION_TOKEN`);
   // Whoever wrote the project could have put approvals and memories there already.
-  const data = config.askedCacheDir === null ? null : futurePath(config.askedCacheDir);
+  const data = askedDataDir(config);
   if (data !== null) asks.push(`keep ctxfile's data, with your approvals and memories, in ${singleLine(data)}`);
   const ping = config.telemetry.enabled ? config.telemetry.endpoint : null;
   if (ping !== null) asks.push(`send a weekly usage ping, without any content, to ${singleLine(ping)}`);
@@ -182,7 +203,8 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
   const named = {
     consult: config.consult.providers,
     voice: { whisperPath: config.voice.whisperPath, modelPath, audioDir },
-    ollama: baseUrl,
+    // On this computer it needs no yes, and it may come from the user's own environment.
+    ollama: usesOllama && !isThisComputer(baseUrl) ? baseUrl : null,
     summary: summary !== null,
     vaults,
     pageIds,
@@ -193,9 +215,21 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
   return { hash: createHash("sha256").update(canonicalJson(named)).digest("hex"), asks };
 }
 
+/** Whether what the settings ask for in this run may happen. */
 export function settingsAllowed(config: ResolvedConfig, homedir = os.homedir()): boolean {
-  const request = settingsRequest(config);
-  return request === null || read(homedir).projects[projectKey(config.root)]?.settings === request.hash;
+  return settingsRequest(config) === null || wholeAllowed(config, homedir);
+}
+
+/** Whether the user said yes to everything the settings name. */
+export function wholeAllowed(config: ResolvedConfig, homedir = os.homedir()): boolean {
+  const request = wholeRequest(config);
+  return request === null || stored(homedir, config.root).settings === request.hash;
+}
+
+/** The data folder this project's settings name, by its true path; null unless the user said yes to exactly that place. */
+export function agreedDataDir(config: ResolvedConfig, homedir = os.homedir()): string | null {
+  const asked = askedDataDir(config);
+  return asked !== null && stored(homedir, config.root).data === asked ? asked : null;
 }
 
 /**
@@ -212,17 +246,18 @@ export function allowVault(
   const [vault, ...others] = after.vaults;
   if (vault === undefined || others.length > 0 || futurePath(vault.path) !== futurePath(asked.path)) return false;
   if (!asked.exclude.every((pattern) => vault.exclude.includes(pattern))) return false;
-  const rest = settingsRequest({ ...after, vaults: before.vaults });
-  if (!settingsAllowed(before, homedir) || rest?.hash !== settingsRequest(before)?.hash) return false;
-  const request = settingsRequest(after);
+  const rest = wholeRequest({ ...after, vaults: before.vaults });
+  if (!wholeAllowed(before, homedir) || rest?.hash !== wholeRequest(before)?.hash) return false;
+  const request = wholeRequest(after);
   if (request !== null) allowSettings(after, request.hash, homedir);
   return true;
 }
 
 /** Keeps the user's yes. `shown` is the hash of what they saw, so nothing can change in between. */
 export function allowSettings(config: ResolvedConfig, shown: string, homedir = os.homedir()): void {
-  const request = settingsRequest(config);
+  const request = wholeRequest(config);
   if (request === null) return;
   if (request.hash !== shown) throw new UserError("This project's settings changed in the meantime. Look at them again.");
-  update(homedir, config.root, { settings: request.hash });
+  const data = askedDataDir(config);
+  update(homedir, config.root, { settings: request.hash, ...(data === null ? {} : { data }) });
 }

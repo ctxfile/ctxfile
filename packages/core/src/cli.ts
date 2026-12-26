@@ -15,13 +15,10 @@ import { installHook, uninstallHook } from "./hooks.js";
 import { IngestStore } from "./storage/ingest-store.js";
 import {
   BEHAVIOR_HARNESSES,
-  clearBehaviorState,
   detectHarnesses,
   installBehavior,
-  readBehaviorState,
   renderBehavior,
   uninstallBehavior,
-  writeBehaviorState,
   type BehaviorHarness,
 } from "./behavior.js";
 import { createRuntime } from "./runtime.js";
@@ -47,6 +44,7 @@ import { UserError } from "./user-error.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
+import { forgetConsent, pauseCapture, resumeCapture, setConsent } from "./switches.js";
 import { CONNECT_USAGE, runConnect } from "./cli-connect.js";
 import { generateToken } from "./ui/security.js";
 import { createUiServer, DEFAULT_UI_PORT, listenOnAvailablePort } from "./ui/server.js";
@@ -377,7 +375,7 @@ async function runInit(argv: string[]): Promise<void> {
       removed += 1;
       console.error(`ctxfile: ${harness} behaviors ${result.action}: ${result.target}`);
     }
-    const hadState = clearBehaviorState(config.cacheDir);
+    const hadState = forgetConsent(config);
     if (removed === 0 && !hadState) {
       console.error("ctxfile: nothing to uninstall (no behavior files or consent found for this project).");
       return;
@@ -435,11 +433,7 @@ async function runInit(argv: string[]): Promise<void> {
     throw new Error("non-interactive shell: pass --yes (enable auto-capture) or --no-auto");
   }
 
-  writeBehaviorState(config.cacheDir, {
-    autoCapture: consent,
-    paused: false,
-    consentAt: new Date().toISOString(),
-  });
+  setConsent(config, consent, new Date().toISOString());
   if (!consent) {
     console.error("ctxfile: auto-capture stays OFF (recorded). Agents save only when you ask.");
     console.error("  Change your mind any time: ctxfile init --yes");
@@ -465,12 +459,8 @@ async function runInit(argv: string[]): Promise<void> {
 function runPauseResume(paused: boolean, argv: string[]): void {
   const args = parseArgs(argv);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const state = readBehaviorState(config.cacheDir);
-  writeBehaviorState(config.cacheDir, {
-    ...state,
-    paused,
-    pausedAt: paused ? new Date().toISOString() : undefined,
-  });
+  if (paused) pauseCapture(config, new Date().toISOString());
+  else resumeCapture(config);
   console.error(
     paused
       ? "ctxfile: auto-capture paused everywhere ('ctxfile resume' to re-enable; manual saves still work)"

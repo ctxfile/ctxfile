@@ -48,6 +48,15 @@ describe("what the user allows from the terminal", () => {
       expect(settingsAllowed(loadConfig({ root }), home)).toBe(false);
     });
 
+    it("takes the yes for Notion pages in a terminal that doesn't have the token", async () => {
+      writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["page-1"] } }));
+      await runAllow(["--root", root], deps());
+      expect(output()).toContain("read the Notion pages page-1 with your NOTION_TOKEN");
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" } }), home)).toBe(true);
+      await runAllow(["--root", root], deps());
+      expect(output()).toContain("already said yes");
+    });
+
     it("has nothing to ask for a project without such settings", async () => {
       await runAllow(["--root", root], deps());
       expect(confirm).not.toHaveBeenCalled();
