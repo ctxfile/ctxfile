@@ -63,8 +63,13 @@ export default function Changelog() {
                 </li>
                 <li>
                   A thread marked private stays on its computer: snapshots, exports and your other devices get
-                  nothing new from it, and nothing can be saved into it through a relay. Removing a session now
-                  also erases its text, on every device that syncs.
+                  nothing new from it, and nothing can be saved into it through a relay. A session that moves into
+                  one disappears from your vault and your other devices. Removing a session now also erases its
+                  text, on every device that syncs.
+                </li>
+                <li>
+                  One damaged or very large record no longer stops <code>ctxfile sync</code> from sharing the rest,
+                  and a first sync with many records waits for the relay instead of failing.
                 </li>
                 <li>
                   If you run a relay, update it. A handoff grant that may save could overwrite and read sessions
