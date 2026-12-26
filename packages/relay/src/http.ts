@@ -786,6 +786,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         await entry.server.close().catch(() => undefined);
       }
       sessions.clear();
+      clearViewCache();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     },
   };

@@ -59,34 +59,40 @@ export async function loadVaultPayloads(db: RelayDb, dataKey: Uint8Array, vault:
  * A short-lived cache of decrypted payloads per vault. Inbox-on-load adds a
  * list_tasks call to every session start, and decrypting a whole vault per
  * call does not scale. Entries are keyed on a fingerprint of the vault's blob
- * set (any write invalidates them), expire after a minute, and are bounded in
- * number. Plaintext stays in process memory only, as before; it now lives
- * for up to a minute instead of one request.
+ * set (any write invalidates them), are dropped a minute after they were
+ * decrypted whether or not anybody asks again (also when an operator's own
+ * command deleted the vault), and are bounded in number. Plaintext stays in
+ * process memory only.
  */
 const VIEW_CACHE_TTL_MS = 60_000;
 const VIEW_CACHE_MAX_VAULTS = 200;
-const viewCache = new Map<string, { fingerprint: string; at: number; payloads: SyncPayload[] }>();
+const viewCache = new Map<string, { fingerprint: string; payloads: SyncPayload[]; expiry: NodeJS.Timeout }>();
 
 /** Drops cached plaintext: for one vault (after it is deleted), or all. */
 export function clearViewCache(vaultId?: string): void {
-  if (vaultId === undefined) viewCache.clear();
-  else viewCache.delete(vaultId);
+  for (const id of vaultId === undefined ? [...viewCache.keys()] : [vaultId]) {
+    clearTimeout(viewCache.get(id)?.expiry);
+    viewCache.delete(id);
+  }
+}
+
+/** The vaults that have decrypted records in memory at this moment. */
+export function cachedVaults(): string[] {
+  return [...viewCache.keys()];
 }
 
 async function cachedPayloads(db: RelayDb, keyring: KeyProvider, vault: VaultRow): Promise<SyncPayload[]> {
   const dataKey = unwrapDataKey(keyring, vault);
   const fingerprint = db.blobFingerprint(vault.id);
-  const now = Date.now();
   const hit = viewCache.get(vault.id);
-  if (hit && hit.fingerprint === fingerprint && now - hit.at < VIEW_CACHE_TTL_MS) return hit.payloads;
+  if (hit && hit.fingerprint === fingerprint) return hit.payloads;
   const payloads = await loadVaultPayloads(db, dataKey, vault);
-  viewCache.delete(vault.id);
-  viewCache.set(vault.id, { fingerprint, at: now, payloads });
-  while (viewCache.size > VIEW_CACHE_MAX_VAULTS) {
-    const oldest = viewCache.keys().next().value;
-    if (oldest === undefined) break;
-    viewCache.delete(oldest);
-  }
+  clearViewCache(vault.id);
+  const expiry = setTimeout(() => viewCache.delete(vault.id), VIEW_CACHE_TTL_MS);
+  expiry.unref();
+  viewCache.set(vault.id, { fingerprint, payloads, expiry });
+  const [oldest] = viewCache.keys();
+  if (viewCache.size > VIEW_CACHE_MAX_VAULTS) clearViewCache(oldest);
   return payloads;
 }
 
