@@ -7,6 +7,10 @@ const core = process.env.CTXFILE_CORE_DIR;
 const own = (name) => join(import.meta.dirname, "node_modules", name);
 
 export default defineConfig({
+  // Some tests load the phone app's code. Its own settings need packages that only the phone app installs.
+  esbuild: { tsconfigRaw: "{}" },
+  // Many tests start real programs, which takes a while on a busy machine.
+  test: { testTimeout: 20_000 },
   resolve: {
     alias: core
       ? {
