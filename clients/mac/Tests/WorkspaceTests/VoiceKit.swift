@@ -185,6 +185,18 @@ func job(_ id: String, _ status: String) -> [String: Any] {
             return [label, value as? String].compactMap(\.self)
         }.filter { !$0.isEmpty }
     }
+    /// Replaces what is in the field with this placeholder, the way typing does. Whether there was one.
+    func type(_ text: String, into placeholder: String) async -> Bool {
+        guard let field = fields(in: host).first(where: { $0.placeholderString == placeholder }), window.makeFirstResponder(field),
+            let editor = field.currentEditor() as? NSTextView
+        else { return false }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        await settle()
+        wait()
+        return true
+    }
+    private func fields(in view: NSView) -> [NSTextField] { [view as? NSTextField].compactMap(\.self) + view.subviews.flatMap(fields) }
     /// Whether there was something to press with this name.
     func press(_ name: String) async -> Bool {
         let found = elements.first { ($0.accessibilityLabel?() ?? nil) == name && $0.accessibilityRole?() == .button }

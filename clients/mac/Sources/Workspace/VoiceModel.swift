@@ -3,7 +3,14 @@ import SwiftUI
 import os
 
 struct VoiceSettings: Codable, Equatable {
-    struct Choice: Codable, Equatable { var model = "", voice = "" }
+    struct Choice: Codable, Equatable {
+        var model = "", voice = ""
+        /// Why the station can't use it.
+        var problem: String? {
+            let long = VoiceConfiguration.takes(model) ? VoiceConfiguration.takes(voice) ? nil : "voice" : "model"
+            return long.map { "The name of that \($0) is too long. Check it in voice settings." }
+        }
+    }
     var provider = "grok"
     /// Model and voice, remembered per provider. Empty means the provider's default.
     var choices: [String: Choice] = [:]
@@ -205,11 +212,13 @@ struct VoiceKeys: Sendable {
         }
         if refused != nil { problem = WorkspaceFailure.keychain.message }
         hasKey = !value.key.isEmpty
-        value.model = choice.model.isEmpty ? nil : choice.model
-        value.voice = choice.voice.isEmpty ? nil : choice.voice
+        // The settings after these may take a right away, so a name the station can't take is left out.
+        if let unusable = choice.problem { problem = unusable }
+        value.model = choice.model.isEmpty || !VoiceConfiguration.takes(choice.model) ? nil : choice.model
+        value.voice = choice.voice.isEmpty || !VoiceConfiguration.takes(choice.voice) ? nil : choice.voice
         value.edits = settings.edits
         value.control = settings.control
-        value.models = now.models.filter { !$0.value.isEmpty }
+        value.models = now.models.filter { !$0.value.isEmpty && VoiceConfiguration.takes($0.value) }
         value.root = now.root
         value.folders = now.folders
         value.reference = now.reference
@@ -415,7 +424,14 @@ struct VoiceKeys: Sendable {
         if how == .muted { change { $0.muted = true } }
         if answering != nil || (live && state?.isHere == true) { connection?.send(VoiceCommand.stop) }
     }
-    func rename(_ name: String) { connection?.send(VoiceCommand.name(name)) }
+    /// The station decides which names it takes. It doesn't answer to one that is far too long, so that is said here.
+    @discardableResult func rename(_ name: String) -> Bool {
+        let fits = name.utf16.count <= VoiceCommand.longestName
+        problem = fits ? nil : "Use a name of 2 to 24 letters."
+        guard fits else { return false }
+        connection?.send(VoiceCommand.name(name))
+        return true
+    }
 
     // MARK: Tour
 
@@ -498,13 +514,17 @@ struct VoiceKeys: Sendable {
         tune()
     }
 
-    func choose(model: String? = nil, voice: String? = nil) {
-        change {
-            var choice = $0.choices[$0.provider] ?? .init()
-            if let model { choice.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if let voice { choice.voice = voice.trimmingCharacters(in: .whitespacesAndNewlines) }
-            $0.choices[$0.provider] = choice
+    /// Returns whether the names can be used. Others aren't kept.
+    @discardableResult func choose(model: String? = nil, voice: String? = nil) -> Bool {
+        var choice = choice
+        if let model { choice.model = model.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let voice { choice.voice = voice.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let unusable = choice.problem {
+            problem = unusable
+            return false
         }
+        change { $0.choices[$0.provider] = choice }
+        return true
     }
 
     /// Returns whether the key was stored. An empty value removes it.

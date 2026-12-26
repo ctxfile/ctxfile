@@ -162,10 +162,10 @@ struct VoiceSetup: View {
             key = ""
         }
         let words = name.trimmingCharacters(in: .whitespaces)
-        if !words.isEmpty, words != voice.name { voice.rename(words) }
+        if !words.isEmpty, words != voice.name, !voice.rename(words) { return false }
         let other = otherVoice.trimmingCharacters(in: .whitespaces)
         if modelName != voice.choice.model || (!other.isEmpty && other != voice.choice.voice) {
-            voice.choose(model: modelName, voice: other.isEmpty ? nil : other)
+            return voice.choose(model: modelName, voice: other.isEmpty ? nil : other)
         }
         return true
     }
