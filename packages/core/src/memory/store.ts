@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import Database from "better-sqlite3";
 import { redactContent } from "../redact.js";
 import { decrypt, encrypt, type EncryptedBlob } from "./crypto.js";
+import { EncryptedTable } from "./encrypted-table.js";
 
 export interface MemoryEntry {
   id: string;
@@ -24,25 +22,13 @@ interface Row {
   created_at: string;
 }
 
-/** AAD binding each ciphertext to its row's stable metadata, so a ciphertext
-    cannot be relocated to another row or have its id/agent/kind/provenance
-    altered without failing authentication. */
-function memoryAad(fields: { id: string; agentId: string; kind: string; provenance: string }): string {
-  return [fields.id, fields.agentId, fields.kind, fields.provenance].join("\n");
-}
-
-export class EncryptedMemoryStore {
-  private readonly db: Database.Database;
-
-  constructor(
-    dbPath: string,
-    private readonly key: Buffer
-  ) {
-    if (key.length !== 32) throw new Error("memory key must be 32 bytes");
-    mkdirSync(path.dirname(dbPath), { recursive: true });
-    this.db = new Database(dbPath);
-    this.db.pragma("journal_mode = WAL");
-    this.db.exec(`
+export class EncryptedMemoryStore extends EncryptedTable<Row> {
+  constructor(dbPath: string, key: Buffer) {
+    super(
+      dbPath,
+      key,
+      "memories",
+      `
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY,
         agent_id TEXT NOT NULL,
@@ -52,7 +38,13 @@ export class EncryptedMemoryStore {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_memories_agent ON memories (agent_id, created_at DESC);
-    `);
+    `
+    );
+  }
+
+  /** The row's stable metadata, so none of it can be altered either. */
+  protected aad(row: Omit<Row, "blob">): string {
+    return [row.id, row.agent_id, row.kind, row.provenance].join("\n");
   }
 
   remember(entry: Omit<MemoryEntry, "id" | "createdAt">): MemoryEntry {
@@ -65,18 +57,12 @@ export class EncryptedMemoryStore {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };
-    this.db
-      .prepare("INSERT INTO memories (id, agent_id, kind, blob, provenance, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(
-        full.id,
-        full.agentId,
-        full.kind,
-        JSON.stringify(
-          encrypt(full.content, this.key, memoryAad({ id: full.id, agentId: full.agentId, kind: full.kind, provenance: full.provenance }))
-        ),
-        full.provenance,
-        full.createdAt
-      );
+    const row = { id: full.id, agent_id: full.agentId, kind: full.kind, provenance: full.provenance, created_at: full.createdAt };
+    this.write(() =>
+      this.db
+        .prepare("INSERT INTO memories (id, agent_id, kind, blob, provenance, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.agent_id, row.kind, this.seal(row, full.content), row.provenance, row.created_at)
+    );
     return full;
   }
 
@@ -105,41 +91,24 @@ export class EncryptedMemoryStore {
     return results;
   }
 
-  /** Whether this key is the right one: it opens at least one entry, or there is none yet. */
-  readable(): boolean {
-    const rows = this.db.prepare("SELECT * FROM memories").all() as Row[];
-    return rows.length === 0 || rows.some((row) => this.decryptRow(row) !== null);
-  }
-
-  /** Decrypts a memory row. Rows written before AAD binding was added decrypt
-      without AAD; on that fallback path the row is migrated to the AAD-bound
-      format so it authenticates next time. Returns null if truly unreadable
-      (wrong key, tampered, or corrupt) so the caller fails closed. */
-  private decryptRow(row: Row): string | null {
-    let blob: EncryptedBlob;
+  /** Rows written before AAD binding was added decrypt without AAD; on that
+      fallback path the row is migrated to the AAD-bound format so it
+      authenticates next time. */
+  protected override decryptRow(row: Row, key = this.key): string | null {
+    const bound = super.decryptRow(row, key);
+    if (bound !== null) return bound;
+    let content: string;
     try {
-      blob = JSON.parse(row.blob) as EncryptedBlob;
+      content = decrypt(JSON.parse(row.blob) as EncryptedBlob, key);
     } catch {
       return null;
     }
-    const aad = memoryAad({ id: row.id, agentId: row.agent_id, kind: row.kind, provenance: row.provenance });
     try {
-      return decrypt(blob, this.key, aad);
+      this.db.prepare("UPDATE memories SET blob = ? WHERE id = ?").run(JSON.stringify(encrypt(content, key, this.aad(row))), row.id);
     } catch {
-      // Legacy (pre-AAD) row: try the unbound form, then migrate on success.
-      let content: string;
-      try {
-        content = decrypt(blob, this.key);
-      } catch {
-        return null;
-      }
-      try {
-        this.db.prepare("UPDATE memories SET blob = ? WHERE id = ?").run(JSON.stringify(encrypt(content, this.key, aad)), row.id);
-      } catch {
-        /* migration is best-effort; the content is still returned */
-      }
-      return content;
+      /* migration is best-effort; the content is still returned */
     }
+    return content;
   }
 
   /** Distinct agent ids present in the store — metadata only, nothing is decrypted. */
@@ -151,10 +120,6 @@ export class EncryptedMemoryStore {
   }
 
   forget(id: string): boolean {
-    return this.db.prepare("DELETE FROM memories WHERE id = ?").run(id).changes > 0;
-  }
-
-  close(): void {
-    this.db.close();
+    return this.delete(id);
   }
 }
