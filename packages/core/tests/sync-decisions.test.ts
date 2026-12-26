@@ -329,6 +329,36 @@ describe("what is in a private thread", () => {
     await settled([a, b]);
   });
 
+  it("isn't named when something that was shared moved there and is removed", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Work", "gift", 1_000);
+    await rounds([a, b]);
+    a.save("Plan", "other", 1_900);
+    a.mark("Plan", true, 2_000);
+    a.save("Plan", "gift", 3_000);
+    expect(a.store.remove(root, a.store.list(root).find(({ sessionId }) => sessionId === "gift")!.id, 4_000)).toBe(true);
+    await rounds([a, b]);
+    expect(b.sessions()).toEqual([]);
+    expect(await kept()).not.toContain("Plan");
+    expect(b.store.listThreads(root).map(({ title }) => title)).toEqual(["Work"]);
+    await settled([a, b]);
+  });
+
+  it("isn't left either by what is removed on another computer", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "gift", 1_000);
+    a.mark("Plan", true, 2_000);
+    a.mark("Plan", false, 2_100);
+    await rounds([a, b]);
+    a.mark("Plan", true, 3_000);
+    expect(a.store.remove(root, a.store.list(root)[0]!.id, 4_000)).toBe(true);
+    await rounds([a, b]);
+    expect(b.sessions()).toEqual([]);
+    // An agent that goes on there without naming the thread is still kept out.
+    expect(b.store.privateSessionIds(root)).toEqual(["gift"]);
+    await settled([a, b]);
+  });
+
   it("keeps the rules the user stated there on this computer too", async () => {
     const [a, b] = [computer("a"), computer("b")];
     const say = (title: string, id: string, rule: string, at: number) => {

@@ -911,7 +911,7 @@ export class IngestStore {
         naturalId,
         version: row.updated_at,
         deleted: row.deleted === 1,
-        payload: textEncoder.encode(JSON.stringify(row.deleted === 1 ? withoutText(payload) : payload)),
+        payload: textEncoder.encode(JSON.stringify(row.deleted === 1 ? tombstone(payload, isHidden) : payload)),
         ...(isHidden ? (row.deleted === 1 ? { onlyWith: naturalId } : { withheld: true }) : {}),
       });
     }
@@ -1088,12 +1088,12 @@ export class IngestStore {
 
   private applySessionPayload(root: string, payload: SessionSyncPayload): number {
     const existing = this.db
-      .prepare("SELECT id, updated_at FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?")
-      .get(root, payload.harness, payload.session_id) as { id: number; updated_at: number } | undefined;
+      .prepare("SELECT id, updated_at, thread_id FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?")
+      .get(root, payload.harness, payload.session_id) as { id: number; updated_at: number; thread_id: number | null } | undefined;
     if (existing && payload.updated_at <= existing.updated_at) return 0;
-    const threadId = payload.thread_title
-      ? this.ensureThread(root, payload.thread_title, payload.updated_at).id
-      : null;
+    // What was removed stays where it is known to be: its record doesn't name a private thread.
+    const stays = payload.deleted ? (existing?.thread_id ?? null) : null;
+    const threadId = payload.thread_title ? this.ensureThread(root, payload.thread_title, payload.updated_at).id : stays;
     if (!existing) {
       this.db
         .prepare(
@@ -1204,10 +1204,11 @@ function markedAt(thread: { private?: boolean | number; private_at?: number; las
   return thread.private ? thread.last_active : 0;
 }
 
-/** A removed entry says only that it is gone. */
-function withoutText(payload: SessionSyncPayload): SessionSyncPayload {
+/** A removed entry says only that it is gone, and never the name of a private thread. */
+function tombstone(payload: SessionSyncPayload, isHidden: boolean): SessionSyncPayload {
   return {
     ...payload,
+    ...(isHidden ? { thread_title: null, continues_from: null } : {}),
     summary: "",
     key_decisions: [],
     files_touched: [],
