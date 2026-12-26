@@ -46,6 +46,10 @@ struct LeadTurn: Sendable {
         let answer: String?
         let assignments: [Assignment]?
     }
+    private struct Answer {
+        let text: String
+        let model: String?
+    }
 
     func run(
         progress: @escaping @MainActor @Sendable (TurnPhase) -> Void = { _ in },
@@ -67,9 +71,9 @@ struct LeadTurn: Sendable {
         } else {
             await progress(.planning)
             let raw = try await call(lead, prompt: planPrompt, using: client)
-            if Proposal.parse(raw) != nil { return message(raw) }
-            let plan = try parse(raw)
-            if let answer = plan.answer { return message(answer) }
+            if Proposal.parse(raw.text) != nil { return message(raw) }
+            let plan = try parse(raw.text)
+            if let answer = plan.answer { return message(Answer(text: answer, model: raw.model)) }
             guard let assignments = plan.assignments else { throw WorkspaceFailure.plan }
             tasks = assignments
         }
@@ -99,11 +103,11 @@ struct LeadTurn: Sendable {
         return message(summary, contributions: results)
     }
 
-    private func message(_ response: String, contributions: [Contribution]? = nil) -> Message {
-        let proposal = Proposal.parse(response)
+    private func message(_ response: Answer, contributions: [Contribution]? = nil) -> Message {
+        let proposal = Proposal.parse(response.text)
         let source = coordinating || !team.isEmpty ? "Lead · " + lead.name : (api[lead]?.model ?? lead.clientName)
         return Message(
-            author: lead, text: proposal?.message ?? response, source: source,
+            author: lead, text: proposal?.message ?? response.text, source: source, model: response.model,
             suggestion: proposal, contributions: contributions)
     }
 
@@ -182,7 +186,7 @@ struct LeadTurn: Sendable {
                         Original user request: \(question)
                         """
                     let answer: String?
-                    do { answer = try await call(task.agent, prompt: prompt, evidence: evidence, using: client) } catch
+                    do { answer = try await call(task.agent, prompt: prompt, evidence: evidence, using: client).text } catch
                     {
                         try Task.checkCancellation()
                         answer = nil
@@ -197,7 +201,7 @@ struct LeadTurn: Sendable {
     }
 
     private func call(_ agent: Agent, prompt: String, evidence: String = "", using client: ClientRun) async throws
-        -> String
+        -> Answer
     {
         try Task.checkCancellation()
         var reference = context
@@ -221,6 +225,6 @@ struct LeadTurn: Sendable {
                 text: prompt, context: reference, endpoint: route?.endpoint))
         try Task.checkCancellation()
         guard let text = reply.text, !text.isEmpty else { throw WorkspaceFailure.client }
-        return text
+        return Answer(text: text, model: reply.model?.id)
     }
 }

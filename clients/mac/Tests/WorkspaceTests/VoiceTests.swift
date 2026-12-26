@@ -637,6 +637,122 @@ private func job(_ id: String, _ status: String) -> [String: Any] {
     #expect(workspace.active.messages.count == 2 && workspace.active.messages.allSatisfy { $0.queued == nil })
 }
 
+@MainActor private func answered(_ thread: UUID, root: String? = nil, _ text: String = "R") -> FinishedJob {
+    FinishedJob(id: "1", thread: thread, root: root, lead: .grok, task: "T", state: .done, replies: [.init(agent: .grok, text: text)])
+}
+
+@Test(arguments: [false, true]) @MainActor func anAnswerFindsTheEmptyThreadItWasAskedIn(isPrivate: Bool) throws {
+    let kit = try Kit()
+    let workspace = WorkspaceModel(voice: kit.model)
+    try kit.open()
+    workspace.automatic = true
+    workspace.active = Conversation(temporary: isPrivate)
+    let asked = workspace.active.id
+    workspace.open()
+    workspace.open()
+    #expect(workspace.threads.isEmpty)
+    workspace.record(answered(asked))
+    let thread = try #require(workspace.conversation(asked))
+    #expect(thread.messages.map(\.text) == ["T", "R"] && workspace.threads.map(\.id) == [asked])
+    #expect(thread.temporary == isPrivate)
+    #expect(thread.messages.allSatisfy { ($0.queued == true) == !isPrivate })
+}
+
+@Test @MainActor func anAnswerStaysInTheProjectItWasAskedIn() throws {
+    let kit = try Kit()
+    let workspace = WorkspaceModel(voice: kit.model)
+    try kit.open()
+    workspace.automatic = true
+    workspace.root = "/tmp/first"
+    let asked = workspace.active.id
+    workspace.root = "/tmp/second"
+    // The project changes without leaving an empty thread behind in the list.
+    #expect(workspace.active.id != asked && workspace.threads.map(\.root) == ["/tmp/second"])
+    workspace.record(answered(asked, root: "/tmp/first"))
+    let thread = try #require(workspace.conversation(asked))
+    #expect(thread.root == "/tmp/first" && thread.messages.map(\.queued) == [true, true])
+    #expect(workspace.active.root == "/tmp/second" && workspace.active.messages.isEmpty)
+}
+
+@Test @MainActor func aConversationLeavesItsProjectOnlyWhenNoAgentWorksInIt() throws {
+    let kit = try Kit()
+    let workspace = WorkspaceModel(voice: kit.model)
+    try kit.open()
+    workspace.active = Conversation(messages: [Message(author: nil, text: "Plan")], root: "/tmp/first")
+    let asked = workspace.active.id
+    workspace.root = "/tmp/second"
+    #expect(workspace.active.id == asked)
+    workspace.draft = "Not sent yet"
+    kit.model.receive(try state(jobs: [job("1", "working").merging(["thread": asked.uuidString]) { $1 }]))
+    workspace.root = "/tmp/third"
+    #expect(workspace.active.id != asked && workspace.active.root == "/tmp/third" && workspace.draft == "Not sent yet")
+    #expect(workspace.conversation(asked)?.root == "/tmp/second")
+}
+
+@Test @MainActor func workDoneInAnotherProjectIsKeptButNotShared() throws {
+    let workspace = WorkspaceModel()
+    workspace.automatic = true
+    workspace.active = Conversation(messages: [Message(author: nil, text: "Plan")], root: "/tmp/first")
+    let thread = workspace.active.id
+    // The voice was told to use another project meanwhile.
+    workspace.record(answered(thread, root: "/tmp/second"))
+    #expect(workspace.active.messages.suffix(2).map(\.text) == ["T", "R"])
+    #expect(workspace.active.pending.isEmpty)
+    workspace.record(answered(thread, root: "/tmp/first"))
+    workspace.record(answered(thread))
+    #expect(workspace.active.pending.count == 4)
+    workspace.active.root = nil
+    workspace.record(answered(thread, root: "/tmp/second"))
+    #expect(workspace.active.pending.count == 4)
+}
+
+@Test @MainActor func onlyTheQuestionAndTheFinalAnswerAreShared() {
+    let workspace = WorkspaceModel()
+    workspace.automatic = true
+    let thread = workspace.active.id
+    func discussion(_ state: VoiceState.Job.Status, _ replies: [FinishedJob.Answer]) -> FinishedJob {
+        FinishedJob(id: "1", thread: thread, lead: .grok, task: "Name it", state: state, replies: replies)
+    }
+    let talk: [FinishedJob.Answer] = [.init(agent: .grok, text: "Beacon"), .init(text: "Shorter"), .init(agent: .chatgpt, text: "Agreed")]
+    workspace.record(discussion(.stopped, talk))
+    workspace.record(discussion(.failed, talk))
+    #expect(workspace.active.messages.count == 8 && workspace.active.pending.isEmpty)
+    workspace.record(discussion(.done, talk + [.init(agent: .grok, text: "Glow")]))
+    #expect(workspace.active.messages.count == 13)
+    #expect(workspace.active.pending.map(\.text) == ["Name it", "Glow"])
+}
+
+@Test @MainActor func choosingTheOpenProjectBringsTheVoiceBackToIt() throws {
+    let kit = try Kit()
+    let workspace = WorkspaceModel(voice: kit.model)
+    kit.model.surroundings = { workspace.surroundings }
+    workspace.root = "/tmp/first"
+    try kit.open()
+    kit.model.refresh()
+    #expect(kit.connection.configurations.count == 1)
+    // The station follows a project only when it changes, and by voice it may be using another one.
+    workspace.work(in: "/tmp/first")
+    let roots = kit.connection.configurations.map { $0.contains(#""root":"/tmp/first""#) }
+    #expect(roots == [true, false, true])
+    #expect(kit.connection.configurations.allSatisfy { $0.contains(workspace.active.id.uuidString) })
+    kit.model.refresh()
+    #expect(kit.connection.configurations.count == 3)
+    workspace.work(in: "/tmp/second")
+    #expect(workspace.root == "/tmp/second")
+}
+
+@Test @MainActor func theStationNeverGetsMoreThanItAccepts() {
+    let workspace = WorkspaceModel()
+    workspace.recent = (0..<250).map { Conversation(root: "/tmp/\($0)") }
+    workspace.active = Conversation(messages: [Message(author: nil, text: String(repeating: "ü", count: 120_000), pinned: true)], root: "/tmp/249")
+    let folders = workspace.surroundings.folders
+    // One folder or character more, and it would refuse everything sent along, even a permission that was taken away.
+    #expect(folders.count == 200 && Set(folders).count == 200)
+    #expect(folders.contains("/tmp/249") && folders.contains("/tmp/0") && !folders.contains("/tmp/240"))
+    #expect(workspace.surroundings.reference.utf16.count <= 100_000)
+    #expect(workspace.surroundings.reference.contains("ü"))
+}
+
 @Test @MainActor func aRestartedStationDoesNotInheritHiddenResults() async throws {
     let kit = try Kit()
     try kit.open()

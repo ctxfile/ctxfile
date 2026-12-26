@@ -100,6 +100,17 @@ extension WorkspaceModel {
         Conversation(root: root, lead: lead, chatMode: mode == .lead ? .lead : .direct)
     }
 
+    /// Makes this the project agents work in, even if the voice has been told to use another one meanwhile.
+    func work(in folder: String) {
+        if root == folder { voice.returnToProject() } else { root = folder }
+    }
+
+    /// The projects agents asked by voice may be sent to. The station takes at most 200, so the latest come first.
+    var voiceFolders: [String] {
+        var known = Set<String>()
+        return threads.compactMap(\.root).filter { known.insert($0).inserted }.prefix(200).sorted()
+    }
+
     func openProject(_ project: ProjectSummary) {
         guard !locked else { return }
         let chosen = ([active] + recent).first(where: { $0.root == project.root }) ?? newProjectThread(project.root)

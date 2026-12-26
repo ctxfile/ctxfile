@@ -25,10 +25,24 @@ struct MemoryFact: Identifiable, Codable, Equatable, Sendable {
     let updatedAt: String
 }
 
+extension Message {
+    /// The most the helper takes for one message.
+    private static let shareable = 100_000
+    private static let shortened = "\n\n[Shortened. The whole message is in ctxfile on the Mac it came from.]"
+    /// Without any text there is nothing to share.
+    var isWaiting: Bool { queued == true && !text.isEmpty }
+    var isTooLongToShare: Bool { text.utf16.count > Self.shareable }
+    /// The text for other programs. Sent whole, one that is too long would be refused along with all that follow it.
+    var textToShare: String {
+        guard isTooLongToShare else { return text }
+        return String(decoding: text.utf16.prefix(Self.shareable - Self.shortened.utf16.count), as: UTF16.self) + Self.shortened
+    }
+}
+
 extension Conversation {
     var pending: [SharedEntry] {
-        messages.lazy.filter { $0.queued == true }.prefix(32).map {
-            SharedEntry(id: $0.id, speaker: $0.author?.name ?? "You", text: $0.text)
+        messages.lazy.filter(\.isWaiting).prefix(32).map {
+            SharedEntry(id: $0.id, speaker: $0.author?.name ?? "You", text: $0.textToShare)
         }
     }
 
@@ -42,18 +56,23 @@ extension Conversation {
         var changed = count != messages.count
         var indices: [String: Int] = [:]
         for i in messages.indices {
+            indices[messages[i].id.uuidString.lowercased()] = i
             if let key = messages[i].sharedKey { indices[key] = i }
             if sent.contains(messages[i].id) {
-                indices[messages[i].id.uuidString.lowercased()] = i
                 messages[i].queued = nil
                 changed = true
             }
         }
         for event in events {
             if let index = indices[event.key] ?? event.localID.flatMap({ indices[$0.lowercased()] }) {
-                if messages[index].sharedKey != event.key || messages[index].text != event.text {
+                // Others have a shortened copy of a message that is too long. Here it stays whole.
+                let isOwn = event.localID?.lowercased() == messages[index].id.uuidString.lowercased()
+                let isShortened = isOwn && messages[index].isTooLongToShare
+                let known = isShortened ? messages[index].sharedText : messages[index].text
+                if messages[index].sharedKey != event.key || known != event.text {
                     messages[index].sharedKey = event.key
-                    messages[index].text = event.text
+                    messages[index].queued = nil
+                    if isShortened { messages[index].sharedText = event.text } else { messages[index].text = event.text }
                     changed = true
                 }
             } else {
@@ -66,7 +85,25 @@ extension Conversation {
                 changed = true
             }
         }
-        return changed
+        return arrange(by: events) || changed
+    }
+
+    /// Puts shared messages in the order of the shared thread, and what still waits to be shared behind them.
+    /// Everything else stays behind the message it followed here.
+    private mutating func arrange(by events: [SharedEvent]) -> Bool {
+        let places = Dictionary(events.enumerated().map { ($1.key, $0) }) { first, _ in first }
+        var sections: [(place: Int, messages: [Message])] = [(-1, [])]
+        for message in messages {
+            if message.sharedKey != nil || message.isWaiting {
+                sections.append((message.sharedKey.flatMap { places[$0] } ?? events.count, [message]))
+            } else {
+                sections[sections.count - 1].messages.append(message)
+            }
+        }
+        let arranged = sections.enumerated().sorted { ($0.element.place, $0.offset) < ($1.element.place, $1.offset) }.flatMap(\.element.messages)
+        guard arranged.map(\.id) != messages.map(\.id) else { return false }
+        messages = arranged
+        return true
     }
 }
 
@@ -91,10 +128,24 @@ extension WorkspaceModel {
                 return
             }
         }
+        share(value, pausing: !value && (paused || automatic))
+    }
+
+    /// Ends sharing for good. Unlike after a pause nothing waits any more, and linked desktop chats go on.
+    func stopSharing() {
+        for index in active.messages.indices { active.messages[index].queued = nil }
+        for thread in recent.indices {
+            for index in recent[thread].messages.indices { recent[thread].messages[index].queued = nil }
+        }
+        share(false, pausing: false)
+        persist()
+    }
+
+    private func share(_ value: Bool, pausing: Bool) {
         shareReplies = false
-        paused = !value && (paused || automatic)
+        paused = pausing
         automatic = value
-        UserDefaults.standard.set(value ? "automatic" : paused ? "paused" : "off", forKey: "syncPreference")
+        preferences.set(value ? "automatic" : paused ? "paused" : "off", forKey: "syncPreference")
         showingSetup = false
         hints.removeAll()
         syncErrors.removeAll()
@@ -109,7 +160,7 @@ extension WorkspaceModel {
             let reply = try await run(Request(action: "registerClients"))
             guard let results = reply.registrations else { throw WorkspaceFailure.sync }
             registrations = results
-            UserDefaults.standard.set(results, forKey: "connectedClients")
+            preferences.set(results, forKey: "connectedClients")
         } catch { report(error, fallback: .sync) }
     }
 
@@ -182,7 +233,7 @@ extension WorkspaceModel {
             while syncing.contains(id) { try await Task.sleep(for: .milliseconds(50)) }
             let result = try await run(
                 Request(
-                    action: "forgetTurn", text: message.text, root: root,
+                    action: "forgetTurn", text: message.sharedText ?? message.text, root: root,
                     thread: link, eventKey: key))
             guard active.id == id, link == result.thread, let events = result.events else {
                 throw WorkspaceFailure.sync

@@ -219,6 +219,16 @@ struct VoiceKeys: Sendable {
         connection.send(value)
     }
 
+    /// Brings agents back to the project that is open here, after the voice was told to use another one.
+    /// The station follows the app only when its project changes, so it hears of no project first.
+    func returnToProject() {
+        guard let connection, var value = sent, value.root != nil else { return }
+        value.root = nil
+        sent = value
+        connection.send(value)
+        refresh()
+    }
+
     func receive(_ frame: StationFrame) {
         switch frame {
         case .state(let next):
@@ -501,9 +511,10 @@ extension WorkspaceModel {
     var surroundings: VoiceSurroundings {
         VoiceSurroundings(
             thread: active.id, models: Dictionary(uniqueKeysWithValues: modelIDs.map { ($0.rawValue, $1) }), root: root,
-            folders: Set(threads.compactMap(\.root)).sorted(),
+            folders: voiceFolders,
             // A private chat stays out of what agents and the voice service are told.
-            reference: active.temporary == true ? "" : active.context,
+            // Many long pins could exceed what the station takes, and it would refuse everything sent along.
+            reference: active.temporary == true ? "" : String(decoding: active.context.utf8.prefix(100_000), as: UTF8.self),
             memory: isAutomatic,
             isPrivate: active.temporary == true)
     }
@@ -523,13 +534,18 @@ extension WorkspaceModel {
     /// Keeps what was asked and answered by voice in the thread it came from. If that thread was
     /// removed in the meantime, the result is only on the voice screen.
     func record(_ job: FinishedJob) {
-        guard !job.replies.isEmpty, var thread = job.thread.flatMap(conversation) else { return }
+        guard !job.replies.isEmpty, var thread = job.thread.flatMap(origin) else { return }
         var entries = [Message(author: nil, text: job.task, source: "Voice")]
         entries += job.replies.map { reply in
             Message(author: reply.agent, text: reply.text, source: "Voice" + (reply.model.map { " · " + $0 } ?? ""))
         }
-        // The thread decides whether it is shared, not whichever one happens to be open now.
-        if automatic && thread.temporary != true { for index in entries.indices { entries[index].queued = true } }
+        // The thread decides whether it is shared, not whichever one happens to be open now. Like a typed turn,
+        // that is the question and the final answer. Work done in another project stays on this Mac.
+        let home = job.root.map(Bridge.physicalRoot), here = thread.root.map(Bridge.physicalRoot)
+        if automatic, thread.temporary != true, job.state == .done, job.replies.last?.agent == job.lead, home == nil || home == here {
+            entries[0].queued = true
+            entries[entries.count - 1].queued = true
+        }
         thread.messages += entries
         replaceThread(thread)
     }

@@ -163,10 +163,12 @@ export async function execute({
   });
 }
 
-export async function status(client: Client, cwd: string): Promise<Account> {
+export async function status(client: Client, cwd: string, signal?: AbortSignal): Promise<Account> {
   const check = providers[client.agent].status;
   if (!check) return "installed";
-  const result = await execute({ client, cwd, args: check.args, timeout: 10000 });
+  const result = await execute({ client, cwd, args: check.args, timeout: 10000, signal });
+  // Whoever stops the check says nothing about the account.
+  signal?.throwIfAborted();
   return result.code === 0 && !result.stopped && check.signedIn(result) ? "ready" : "signIn";
 }
 
@@ -193,14 +195,14 @@ export async function accounts(home = homedir()): Promise<Record<string, Account
 // Asking takes some clients seconds, so a running station remembers. An updated client is asked again.
 const lists = new Map<string, { until: number; models: Models }>();
 
-async function models(client: Client, cwd: string): Promise<Models | undefined> {
+async function models(client: Client, cwd: string, signal?: AbortSignal): Promise<Models | undefined> {
   const { models: source } = providers[client.agent];
   if (!source) return;
   const key = client.home + "\0" + client.binary + "\0" + statSync(client.binary).mtimeMs;
   const known = lists.get(key);
   if (known && known.until > Date.now()) return known.models;
   // Work can go on without a list that is only good to know.
-  const output = await execute({ client, cwd, args: source.args, timeout: source.required ? 15_000 : 5_000 });
+  const output = await execute({ client, cwd, args: source.args, timeout: source.required ? 15_000 : 5_000, signal });
   if (output.code !== 0 || output.stopped) return;
   try {
     const models = source.read(output.stdout);
@@ -355,9 +357,9 @@ export async function subscription({
   if (!client) return { error: "missing" };
   const cwd = mkdtempSync(join(tmpdir(), "ctxfile-turn-"));
   try {
-    if ((await status(client, cwd)) === "signIn") return { error: "signIn" };
+    if ((await status(client, cwd, signal)) === "signIn") return { error: "signIn" };
     const adapter = providers[agent];
-    const known = await models(client, cwd);
+    const known = await models(client, cwd, signal);
     // Naming the default model makes sure the one shown to the user is the one that runs.
     model ??= known?.usual && modelID.parse(known.usual.id);
     if (!model && adapter.models?.required) return { error: "client" };

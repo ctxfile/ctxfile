@@ -183,6 +183,9 @@ struct RootView: View {
         .sheet(item: $model.panel) { panel in
             PanelView(model: model, panel: panel)
         }
+        .confirmationDialog("Discard your unsent draft?", isPresented: Binding(get: { model.next != nil }, set: { if !$0 { model.next = nil } }), presenting: model.next) { thread in
+            Button("Discard draft", role: .destructive) { model.discardDraft(for: thread) }
+        }
         .alert("ctxfile", isPresented: Binding(get: { model.notice != nil && model.panel == nil }, set: { if !$0 { model.notice = nil } })) {
             Button("OK") { model.notice = nil }
         } message: { Text(model.notice ?? "") }
@@ -193,12 +196,7 @@ struct Sidebar: View {
     @Bindable var model: WorkspaceModel
     @State private var deleting: Conversation?
     @State private var erase = false
-    @State private var next: Conversation?
     @State private var filter = ""
-
-    private func switchTo(_ thread: Conversation) {
-        if model.draft.isEmpty { model.open(thread) } else { next = thread }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -209,7 +207,7 @@ struct Sidebar: View {
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(Color.accent.opacity(0.15), in: Capsule())
             }.padding(.vertical, 18).padding(.leading, 7)
-            Button { switchTo(Conversation()) } label: {
+            Button { model.visit(Conversation()) } label: {
                 HStack {
                     Image(systemName: "square.and.pencil")
                     Text("New thread").fontWeight(.medium)
@@ -217,7 +215,7 @@ struct Sidebar: View {
                     Text("⌘N").foregroundStyle(.secondary)
                 }.padding(11).background(.background, in: RoundedRectangle(cornerRadius: 10))
             }.buttonStyle(.plain).disabled(model.locked)
-            Button { switchTo(Conversation(temporary: true)) } label: {
+            Button { model.visit(Conversation(temporary: true)) } label: {
                 Label("New private chat", systemImage: "eye.slash").padding(9)
             }.buttonStyle(.plain).disabled(model.locked)
             row("Voice", icon: "waveform", target: .voice)
@@ -244,7 +242,7 @@ struct Sidebar: View {
                     }
                     ForEach(model.threads.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) || $0.messages.contains { $0.text.localizedCaseInsensitiveContains(filter) } }) { thread in
                         HStack {
-                            Button { switchTo(thread) } label: {
+                            Button { model.visit(thread) } label: {
                                 Text(thread.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                             }.buttonStyle(.plain)
                             Button("Delete thread", systemImage: "trash") { deleting = thread }
@@ -270,9 +268,6 @@ struct Sidebar: View {
         }
         .confirmationDialog("Delete this Mac copy? MCP and provider copies will remain.", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { thread in
             Button("Delete", role: .destructive) { model.remove(thread.id) }
-        }
-        .confirmationDialog("Discard your unsent draft?", isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } }), presenting: next) { thread in
-            Button("Discard draft", role: .destructive) { model.open(thread) }
         }
     }
     private func section(_ name: String) -> some View {

@@ -55,11 +55,16 @@ struct Connection: Codable {
             if active.root != newValue {
                 // An answer on its way belongs to the project it was asked in.
                 guard !locked else { return }
-                if (automatic || active.mirror != nil) && (!active.messages.isEmpty || active.mirror != nil || active.desktop != nil) {
+                if belongsToProject {
                     let pending = draft
                     open(Conversation(root: newValue, lead: lead, team: active.team, chatMode: mode, temporary: active.temporary))
                     draft = pending
                     return
+                }
+                // An agent asked by voice may still answer here, so this thread's identity stays with its project.
+                if voice.running, active.messages.isEmpty {
+                    left[active.id] = active
+                    active.id = UUID()
                 }
                 if active.root != nil { active.project = "" }
                 active.mirror = nil
@@ -73,7 +78,8 @@ struct Connection: Codable {
     }
     var syncingDesktop = false
     var syncIssues: Set<UUID> = []
-    var desktopDraft = ""
+    /// The draft as it was when its review began. What gets sent is trimmed and redacted.
+    var reviewedDraft = ""
     var handoffQuestion = ""
     var customEndpoint: String?
     var screen: Screen = .workspace
@@ -92,6 +98,8 @@ struct Connection: Codable {
     }
     var recent: [Conversation] = []
     var draft = ""
+    /// The thread that opens once the person agrees to discard the draft.
+    var next: Conversation?
     var defaultLead: Agent?
     var mode: ChatMode {
         get { active.chatMode ?? (active.team?.isEmpty == false ? .lead : .direct) }
@@ -116,6 +124,8 @@ struct Connection: Codable {
     var vaultStatus = ""
     var vaultChecked: Date?
     var checkingVault = false
+    /// Counts up when a vault is disconnected.
+    @ObservationIgnored var vaultSession = 0
     var saving = false
     var registering = false
     var registrations: [String: String] = [:]
@@ -128,14 +138,27 @@ struct Connection: Codable {
     var lastSync: [UUID: Date] = [:]
     private var loaded = false
     private var loadedAPI = false
-    private var historyUnavailable = false
+    /// Why saved threads can't be opened or updated until the app starts again.
+    private var historyProblem: WorkspaceFailure?
     private var tasks: [Agent: Task<Void, Never>] = [:]
+    /// Empty threads the person moved on from while the voice was on. They aren't shown unless an agent answers in one.
+    private var left: [UUID: Conversation] = [:]
     let browser = BrowserPool()
     let voice: VoiceModel
+    @ObservationIgnored private let history: History
+    @ObservationIgnored let secrets: Secrets
+    @ObservationIgnored let preferences: UserDefaults
     var look = Look.saved() { didSet { look.save(); look.wear() } }
 
     var locked: Bool { busy || !running.isEmpty }
     var recipients: [Agent] { Agent.allCases.filter(selected.contains) }
+    /// Whether the conversation holds something that would end up in the wrong project if its folder changed:
+    /// what is or may still be shared, a linked chat, or the question an agent is working on. A pause changes none of that.
+    private var belongsToProject: Bool {
+        if active.mirror != nil || active.messages.contains(where: { $0.queued == true }) { return true }
+        if active.messages.isEmpty { return (automatic || paused) && active.desktop != nil }
+        return automatic || paused || voice.state?.jobs.contains { $0.thread == active.id && $0.state == .working } == true
+    }
     var threads: [Conversation] {
         ([active] + recent).filter { !$0.messages.isEmpty || !$0.project.isEmpty || $0.root != nil }
     }
@@ -147,33 +170,37 @@ struct Connection: Codable {
         notice = reason.message
     }
 
-    init(voice: VoiceModel = VoiceModel()) { self.voice = voice }
+    /// Tests hand in their own file, secrets and preferences.
+    init(voice: VoiceModel = VoiceModel(), history: History = History(), secrets: Secrets = Secrets(), preferences: UserDefaults = .standard) {
+        self.voice = voice
+        self.history = history
+        self.secrets = secrets
+        self.preferences = preferences
+    }
 
     func load() {
         guard !loaded else { return }
         loaded = true
-        if let name = UserDefaults.standard.string(forKey: "defaultLead"),
+        if let name = preferences.string(forKey: "defaultLead"),
             let value = Agent(rawValue: name), Agent.web.contains(value)
         {
             defaultLead = value
         }
         for agent in Agent.web {
-            modelIDs[agent] = UserDefaults.standard.string(forKey: "model." + agent.rawValue)
+            modelIDs[agent] = preferences.string(forKey: "model." + agent.rawValue)
         }
         do {
-            recent = try History.load()
-            saving = FileManager.default.fileExists(atPath: History.file.path)
+            recent = try history.load()
+            saving = history.exists
             restoreVault()
-            let preference = UserDefaults.standard.string(forKey: "syncPreference")
+            let preference = preferences.string(forKey: "syncPreference")
             automatic = saving && preference == "automatic"
-            paused = preference == "paused"
+            // Without saved threads there is nothing a pause could keep waiting.
+            paused = saving && preference == "paused"
             if automatic, !recent.isEmpty { active = recent.removeFirst() }
-            registrations = UserDefaults.standard.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
+            registrations = preferences.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
             showingSetup = preference == nil || (!saving && preference == "automatic")
-        } catch {
-            historyUnavailable = true
-            report(error, fallback: .history)
-        }
+        } catch { stopSaving(error) }
         connectVoice()
     }
 
@@ -191,14 +218,26 @@ struct Connection: Codable {
     }
 
     func connection(for agent: Agent) throws -> Connection? {
-        guard let data = try Keychain.read(agent.rawValue) else { return nil }
+        guard let data = try secrets.read(agent.rawValue) else { return nil }
         return try JSONDecoder().decode(Connection.self, from: data)
+    }
+
+    /// Whether a connection is still the one the review shows. Another copy of the app may have changed it.
+    /// If so, the next review shows the new one.
+    private func isAsShown(_ agent: Agent, _ found: Connection) -> Bool {
+        let sameModel = connected[agent] == nil || connected[agent] == found.model
+        guard sameModel && (agent != .custom || customEndpoint == found.endpoint) else {
+            connected[agent] = found.model
+            if agent == .custom { customEndpoint = found.endpoint }
+            return false
+        }
+        return true
     }
 
     func update(_ agent: Agent, model: String, key: String, endpoint: String? = nil, remove: Bool = false) {
         do {
             if remove {
-                try Keychain.set(nil, for: agent.rawValue)
+                try secrets.write(nil, agent.rawValue)
                 connected[agent] = nil
                 if agent == .custom { customEndpoint = nil }
                 useAPI.remove(agent)
@@ -207,7 +246,7 @@ struct Connection: Codable {
                 let value = try Connection.validated(
                     agent: agent, model: model, key: key, endpoint: endpoint,
                     previous: connection(for: agent))
-                try Keychain.set(JSONEncoder().encode(value), for: agent.rawValue)
+                try secrets.write(JSONEncoder().encode(value), agent.rawValue)
                 connected[agent] = value.model
                 if agent == .custom { customEndpoint = endpoint }
                 selected.insert(agent)
@@ -218,40 +257,50 @@ struct Connection: Codable {
     }
 
     func enableHistory() {
-        guard !historyUnavailable else {
-            notice = WorkspaceFailure.history.message
+        if let historyProblem {
+            notice = historyProblem.message
             return
         }
         do {
-            try History.save(savedThreads)
+            try history.save(savedThreads)
             saving = true
-        } catch { report(error, fallback: .history) }
+        } catch { saveFailed(error) }
+    }
+
+    private func stopSaving(_ error: Error) {
+        saving = false
+        historyProblem = error as? WorkspaceFailure ?? .history
+        report(error, fallback: .history)
+    }
+
+    private func saveFailed(_ error: Error) {
+        if error as? WorkspaceFailure == .historyInUse { stopSaving(error) } else { report(error, fallback: .history) }
     }
 
     func eraseHistory() {
         do {
-            if FileManager.default.fileExists(atPath: History.file.path) {
-                try FileManager.default.removeItem(at: History.file)
-            }
-            setAutomatic(false)
-            disconnectVault()
+            try history.erase()
             saving = false
+            stopSharing()
+            disconnectVault()
             recent = []
-            active = Conversation()
-            draft = ""
+            left = [:]
+            active = Conversation(temporary: draft.isEmpty ? nil : active.temporary)
             failures = [:]
-            historyUnavailable = false
+            historyProblem = nil
         } catch { report(error, fallback: .history) }
     }
 
     func persist() {
         guard saving else { return }
-        do { try History.save(savedThreads) } catch { report(error, fallback: .history) }
+        do { try history.save(savedThreads) } catch { saveFailed(error) }
     }
 
     func open(_ conversation: Conversation = Conversation()) {
         guard !locked else { return }
-        recent = threads.filter { $0.id != conversation.id }
+        let shown = threads
+        if voice.running, !shown.contains(where: { $0.id == active.id }) { left[active.id] = active }
+        recent = shown.filter { $0.id != conversation.id }
         active = conversation
         if active.lead == nil { active.lead = lead }
         failures = [:]
@@ -260,19 +309,46 @@ struct Connection: Codable {
         screen = .workspace
     }
 
+    /// The thread something was asked in by voice, wherever the person has gone since.
+    func origin(_ id: UUID) -> Conversation? {
+        if let thread = left.removeValue(forKey: id) { recent.insert(thread, at: 0) }
+        return conversation(id)
+    }
+
+    /// Goes to a thread, but asks first when that would cost the person an unsent draft.
+    func visit(_ thread: Conversation) {
+        if thread.id == active.id {
+            screen = .workspace
+        } else if !locked {
+            if draft.isEmpty { open(thread) } else { next = thread }
+        }
+    }
+
+    /// Opens the thread as it is now: an agent may have answered in it while the question was on screen.
+    func discardDraft(for thread: Conversation) {
+        next = nil
+        open(conversation(thread.id) ?? thread)
+    }
+
+    /// Clears what has just been sent or saved, unless the person typed on in the meantime.
+    func clearDraft(_ sent: String) {
+        if [sent, reviewedDraft].contains(draft) { draft = "" }
+        reviewedDraft = ""
+    }
+
     func remove(_ id: UUID) {
         guard !locked else { return }
         recent = recent.filter { $0.id != id }
         if id == active.id {
-            active = Conversation()
-            draft = ""
+            // What isn't sent yet stays, and stays private if it was written for a private chat.
+            active = Conversation(temporary: draft.isEmpty ? nil : active.temporary)
             failures = [:]
         }
         persist()
     }
 
-    func sanitize(_ text: String) async throws -> String {
-        guard let result = try await Bridge.run(Request(action: "sanitize", text: text)).text else {
+    func sanitize(_ text: String, using run: ClientRun = Bridge.run) async throws -> String {
+        guard let result = try await run(Request(action: "sanitize", text: text)).text else {
             throw WorkspaceFailure.invalid
         }
         return result
@@ -307,7 +383,7 @@ struct Connection: Codable {
             mode = preferredMode
             draft = pending
         }
-        self.root = path
+        work(in: path)
         persist()
         if openWorkspace || newThread { screen = .workspace }
     }
@@ -330,11 +406,11 @@ struct Connection: Codable {
         screen = .workspace
     }
 
-    func finishHandoff(_ agent: Agent) {
-        copy(preview)
+    func finishHandoff(_ agent: Agent, to pasteboard: NSPasteboard = .general) {
+        copy(preview, to: pasteboard)
         if !handoffQuestion.isEmpty {
             active.messages.append(capture(Message(author: nil, text: handoffQuestion)))
-            draft = ""
+            clearDraft(handoffQuestion)
             persist()
         }
         handoffQuestion = ""
@@ -342,32 +418,34 @@ struct Connection: Codable {
         screen = .web(agent)
     }
 
-    func prepare(_ agent: Agent? = nil) {
-        guard !locked else { return }
+    @discardableResult
+    func prepare(_ agent: Agent? = nil, using run: @escaping ClientRun = Bridge.run) -> Task<Void, Never>? {
+        guard !locked else { return nil }
         busy = true
-        Task {
+        reviewedDraft = draft
+        return Task {
             defer { busy = false }
             do {
-                let prompt = try await sanitize(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                let prompt = try await sanitize(draft.trimmingCharacters(in: .whitespacesAndNewlines), using: run)
                 if let agent {
                     handoffQuestion = prompt
-                    let reference = try await prepareReview()
+                    let reference = try await prepareReview(using: run)
                     preview = active.handoff(prompt: prompt, reference: reference)
                     panel = .handoff(agent)
                 } else {
                     preview = prompt
-                    reviewedContext = try await prepareReview()
+                    reviewedContext = try await prepareReview(using: run)
                     panel = mode == .api ? .review : .turn
                 }
             } catch { report(error) }
         }
     }
 
-    func acceptText(_ text: String, agent: Agent? = nil, project: Bool = false) async {
+    func acceptText(_ text: String, agent: Agent? = nil, project: Bool = false, using run: ClientRun = Bridge.run) async {
         busy = true
         defer { busy = false }
         do {
-            let value = try await sanitize(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let value = try await sanitize(text.trimmingCharacters(in: .whitespacesAndNewlines), using: run)
             if project {
                 guard value.utf8.count <= 20000 else { throw WorkspaceFailure.invalid }
                 active.project = value
@@ -377,7 +455,7 @@ struct Connection: Codable {
                 screen = .workspace
             } else {
                 active.messages.append(capture(Message(author: nil, text: value)))
-                draft = ""
+                clearDraft(text)
             }
             panel = nil
             persist()
@@ -395,7 +473,17 @@ struct Connection: Codable {
         let context = panel?.id == Panel.review.id ? reviewedContext : active.context
         guard !locked, !recipients.isEmpty, !question.isEmpty else { return [] }
         panel = nil
-        draft = ""
+        // Read once, so that what was checked is what gets used.
+        let found = Dictionary(uniqueKeysWithValues: recipients.map { agent in (agent, Result { try lookup(agent) }) })
+        let changed = found.filter { agent, result in
+            guard let connection = try? result.get() else { return false }
+            return !isAsShown(agent, connection)
+        }
+        guard changed.isEmpty else {
+            notice = WorkspaceFailure.connection.message
+            return []
+        }
+        clearDraft(question)
         failures = [:]
         let questionMessage = Message(author: nil, text: question)
         active.messages.append(capture(questionMessage))
@@ -409,7 +497,7 @@ struct Connection: Codable {
                 }
                 do {
                     try Task.checkCancellation()
-                    guard let item = try lookup(agent) else { throw WorkspaceFailure.keychain }
+                    guard let item = try found[agent]?.get() else { throw WorkspaceFailure.keychain }
                     let request = Request(
                         action: "ask", agent: agent, key: item.key, model: item.model, text: question, context: context,
                         endpoint: item.endpoint)
@@ -439,9 +527,8 @@ struct Connection: Codable {
         var api: [Agent: Connection] = [:]
         do {
             for person in participants where useAPI.contains(person) {
-                guard let value = try connection(for: person), value.model == connected[person] else {
-                    throw WorkspaceFailure.keychain
-                }
+                guard let value = try connection(for: person) else { throw WorkspaceFailure.keychain }
+                guard isAsShown(person, value) else { throw WorkspaceFailure.connection }
                 api[person] = value
             }
         } catch {
@@ -469,11 +556,11 @@ struct Connection: Codable {
                 try Task.checkCancellation()
                 let prompt = Message(author: nil, text: question)
                 answer.work = WorkRecord(
-                    thread: active.id, request: prompt.id, agent: agent, model: turn.models[agent],
+                    thread: active.id, request: prompt.id, agent: agent, model: answer.model ?? turn.models[agent],
                     mode: mode, sources: active.links, assistants: answer.contributions?.map(\.agent) ?? [],
                     apiAgents: Agent.web.filter { turn.api[$0] != nil })
                 active.messages.append(contentsOf: [capture(prompt), capture(answer)])
-                draft = ""
+                clearDraft(question)
                 persist()
                 await saveTurn(question: question, answer: answer, using: client)
             } catch {
@@ -487,8 +574,8 @@ struct Connection: Codable {
     }
 
     func stop() { for task in tasks.values { task.cancel() } }
-    func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    func copy(_ text: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 }

@@ -1,5 +1,12 @@
 import Foundation
 
+/// The website a part of a page belongs to. Port 0 is the usual one.
+struct WebOrigin: Equatable, Sendable {
+    let scheme: String
+    let host: String
+    let port: Int
+}
+
 enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
     case chatgpt, claude, gemini, grok, muse, custom
     static let web = allCases.filter { $0 != .custom }
@@ -45,6 +52,20 @@ enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
         case .muse: URL(string: "https://dev.meta.ai/")!
         }
     }
+    /// Where the chat itself lives. Sign-in pages and a company's other sites may open too, but never receive files.
+    private var chatHosts: [String] {
+        switch self {
+        case .chatgpt: ["chatgpt.com"]
+        case .claude: ["claude.ai"]
+        case .gemini: ["gemini.google.com"]
+        case .grok: ["grok.com"]
+        case .muse: ["muse.ai", "meta.ai", "www.meta.ai"]
+        case .custom: []
+        }
+    }
+    func takesFiles(at origin: WebOrigin) -> Bool {
+        origin.scheme == "https" && [0, 443].contains(origin.port) && chatHosts.contains(origin.host.lowercased())
+    }
     func permits(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased(), url.user == nil, url.password == nil else {
             return false
@@ -61,6 +82,8 @@ struct Message: Identifiable, Codable, Sendable {
     var text: String
     var date = Date()
     var source: String? = nil
+    /// The model that wrote it, when its client says.
+    var model: String? = nil
     var work: WorkRecord? = nil
     var suggestion: Proposal? = nil
     var contributions: [Contribution]? = nil
@@ -69,6 +92,8 @@ struct Message: Identifiable, Codable, Sendable {
     var sharedKey: String?
     var queued: Bool?
     var speaker: String?
+    /// What other programs have instead, when the text is longer than what can be shared.
+    var sharedText: String?
     var isLead: Bool { source?.hasPrefix("Lead · ") == true }
     var label: String { speaker ?? author?.name ?? (source == "ctxfile" ? "Shared context" : "You") }
 }
@@ -112,12 +137,13 @@ struct Conversation: Identifiable, Codable, Sendable {
 }
 
 enum WorkspaceFailure: String, Error, Sendable {
-    case sync, github, branch, publish, session, sessionInUse
+    case sync, paused, github, branch, publish, session, sessionInUse
     case missing, signIn, client, plan, timeout, blocked
-    case file, limit, update, microphone, provider, credential, folder, invalid, offline, helper, keychain, history, cancelled
+    case file, limit, update, microphone, provider, credential, folder, invalid, offline, helper, keychain, connection, history, historyInUse, cancelled
     var message: String {
         switch self {
         case .sync: "Couldn’t update shared memory. Check the project and retry in Memory Center."
+        case .paused: "ctxfile is paused, so this answer stays in this chat only. Resume ctxfile, then turn saving to the MCP thread on again."
         case .sessionInUse: "This chat is already open in Claude or Terminal. Continue there. Sync stays connected."
         case .session: "Couldn’t access the linked chat. Check the desktop app and client version, then retry."
         case .branch:
@@ -144,6 +170,10 @@ enum WorkspaceFailure: String, Error, Sendable {
         case .helper: "The local helper couldn’t start. Reopen ctxfile or reinstall the app."
         case .keychain: "Allow Keychain access to use this connection."
         case .history: "Couldn’t open or update saved threads. Your previous file is preserved."
+        case .connection:
+            "The model or address of an API connection was changed by another copy of ctxfile. Nothing was sent. Review your question again to see where it goes now."
+        case .historyInUse:
+            "Your saved threads are in use or were changed by another copy of ctxfile. Quit the other one, then reopen this one. Until then new threads here aren’t saved."
         case .cancelled: "Request stopped."
         }
     }

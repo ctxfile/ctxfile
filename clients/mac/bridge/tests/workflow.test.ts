@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { IngestStore, memoryInputSchema } from "ctxfile";
+import { IngestStore, memoryInputSchema, writeBehaviorState } from "ctxfile";
 import { perform, type DesktopServices } from "../service.js";
 import { draftPull, reviewBranch, type Runner } from "../github.js";
 
@@ -121,6 +121,21 @@ it("fails closed on credential-bearing remotes, unpublished branches and untrust
   ]) {
     await expect(reviewBranch(root, runner(remote))).rejects.toThrow();
   }
+});
+
+it("saves nothing by itself while ctxfile is paused, but still what the person shares", async () => {
+  const share = { action: "share", root, title: "Plan", text: "Shared by hand" };
+  const { thread } = await perform(share, services);
+  const turn = { action: "append", root, id: thread?.id, title: "Plan", text: "Saved after a reply" };
+  writeBehaviorState(home, { autoCapture: true, paused: true });
+  expect(await perform(turn, services)).toEqual({ error: "paused" });
+  expect((await perform({ ...share, text: "Again by hand" }, services)).thread?.id).toBe(thread?.id);
+  const read = async () => (await perform({ action: "resume", root, id: thread?.id }, services)).text;
+  expect(await read()).toContain("Again by hand");
+  expect(await read()).not.toContain(turn.text);
+  writeBehaviorState(home, { autoCapture: true, paused: false });
+  expect((await perform(turn, services)).thread?.id).toBe(thread?.id);
+  expect(await read()).toContain(turn.text);
 });
 
 it("keeps repeated decisions in their original threads and checks the exact target before automatic saves", async () => {

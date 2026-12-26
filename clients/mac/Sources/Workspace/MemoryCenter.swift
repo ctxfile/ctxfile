@@ -26,8 +26,9 @@ struct SyncSetup: View {
             )
             .font(.callout).foregroundStyle(.secondary)
             HStack {
-                Button(model.automatic ? "Cancel" : model.saving ? "Keep local history only" : "Use session only") {
-                    if model.automatic { model.showingSetup = false } else { model.setAutomatic(false) }
+                if model.automatic || model.paused { Button("Cancel") { model.showingSetup = false } }
+                if !model.automatic {
+                    Button(model.saving ? "Keep local history only" : "Use session only") { model.stopSharing() }
                 }
                 Spacer()
                 Button("Enable automatic memory") {
@@ -176,9 +177,7 @@ struct MemoryCenter: View {
                 Task { await model.forgetMessage(message) }
             }
         } message: { _ in
-            Text(
-                "This removal will sync to the connected vault. Provider histories and earlier exports keep their copies."
-            )
+            Text(model.removalNote)
         }
     }
 

@@ -37,8 +37,15 @@ struct ProjectTask: Identifiable, Decodable, Sendable {
     let assignee: String
 }
 
+/// The model that wrote an answer. It can be another one than was asked for, when that one is busy.
+struct AnsweringModel: Decodable, Sendable {
+    let id: String
+    let name: String
+}
+
 struct Reply: Decodable, Sendable {
     var text: String?
+    var model: AnsweringModel?
     var accounts: [String: AccountStatus]?
     var registrations: [String: String]?
     var projects: [ProjectSummary]?

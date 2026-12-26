@@ -54,17 +54,16 @@ extension Conversation {
 extension WorkspaceModel {
     func follow(_ updated: ProjectLinks) {
         guard root != nil, !locked else { return }
-        if isAutomatic, updated.thread != active.links?.thread {
-            if let target = updated.thread, target != active.mirror {
-                guard let root else { return }
-                let pending = draft
+        if isAutomatic {
+            let pending = draft
+            // What was followed during a pause isn't what the conversation is saved to. That is the mirror.
+            if let target = updated.thread, target != active.mirror ?? active.links?.thread {
                 open(recent.first(where: { $0.root == root && $0.mirror == target && $0.temporary != true })
                     ?? Conversation(root: root, lead: lead, chatMode: mode, mirror: target))
-                draft = pending
-            } else if updated.thread == nil {
-                guard let root else { return }
+            } else if updated.thread == nil, active.links?.thread != nil {
                 open(Conversation(root: root, lead: lead, chatMode: mode, separate: true))
             }
+            draft = pending
         }
         active.links = updated.enabled ? updated : nil
         persist()
@@ -102,6 +101,7 @@ extension WorkspaceModel {
             guard reply.thread == thread else { throw WorkspaceFailure.folder }
         } catch {
             shareReplies = false
+            if error as? WorkspaceFailure == .paused { return report(error) }
             notice =
                 "Your answer is in this chat. Couldn’t confirm the MCP copy. Review the shared thread before enabling saves again."
         }
