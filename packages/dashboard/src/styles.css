@@ -4589,6 +4589,10 @@ button.feature-tile:hover {
 
 .sheet-panel {
   width: min(460px, 100%);
+  /* The backdrop's padding stays free above and below. */
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 20px;
   border-radius: var(--radius-xl);
   background: var(--glass-strong);
