@@ -194,6 +194,7 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
         if (thread) {
           const match = resolveThread(thread, ingest?.listThreads(config.root) ?? []);
           if (match.kind !== "resolved") throw new UserError(`no thread matches "${thread}"; list_threads shows what exists`);
+          if (match.thread.private) throw new UserError(`"${match.thread.title}" is private, so its sessions are not given to a model`);
           sessions = ingest?.threadSessions(config.root, match.thread.id).slice(-MAX_THREAD_SESSIONS).reverse() ?? [];
           from = ` in thread "${match.thread.title}"`;
         }

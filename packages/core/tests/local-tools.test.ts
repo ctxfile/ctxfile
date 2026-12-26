@@ -178,6 +178,18 @@ describe("the tools for this computer only", () => {
     expect(await titles()).not.toContain("Ship a release");
   });
 
+  it("gives nothing of a private thread to a model, even when the thread is named", async () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const ask = vi.fn((_context: string, _question: string) => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it."));
+    const { call, config, runtime } = await connect({ settings, ok: true, providers: [{ name: "a", ask }] });
+    await call("save_session", { thread: "Diary", summary: "The doctor called about the result." });
+    const { ingest } = runtime;
+    ingest!.setThreadPrivate(config.root, ingest!.listThreads(config.root)[0]!.id, true);
+    expect(await call("distill_playbook", { thread: "diary" })).toEqual({ text: expect.stringContaining('"Diary" is private') as string, failed: true });
+    expect((await call("distill_playbook")).text).toContain("no saved sessions");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it("lists the playbooks as they are now, whatever another program did with them", async () => {
     const { client, config } = await connect();
     const titles = async () => (await client.listPrompts()).prompts.map(({ title }) => title);
