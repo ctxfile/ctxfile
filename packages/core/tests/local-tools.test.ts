@@ -86,12 +86,12 @@ describe("the tools for this computer only", () => {
   }
 
   it("offers all of them without a key, an account or an activation", async () => {
-    const { client } = await connect();
+    const { client, config } = await connect();
     const names = (await client.listTools()).tools.map(({ name }) => name);
     expect(names).toEqual(expect.arrayContaining(LOCAL_TOOLS));
     expect(new Set(names).size).toBe(names.length);
     expect(getKey).not.toHaveBeenCalled();
-    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
+    expect(existsSync(path.join(config.cacheDir, "memory.db"))).toBe(false);
   });
 
   it("offers none of them over HTTP, and no chats of other tools either", async () => {
@@ -188,15 +188,18 @@ describe("the tools for this computer only", () => {
   });
 
   it("asks for no key while nothing is stored", async () => {
-    const { call } = await connect();
+    const { call, config } = await connect();
+    const kept = () => ["memory.db", "playbooks.db"].map((name) => existsSync(path.join(config.cacheDir, name)));
     expect((await call("recall", { query: "" })).text).toBe("[]");
     expect((await call("forget", { id: "x" })).text).toBe("no memory with id x");
     expect((await call("list_playbooks")).text).toContain("No playbooks yet");
     expect((await call("get_playbook", { id: "x" })).failed).toBe(true);
     expect((await call("rm_playbook", { id: "x" })).text).toBe("no playbook with id x");
     expect(getKey).not.toHaveBeenCalled();
-    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
-    expect(existsSync(path.join(home, "data", "playbooks.db"))).toBe(false);
+    expect(kept()).toEqual([false, false]);
+    expect((await call("remember", { content: "We use Postgres" })).failed).toBe(false);
+    expect(getKey).toHaveBeenCalled();
+    expect(kept()).toEqual([true, false]);
   });
 
   it("says that the keychain is locked, and works once it isn't", async () => {

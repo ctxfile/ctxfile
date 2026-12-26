@@ -149,12 +149,25 @@ export const createProModule = () => ({ name: "old", licenseStatus: () => null, 
     async (_who, files) => {
       seed(files);
       seedAddOn();
-      const client = new Client({ name: "upgrade", version: "0" });
-      await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "--root", root], env, stderr: "ignore" }));
+      const connect = async () => {
+        const client = new Client({ name: "upgrade", version: "0" });
+        await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "--root", root], env, stderr: "ignore" }));
+        return client;
+      };
+      const client = await connect();
       const names = (await client.listTools()).tools.map(({ name }) => name);
-      await client.callTool({ name: "get_context", arguments: {} });
-      await client.callTool({ name: "save_session", arguments: { thread: "Release", summary: "Shipped 1.0." } });
+      const context = await client.callTool({ name: "get_context", arguments: {} });
+      expect(context.isError ?? false).toBe(false);
+      expect(JSON.stringify(context)).toContain(path.basename(root));
+      const saved = await client.callTool({ name: "save_session", arguments: { thread: "Release", summary: "Shipped 1.0." } });
+      expect(saved.isError ?? false).toBe(false);
+      expect(saved.structuredContent).toMatchObject({ stored: true, thread: "Release" });
       await client.close();
+      const later = await connect();
+      const resumed = await later.callTool({ name: "continue_thread", arguments: { thread: "Release" } });
+      expect(resumed.isError ?? false).toBe(false);
+      expect(JSON.stringify(resumed.content)).toContain("Shipped 1.0.");
+      await later.close();
       expect(names).toEqual(expect.arrayContaining(["remember", "recall", "forget", "distill_playbook", "consult", "transcribe_voice"]));
       expect(existsSync(network)).toBe(false);
       expect(existsSync(ran)).toBe(false);

@@ -119,10 +119,12 @@ describe("the dashboard's local features", () => {
     expect(await json(await api("memory"))).toEqual({ entries: [] });
     expect(await json(await api("playbooks"))).toEqual({ entries: [] });
     expect(getKey).not.toHaveBeenCalled();
-    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
+    const kept = path.join(config.cacheDir, "memory.db");
+    expect(existsSync(kept)).toBe(false);
 
     const memory = await stores.memory();
     memory.remember({ agentId: "claude", kind: "fact", content: "one", provenance: "test" });
+    expect(existsSync(kept)).toBe(true);
     const { id } = memory.remember({ agentId: "codex", kind: "fact", content: "two", provenance: "test" });
     const { entries } = (await json(await api("memory"))) as { entries: { id: string; agentId: string; content: string }[] };
     expect(entries.map(({ agentId, content }) => [agentId, content]).sort()).toEqual([["claude", "one"], ["codex", "two"]]);
