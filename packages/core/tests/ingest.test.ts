@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type Database from "better-sqlite3";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import type { SessionDigest } from "../src/engine/types.js";
@@ -234,6 +235,40 @@ describe("IngestStore", () => {
     expect(records[0]?.summary).toBe("Now with metrics.");
     expect(records[0]?.revision).toBe(2);
     expect(records[0]?.reportedBy).toBe("agent");
+  });
+
+  it("takes a change for newer than what it changes, even when this computer's clock is behind", () => {
+    const { id } = store.ingest(root, validInput({ session_id: "s1" }), 300);
+    store.ingest(root, validInput({ session_id: "s1", summary: "Edited." }), 250);
+    expect(store.list(root)[0]).toMatchObject({ summary: "Edited.", updatedAt: new Date(301).toISOString() });
+    store.remove(root, id, 260);
+    const [removed] = store.exportSyncEntries(root);
+    expect(removed).toMatchObject({ deleted: true, version: 302 });
+  });
+
+  it("keeps one thread when two programs first use its name at the same moment", () => {
+    const other = new IngestStore(path.join(dir, "ingest.db"));
+    const databaseOf = (it: IngestStore) => (it as unknown as { db: Database.Database }).db;
+    databaseOf(other).pragma("busy_timeout = 0");
+    let asked = false;
+    // The other program comes in between looking for the thread and making it.
+    databaseOf(store).function("folded", { deterministic: true }, (text: unknown) => {
+      if (!asked) {
+        asked = true;
+        try {
+          other.ensureThread(root, "über", 1_000);
+        } catch (error) {
+          expect(error).toMatchObject({ code: "SQLITE_BUSY" });
+        }
+      }
+      return String(text).toLowerCase();
+    });
+    store.ensureThread(root, "unrelated", 900);
+    asked = false;
+    store.ensureThread(root, "Über", 1_000);
+    other.ensureThread(root, "über", 1_100);
+    expect(other.listThreads(root).filter(({ title }) => title.toLowerCase() === "über")).toHaveLength(1);
+    other.close();
   });
 
   it("redacts secrets at write time", () => {

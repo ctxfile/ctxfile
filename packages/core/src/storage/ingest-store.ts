@@ -5,6 +5,7 @@ import type { IngestArtifact, IngestDoor, IngestedSession, IngestInput, ThreadSu
 import { ingestSessionId } from "../ingest.js";
 import { MEMORY_SCHEMA_VERSION } from "../memory.js";
 import { redactContent } from "../redact.js";
+import { UserError } from "../user-error.js";
 import type { LocalBlobSource, SyncEntry } from "../sync/client.js";
 import {
   parseSyncPayload,
@@ -64,6 +65,15 @@ export interface MapRows {
   tasks: { root: string; at: number; task: TaskRecord }[];
 }
 
+/** An automatic save had to do with a private thread, so it wasn't made. */
+export class PrivateThreadError extends UserError {
+  override name = "PrivateThreadError";
+
+  constructor() {
+    super("this thread is private and excluded from auto-capture (save manually if intended)");
+  }
+}
+
 export interface IngestResult {
   id: number;
   sessionId: string;
@@ -77,6 +87,10 @@ export interface IngestResult {
 
 function redact(text: string): string {
   return redactContent(text).text;
+}
+
+function cleanThreadTitle(title: string): string {
+  return redact(title.trim());
 }
 
 function redactList(items: string[]): string[] {
@@ -123,6 +137,13 @@ interface ThreadRow {
   last_active: number;
   session_count: number;
   last_harness: string | null;
+}
+
+interface FoundThread {
+  id: number;
+  title: string;
+  deleted: number;
+  private: number;
 }
 
 /** What the merge of a thread goes by. */
@@ -526,46 +547,65 @@ export class IngestStore {
       a newer clock). Where an older build made two threads of one title, the
       private one is used. */
   ensureThread(root: string, title: string, now = Date.now()): { id: number; title: string; created: boolean } {
-    const cleanTitle = redact(title.trim());
-    const existing = this.db
-      .prepare(`SELECT id, title, deleted FROM threads ${BY_TITLE}`)
-      .get(root, cleanTitle) as { id: number; title: string; deleted: number } | undefined;
-    if (existing) {
-      this.db
-        .prepare("UPDATE threads SET last_active = MAX(last_active + deleted, ?), deleted = 0 WHERE id = ?")
-        .run(now, existing.id);
-      // A resurrected thread counts as "created": it is reappearing.
-      return { id: existing.id, title: existing.title, created: existing.deleted === 1 };
-    }
-    const info = this.db
-      .prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)")
-      .run(root, cleanTitle, now, now);
-    return { id: Number(info.lastInsertRowid), title: cleanTitle, created: true };
+    // Another program must not make the same thread between the look and the insert.
+    return this.db
+      .transaction(() => {
+        const existing = this.findThread(root, title);
+        if (existing) {
+          this.db
+            .prepare("UPDATE threads SET last_active = MAX(last_active + deleted, ?), deleted = 0 WHERE id = ?")
+            .run(now, existing.id);
+          // A resurrected thread counts as "created": it is reappearing.
+          return { id: existing.id, title: existing.title, created: existing.deleted === 1 };
+        }
+        const cleanTitle = cleanThreadTitle(title);
+        const info = this.db
+          .prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)")
+          .run(root, cleanTitle, now, now);
+        return { id: Number(info.lastInsertRowid), title: cleanTitle, created: true };
+      })
+      .immediate();
   }
 
-  /** The thread of a prior session, so `continues_from` carries lineage even
-      when the reporting agent never names the thread. */
-  private threadOfSession(root: string, sessionId: string): number | null {
-    const row = this.db
-      .prepare(
-        "SELECT thread_id FROM ingest_sessions WHERE root = ? AND session_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1"
-      )
-      .get(root, sessionId) as { thread_id: number | null } | undefined;
-    return row?.thread_id ?? null;
+  /** The thread with this name, deleted or not. */
+  private findThread(root: string, title: string): FoundThread | null {
+    return (this.db.prepare(`SELECT id, title, deleted, private FROM threads ${BY_TITLE}`).get(root, cleanThreadTitle(title)) as FoundThread | undefined) ?? null;
   }
 
-  private threadTitle(threadId: number | null): string | null {
-    if (threadId === null) return null;
-    const row = this.db.prepare("SELECT title FROM threads WHERE id = ?").get(threadId) as
-      | { title: string }
-      | undefined;
-    return row?.title ?? null;
+  /** The threads a save has to do with. It goes to the one it names, or else
+      where its session is already, or else, so that lineage carries on, where
+      the session it continues is. */
+  private threadsOfSave(root: string, { source, session }: IngestInput, sessionId: string): { goesTo: FoundThread | null; all: (FoundThread | null)[] } {
+    const threadOf = (where: string, ...params: string[]): FoundThread | null =>
+      (this.db
+        .prepare(
+          `SELECT t.id, t.title, t.deleted, t.private FROM ingest_sessions s JOIN threads t ON t.id = s.thread_id
+           WHERE s.root = ? AND ${where} ORDER BY s.updated_at DESC, s.id DESC LIMIT 1`
+        )
+        .get(root, ...params) as FoundThread | undefined) ?? null;
+    const isIn = threadOf("s.harness = ? AND s.session_id = ?", source.harness, sessionId);
+    const continued = session.continues_from ? threadOf("s.session_id = ?", session.continues_from) : null;
+    const named = session.thread?.trim() ? this.findThread(root, session.thread) : null;
+    return { goesTo: session.thread?.trim() ? named : (isIn ?? continued), all: [named, isIn, continued] };
+  }
+
+  /** The newest automatic save where this one would go, for the debounce. */
+  latestAutoBefore(root: string, input: IngestInput): IngestedSession | null {
+    const { goesTo } = this.threadsOfSave(root, input, ingestSessionId(input));
+    return goesTo ? this.latestAutoForThread(root, goesTo.title) : null;
   }
 
   /** Upsert on (root, harness, session_id): re-ingest updates with history.
-      user_directives ride along as pending project-scope instruction memory. */
+      user_directives ride along as pending project-scope instruction memory.
+      An automatic save that has to do with a private thread throws. */
   ingest(root: string, input: IngestInput, now = Date.now(), door: IngestDoor = "ingest_context"): IngestResult {
-    const result = this.upsertSession(root, input, now, door);
+    return this.db.transaction(() => this.save(root, input, now, door)).immediate();
+  }
+
+  private save(root: string, input: IngestInput, now: number, door: IngestDoor): IngestResult {
+    const threads = this.threadsOfSave(root, input, ingestSessionId(input));
+    if (input.session.trigger === "auto" && threads.all.some((thread) => thread?.private === 1)) throw new PrivateThreadError();
+    const result = this.upsertSession(root, input, now, door, threads.goesTo);
     const directives = input.session.user_directives ?? [];
     if (directives.length === 0) return result;
     const imported = this.memory.import(
@@ -582,7 +622,7 @@ export class IngestStore {
     return { ...result, directives: imported };
   }
 
-  private upsertSession(root: string, input: IngestInput, now: number, door: IngestDoor): IngestResult {
+  private upsertSession(root: string, input: IngestInput, now: number, door: IngestDoor, goesTo: FoundThread | null): IngestResult {
     const sessionId = ingestSessionId(input);
     // Everything ingested is redacted at write, like every other connector.
     const session = input.session;
@@ -608,23 +648,19 @@ export class IngestStore {
 
     const existing = this.db
       .prepare(
-        "SELECT id, revision, summary, updated_at, history, thread_id FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
+        "SELECT id, revision, summary, updated_at, history FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
       )
       .get(root, input.source.harness, sessionId) as
-      | { id: number; revision: number; summary: string; updated_at: number; history: string; thread_id: number | null }
+      | { id: number; revision: number; summary: string; updated_at: number; history: string }
       | undefined;
+    // A change is newer than what it changes, even when that came from a
+    // computer whose clock is ahead, or the next sync would undo it.
+    const updatedAt = existing ? Math.max(existing.updated_at + 1, now) : now;
 
-    // Thread attachment: explicit title wins, lineage inherits, updates keep
-    // their existing thread rather than detaching on a titleless re-ingest.
-    let threadId: number | null = existing?.thread_id ?? null;
-    if (session.thread) {
-      threadId = this.ensureThread(root, session.thread, now).id;
-    } else if (threadId === null && continuesFrom) {
-      threadId = this.threadOfSession(root, continuesFrom);
-    }
-    if (threadId !== null) {
-      this.db.prepare("UPDATE threads SET last_active = MAX(last_active, ?) WHERE id = ?").run(now, threadId);
-    }
+    const thread = session.thread?.trim() ? this.ensureThread(root, session.thread, updatedAt) : goesTo;
+    if (thread) this.db.prepare("UPDATE threads SET last_active = MAX(last_active, ?) WHERE id = ?").run(updatedAt, thread.id);
+    const threadId = thread?.id ?? null;
+    const threadTitle = thread?.title ?? null;
 
     if (existing) {
       const history = parseHistory(existing.history);
@@ -656,7 +692,7 @@ export class IngestStore {
           door,
           trigger,
           transcript,
-          now,
+          updatedAt,
           JSON.stringify(history.slice(0, HISTORY_CAP)),
           existing.id
         );
@@ -666,7 +702,7 @@ export class IngestStore {
         revision: existing.revision + 1,
         action: "updated",
         threadId,
-        threadTitle: this.threadTitle(threadId),
+        threadTitle,
       };
     }
 
@@ -708,7 +744,7 @@ export class IngestStore {
       revision: 1,
       action: "created",
       threadId,
-      threadTitle: this.threadTitle(threadId),
+      threadTitle,
     };
   }
 
@@ -790,17 +826,15 @@ export class IngestStore {
   /** Whether the (case-insensitive) titled thread is private; false when the
       thread does not exist yet. */
   threadIsPrivate(root: string, title: string): boolean {
-    const found = this.db
-      .prepare("SELECT 1 FROM threads WHERE root = ? AND folded(title) = folded(?) AND deleted = 0 AND private = 1")
-      .get(root, title);
-    return found !== undefined;
+    const found = this.findThread(root, title);
+    return found !== null && found.deleted === 0 && found.private === 1;
   }
 
   /** Deletes one record by numeric id (as shown by `ctxfile ingest list`).
       A tombstone, not a hard delete, so the deletion syncs like any write. */
   remove(root: string, id: number, now = Date.now()): boolean {
     const info = this.db
-      .prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = ? WHERE root = ? AND id = ? AND deleted = 0")
+      .prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = MAX(updated_at + 1, ?) WHERE root = ? AND id = ? AND deleted = 0")
       .run(now, root, id);
     return info.changes > 0;
   }

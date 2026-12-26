@@ -18,6 +18,7 @@ import {
   renderThreadResume,
   resolveThread,
   saveSessionSchema,
+  type IngestDoor,
   type IngestInput,
   type ThreadSummary,
 } from "./ingest.js";
@@ -33,7 +34,7 @@ import {
 import { localTools, playbookPrompts, type LocalToolsDeps } from "./local-tools.js";
 import { createRuntime, type Runtime, type RuntimeOptions } from "./runtime.js";
 import { presentTask, trustedApproverKeys } from "./approval-keys.js";
-import type { IngestResult, IngestStore } from "./storage/ingest-store.js";
+import { PrivateThreadError, type IngestResult, type IngestStore } from "./storage/ingest-store.js";
 import { noTask, readTasksSwitch } from "./storage/task-store.js";
 import {
   handleListTasks,
@@ -186,6 +187,38 @@ export function createServerForRuntime(
     return writeTimestamps.length >= INGEST_MAX_PER_MINUTE;
   };
 
+  /** Why an automatic save isn't made now: paused, or nothing changed since the last one on its thread. */
+  const skipAuto = (store: IngestStore, input: IngestInput, now: number): string | null => {
+    const { session } = input;
+    const blocked = autoCaptureBlocked(config.cacheDir);
+    if (blocked.blocked) return blocked.reason as string;
+    const last = session.handoff === true ? null : store.latestAutoBefore(config.root, input);
+    if (!last) return null;
+    const ageMs = now - Date.parse(last.updatedAt);
+    const unchanged =
+      checkpointContentHash(session.summary, session.key_decisions, session.open_items) ===
+      checkpointContentHash(last.summary, last.keyDecisions, last.openItems);
+    if (ageMs >= config.behavior.debounceMinutes * 60_000 || !unchanged) return null;
+    return `checkpoint debounced: unchanged state, last auto checkpoint ${Math.max(1, Math.round(ageMs / 1000))}s ago on this thread`;
+  };
+
+  /** Both write doors save here, so the behavior-layer guardrails (§4) hold for
+      both. The store itself keeps automatic saves out of private threads. A
+      skipped save is NOT an error; the skill is told to accept it silently and
+      move on. */
+  const save = (store: IngestStore, input: IngestInput, now: number, door: IngestDoor): { result: IngestResult } | { skipped: string } => {
+    const reason = input.session.trigger === "auto" ? skipAuto(store, input, now) : null;
+    if (reason !== null) return { skipped: reason };
+    try {
+      const result = store.ingest(config.root, input, now, door);
+      writeTimestamps.push(now);
+      return { result: savedHere(store, result, input.session.thread) };
+    } catch (error) {
+      if (error instanceof PrivateThreadError) return { skipped: error.message };
+      throw error;
+    }
+  };
+
   server.registerTool(
     "get_context",
     {
@@ -284,37 +317,16 @@ export function createServerForRuntime(
       if (!parsed.success) return fail(formatIngestErrors(parsed.error, "save_session"));
       const { harness: declaredHarness, ...session } = parsed.data;
 
-      // Behavior-layer guardrails (§4): automatic checkpoints honor pause,
-      // per-thread privacy, and the same-thread debounce. A skipped save is
-      // NOT an error; the skill is told to accept it silently and move on.
-      if (session.trigger === "auto") {
-        const skipped = (reason: string) => ({
-          content: [{ type: "text" as const, text: `Skipped: ${reason}. Nothing was saved.` }],
-          structuredContent: { stored: false, reason },
-        });
-        const blocked = autoCaptureBlocked(config.cacheDir);
-        if (blocked.blocked) return skipped(blocked.reason as string);
-        if (session.thread && ingest.threadIsPrivate(config.root, session.thread)) {
-          return skipped(`thread "${session.thread}" is private and excluded from auto-capture (save manually if intended)`);
-        }
-        if (session.thread && session.handoff !== true) {
-          const last = ingest.latestAutoForThread(config.root, session.thread);
-          if (last) {
-            const ageMs = now - Date.parse(last.updatedAt);
-            const unchanged =
-              checkpointContentHash(session.summary, session.key_decisions, session.open_items) ===
-              checkpointContentHash(last.summary, last.keyDecisions, last.openItems);
-            if (ageMs < config.behavior.debounceMinutes * 60_000 && unchanged) {
-              return skipped(`checkpoint debounced: unchanged state, last auto checkpoint ${Math.max(1, Math.round(ageMs / 1000))}s ago on this thread`);
-            }
-          }
-        }
-      }
-
-      writeTimestamps.push(now);
       const harness = declaredHarness ?? inferHarnessFromClientName(server.server.getClientVersion()?.name);
       const input: IngestInput = { ctxfile_ingest_schema: INGEST_SCHEMA_VERSION, source: { harness }, session };
-      const result = savedHere(ingest, ingest.ingest(config.root, input, now, "save_session"), session.thread);
+      const outcome = save(ingest, input, now, "save_session");
+      if ("skipped" in outcome) {
+        return {
+          content: [{ type: "text" as const, text: `Skipped: ${outcome.skipped}. Nothing was saved.` }],
+          structuredContent: { stored: false, reason: outcome.skipped },
+        };
+      }
+      const { result } = outcome;
       const lines: string[] = [];
       if (session.trigger === "auto") {
         // B4: the visibility line, ready for the agent to echo verbatim.
@@ -539,8 +551,11 @@ export function createServerForRuntime(
       }
       const parsed = ingestInputSchema.safeParse(args);
       if (!parsed.success) return fail(formatIngestErrors(parsed.error));
-      writeTimestamps.push(now);
-      const result = savedHere(ingest, ingest.ingest(config.root, parsed.data, now, "ingest_context"), parsed.data.session.thread);
+      const outcome = save(ingest, parsed.data, now, "ingest_context");
+      if ("skipped" in outcome) {
+        return { content: [{ type: "text" as const, text: JSON.stringify({ stored: false, reason: outcome.skipped }) }] };
+      }
+      const { result } = outcome;
       return {
         content: [
           {
