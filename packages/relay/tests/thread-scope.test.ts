@@ -354,6 +354,47 @@ const digest: WriteSessionInput = {
   artifacts: [],
 };
 
+describe("what the owner keeps to themselves", () => {
+  it("a private thread takes no automatic save from a chat app or a grant, only one that somebody asked for", async () => {
+    deskSaves("d-1", "Acquisition", "Our own notes.");
+    desk.setThreadPrivate(root, desk.listThreads(root)[0]!.id, true);
+    await deskSyncs();
+    const before = await stored();
+
+    for (const client of [await connect(vault.token, "cursor"), await recipient("Acquisition")]) {
+      const automatic = await call(client, "save_session", doors.save_session("auto-1", "Noticed in passing.", { thread: " acquisition ", trigger: "auto" }));
+      expect(automatic.isError ?? false).toBe(false);
+      expect(automatic.structuredContent).toEqual({ stored: false, reason: expect.stringMatching(/private and excluded from auto-capture/) });
+      expect(automatic.content[0]!.text).toMatch(/^Skipped: .*Nothing was saved\.$/);
+    }
+    expect(await stored()).toEqual(before);
+
+    const asked = await call(await connect(vault.token, "cursor"), "save_session", doors.save_session("m-1", "Please keep this.", { thread: "Acquisition" }));
+    expect(asked.structuredContent).toMatchObject({ stored: true });
+    expect(await sessionNamed("m-1")).toMatchObject({ trigger: "manual" });
+  });
+
+  it("an automatic save to any other thread is kept and marked as one", async () => {
+    const saved = await call(await connect(vault.token, "cursor"), "save_session", doors.save_session("auto-2", "Checkpoint.", { thread: "Website", trigger: "auto" }));
+    expect(saved.content[0]!.text).toMatch(/^✓ Checkpointed to ctxfile \(thread: Website\)/);
+    expect(await sessionNamed("auto-2")).toMatchObject({ trigger: "auto" });
+  });
+
+  it("a token that may only write cannot list grants or read the audit log, which name threads", async () => {
+    await recipient("Acquisition");
+    const read = (token: string, route: string) => fetch(`${relay.publicUrl}${route}`, { headers: { authorization: `Bearer ${token}` } });
+    const writeOnly = ctx.db.createToken(vault.vaultId, "logger", ["write:sessions"]);
+    for (const route of ["/v1/grants", "/v1/audit"]) {
+      const refused = await read(writeOnly, route);
+      expect(refused.status).toBe(403);
+      expect(await refused.text()).not.toContain("Acquisition");
+      const full = await read(vault.token, route);
+      expect(full.status).toBe(200);
+      expect(await full.text()).toContain("Acquisition");
+    }
+  });
+});
+
 /** Lets a device's push land right after the relay has read a record it is about to write. */
 function landsAfterReading(blobId: string, push: () => void): void {
   const getBlob = ctx.db.getBlob.bind(ctx.db);

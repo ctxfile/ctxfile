@@ -264,14 +264,19 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
           .array(z.string())
           .optional()
           .describe("Durable rules the user stated in this session, in their EXACT words; staged as pending instructions"),
+        trigger: z
+          .enum(["auto", "manual"])
+          .optional()
+          .describe('"auto" for behavior-layer ambient checkpoints (a private thread takes none); default "manual"'),
         harness: z.string().optional().describe("Client surface id; inferred from the connected client if omitted"),
       },
       outputSchema: {
         stored: z.boolean(),
-        session_id: z.string(),
-        revision: z.number(),
-        thread: z.string().nullable(),
-        handoff: z.boolean(),
+        reason: z.string().optional(),
+        session_id: z.string().optional(),
+        revision: z.number().optional(),
+        thread: z.string().nullable().optional(),
+        handoff: z.boolean().optional(),
       },
     },
     async (args) => {
@@ -281,11 +286,19 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       if (overWriteLimit(now)) return fail("save_session rate limit reached (20/minute). Wait, then retry once with the final digest.");
       const parsed = saveSessionSchema.safeParse(args);
       if (!parsed.success) return fail(formatIngestErrors(parsed.error, "save_session"));
-      recordWrite(now);
       const { harness: declared, ...session } = parsed.data;
       const harness = declared ?? inferHarnessFromClientName(server.server.getClientVersion()?.name);
       // A grant can only ever write into its own thread.
       const threadTitle = grant ? grant.thread : (session.thread ?? null);
+      // As on the user's own computer: skipped, not failed, so the agent moves on.
+      if (session.trigger === "auto" && threadTitle) {
+        const named = storedThreadTitle(threadTitle);
+        if ((await view()).threads.some((t) => t.private && inThread(t.title, named))) {
+          const reason = `thread "${named}" is private and excluded from auto-capture (save manually if intended)`;
+          return { content: [{ type: "text", text: `Skipped: ${reason}. Nothing was saved.` }], structuredContent: { stored: false, reason } };
+        }
+      }
+      recordWrite(now);
       const result = await writeSession(db, keyring, vault, {
         harness,
         session_id: session.session_id ?? null,

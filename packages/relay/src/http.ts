@@ -507,6 +507,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/grants" && method === "GET") {
+      if (!canRead) {
+        json(res, 403, { error: "token lacks read:context" });
+        return;
+      }
       const rows = db
         .listTokens(vault.id)
         .filter((t) => t.kind === "grant")
@@ -619,6 +623,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/audit" && method === "GET") {
+      if (!canRead) {
+        json(res, 403, { error: "token lacks read:context" });
+        return;
+      }
       json(res, 200, { audit: db.auditRows(vault.id) });
       return;
     }

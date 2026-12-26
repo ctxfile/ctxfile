@@ -51,13 +51,13 @@ fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Docker
 | `POST /v1/vaults/enroll-key` | bearer (write) | Standard mode only: the data key, immediately wrapped by the keyring |
 | `DELETE /v1/vaults/me` | bearer (read + write) and header `x-ctxfile-confirm-delete: <vault id>` | Deletes the vault and everything stored for it (blobs, key wraps, tokens, grants, approver keys, push targets), overwritten in place; `ctxfile vault delete` calls it. Operators: `ctxfile-relay vaults delete --vault <id> --confirm <id>` |
 | `GET /v1/blobs`, `GET/PUT /v1/blobs/:id` | bearer (read/write) | Ciphertext sync; LWW versions enforced server-side too; compare-and-set on `PUT` with `If-Match` / `If-None-Match: *` (`409` on mismatch); 512KB cap, per-token rate limits |
-| `POST /v1/grants`, `GET /v1/grants`, `POST /v1/grants/:id/revoke` | bearer (write to issue) | Handoff grants (Standard vaults); `mcp_url` is `null` when the relay does not know its public address |
+| `POST /v1/grants`, `GET /v1/grants`, `POST /v1/grants/:id/revoke` | bearer (read to list, write to issue or revoke) | Handoff grants (Standard vaults); `mcp_url` is `null` when the relay does not know its public address |
 | `POST /v1/federation/grants` | bearer (write) | Org-signed federation grant for an audience org |
 | `POST /v1/federation/redeem` | signatures, not bearer | Trusted-peer redemption; every denial is audited |
 | `POST /v1/vaults/approver-keys`, `GET /v1/vaults/approver-keys` | bearer (write to enroll) | A device's Ed25519 approval public key; approvals only count (and only push) when they verify against an enrolled key |
 | `POST /v1/push/targets`, `GET /v1/push/targets`, `DELETE /v1/push/targets/:id`, `POST /v1/push/targets/:id/test` | bearer (write; standard vaults) | Push targets: a webhook (the `whsec_` secret is returned once) or a Claude Code Routine (its token is stored wrapped by the keyring and never returned) |
 | `GET /v1/push/outbox` | bearer | Recent push deliveries: event, task id, status, attempts (no content) |
-| `GET /v1/audit` | bearer | The vault's audit rows |
+| `GET /v1/audit` | bearer (read) | The vault's audit rows |
 | `/mcp` | bearer (vault or grant token) | Streamable HTTP MCP; one session per client, session bound to its token |
 
 Tokens are stored as SHA-256 hashes and carry scopes (`read:context`, `write:sessions`, `read:tasks`, `write:tasks`). CLI: `vaults`, `vaults invite`, `tokens list|create|revoke`, `grants issue`, `org show|trust`, `federation issue|redeem`, `audit tail|export`, `stats`.
