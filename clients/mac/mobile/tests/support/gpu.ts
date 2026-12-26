@@ -10,8 +10,9 @@ export const brightness = (color: Color | undefined) => Math.max(...(color ?? [0
 /** How much a color takes away from white. By day, that is what makes something visible. */
 export const pigment = (color: Color | undefined) => 255 - Math.min(...(color ?? [255]));
 
-// Everything stops working once this is garbage collected.
-const gpu = create([]);
+// Everything stops working once this is garbage collected. CTXFILE_TEST_GPU names one, as for the software one in CI.
+const wanted = process.env.CTXFILE_TEST_GPU;
+const gpu = create(wanted ? ["adapter=" + wanted] : []);
 
 /** The real shaders on a real GPU, with the pictures the app ships. */
 export async function openGPU(): Promise<{ tools: Tools; problems: string[] }> {

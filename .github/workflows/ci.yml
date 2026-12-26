@@ -91,4 +91,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      # The pictures are drawn for real. This machine has no graphics card, so Mesa draws them in software.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
       - run: npm test
+        env:
+          CTXFILE_TEST_GPU: llvmpipe
