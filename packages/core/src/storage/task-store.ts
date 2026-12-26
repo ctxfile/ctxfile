@@ -4,6 +4,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import { canonicalJson } from "../canonical-json.js";
 import { redactContent } from "../redact.js";
+import { setUp } from "./database.js";
 import type { SyncEntry } from "../sync/client.js";
 import type { TaskFreezeSyncPayload, TaskSyncPayload } from "../sync/payload.js";
 import {
@@ -139,6 +140,10 @@ export class TaskStore {
     private readonly db: Database.Database,
     private readonly ensureThread: (root: string, title: string, now: number) => { id: number; title: string }
   ) {
+    setUp(db, () => this.createTables());
+  }
+
+  private createTables(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS tasks (
         root TEXT NOT NULL,

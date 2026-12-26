@@ -15,6 +15,7 @@ import {
   type SyncPayload,
   type ThreadSyncPayload,
 } from "../sync/payload.js";
+import { setUp } from "./database.js";
 import { MemoryStore, type MemoryImportResult } from "./memory-store.js";
 import type { TaskRecord } from "../tasks.js";
 import { TaskStore } from "./task-store.js";
@@ -259,10 +260,65 @@ export class IngestStore {
     // Several MCP processes (one per harness) can share this file; a writer
     // waits briefly for another's transaction instead of failing at once.
     this.db.pragma("busy_timeout = 5000");
-    // SQLite's own lower() knows only A to Z. Titles are compared the way their
-    // place in the vault is made, or "Über" and "über" would be two threads here
-    // and one there. The index keeps lower(), which older builds can use too.
-    this.db.function("folded", { deterministic: true }, (text: unknown) => (typeof text === "string" ? text.toLowerCase() : null));
+    const { memory, tasks } = setUp(this.db, () => {
+      this.migrate();
+      const stores = {
+        memory: new MemoryStore(this.db),
+        tasks: new TaskStore(this.db, (root, title, now) => this.ensureThread(root, title, now)),
+      };
+      this.mergeTwins();
+      return stores;
+    });
+    this.memory = memory;
+    this.tasks = tasks;
+  }
+
+  /** Older builds could store a title twice, when only the case of a letter
+      outside A to Z differed. Such threads become one, private and frozen if
+      either was, or one of the two would slip past what the user decided. */
+  private mergeTwins(): void {
+    const twins = this.db
+      .prepare("SELECT root, folded(title) AS title FROM threads GROUP BY root, folded(title) HAVING COUNT(*) > 1")
+      .all() as { root: string; title: string }[];
+    for (const { root, title } of twins) {
+      const [kept, ...others] = this.db.prepare(`SELECT id FROM threads ${BY_TITLE}`).all(root, title) as { id: number }[];
+      if (!kept) continue;
+      this.db
+        .prepare(
+          `UPDATE threads SET (created_at, last_active, deleted, private, private_at, tasks_frozen_at, tasks_unfrozen_at) =
+             (SELECT MIN(created_at), MAX(last_active) + 1, MIN(deleted), MAX(private),
+                     MAX(CASE WHEN private_at > 0 THEN private_at WHEN private = 1 THEN last_active ELSE 0 END),
+                     MAX(MAX(tasks_frozen_at), MAX(tasks_frozen_at > tasks_unfrozen_at) * (MAX(tasks_unfrozen_at) + 1)),
+                     MAX(tasks_unfrozen_at)
+              FROM threads WHERE root = ? AND folded(title) = folded(?))
+           WHERE id = ?`
+        )
+        .run(root, title, kept.id);
+      this.db.prepare("UPDATE threads SET tasks_frozen = tasks_frozen_at > tasks_unfrozen_at WHERE id = ?").run(kept.id);
+      for (const { id } of others) {
+        this.db.prepare("UPDATE ingest_sessions SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+        this.db.prepare("UPDATE thread_events SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+        this.db.prepare("UPDATE memories SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+        this.db.prepare("UPDATE merged_threads SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+        this.db.prepare("INSERT INTO merged_threads (id, root, title, thread_id) SELECT id, root, title, ? FROM threads WHERE id = ?").run(kept.id, id);
+        this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+      }
+    }
+  }
+
+  /** The thread that took the place of one that is gone because the two were
+      the same (see mergeTwins). The Mac app keeps a conversation's thread by id
+      and title. Null when it didn't become part of another one. */
+  mergedThread(root: string, id: number, title: string): number | null {
+    const row = this.db.prepare("SELECT thread_id FROM merged_threads WHERE root = ? AND id = ? AND title = ?").get(root, id, title) as
+      | { thread_id: number }
+      | undefined;
+    return row?.thread_id ?? null;
+  }
+
+  /** Idempotent v2 migration: column-presence checks, never version guesses,
+      so a v1 database upgrades in place and a v2 one is untouched. */
+  private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS ingest_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -286,48 +342,6 @@ export class IngestStore {
       CREATE INDEX IF NOT EXISTS idx_ingest_root_updated
         ON ingest_sessions (root, updated_at DESC);
     `);
-    this.migrate();
-    this.memory = new MemoryStore(this.db);
-    this.tasks = new TaskStore(this.db, (root, title, now) => this.ensureThread(root, title, now));
-    this.mergeTwins();
-  }
-
-  /** Older builds could store a title twice, when only the case of a letter
-      outside A to Z differed. Such threads become one, private and frozen if
-      either was, or one of the two would slip past what the user decided. */
-  private mergeTwins(): void {
-    const twins = this.db.prepare("SELECT root, folded(title) AS title FROM threads GROUP BY root, folded(title) HAVING COUNT(*) > 1");
-    if (twins.get() === undefined) return;
-    const merge = this.db.transaction(() => {
-      for (const { root, title } of twins.all() as { root: string; title: string }[]) {
-        const [kept, ...others] = this.db.prepare(`SELECT id FROM threads ${BY_TITLE}`).all(root, title) as { id: number }[];
-        if (!kept) continue;
-        this.db
-          .prepare(
-            `UPDATE threads SET (created_at, last_active, deleted, private, private_at, tasks_frozen_at, tasks_unfrozen_at) =
-               (SELECT MIN(created_at), MAX(last_active) + 1, MIN(deleted), MAX(private),
-                       MAX(CASE WHEN private_at > 0 THEN private_at WHEN private = 1 THEN last_active ELSE 0 END),
-                       MAX(MAX(tasks_frozen_at), MAX(tasks_frozen_at > tasks_unfrozen_at) * (MAX(tasks_unfrozen_at) + 1)),
-                       MAX(tasks_unfrozen_at)
-                FROM threads WHERE root = ? AND folded(title) = folded(?))
-             WHERE id = ?`
-          )
-          .run(root, title, kept.id);
-        this.db.prepare("UPDATE threads SET tasks_frozen = tasks_frozen_at > tasks_unfrozen_at WHERE id = ?").run(kept.id);
-        for (const { id } of others) {
-          this.db.prepare("UPDATE ingest_sessions SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
-          this.db.prepare("UPDATE thread_events SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
-          this.db.prepare("UPDATE memories SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
-          this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
-        }
-      }
-    });
-    merge.immediate();
-  }
-
-  /** Idempotent v2 migration: column-presence checks, never version guesses,
-      so a v1 database upgrades in place and a v2 one is untouched. */
-  private migrate(): void {
     const columns = new Set(
       (this.db.prepare("PRAGMA table_info(ingest_sessions)").all() as { name: string }[]).map((c) => c.name)
     );
@@ -404,6 +418,12 @@ export class IngestStore {
       CREATE TABLE IF NOT EXISTS trusted_approver_keys (
         key_id TEXT PRIMARY KEY,
         learned_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS merged_threads (
+        id INTEGER PRIMARY KEY,
+        root TEXT NOT NULL,
+        title TEXT NOT NULL,
+        thread_id INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS sync_skipped (
         blob_id TEXT PRIMARY KEY,

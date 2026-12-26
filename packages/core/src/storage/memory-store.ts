@@ -15,6 +15,7 @@ import {
   type MemoryStatus,
 } from "../memory.js";
 import { redactContent } from "../redact.js";
+import { setUp } from "./database.js";
 import type { SyncEntry } from "../sync/client.js";
 import type { MemorySyncPayload } from "../sync/payload.js";
 
@@ -122,6 +123,10 @@ function scopeRoot(root: string, scope: MemoryScope): string {
 
 export class MemoryStore {
   constructor(private readonly db: Database.Database) {
+    setUp(db, () => this.createTables());
+  }
+
+  private createTables(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
