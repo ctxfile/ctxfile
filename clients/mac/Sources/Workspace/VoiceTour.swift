@@ -171,8 +171,8 @@ struct TourCard: View {
         }.accessibilityElement().accessibilityLabel("Heard \(calls) of \(VoiceState.Setup.calls)")
         if learned {
             HStack(spacing: 8) {
-                Button("Always listen") { Task { await voice.attend(true) } }.buttonStyle(MainButton())
-                Button("Only when I start it", action: forward).buttonStyle(GlassButton(large: true))
+                Button("Always listen") { listen(true) }.buttonStyle(MainButton())
+                Button("Only when I start it") { listen(false) }.buttonStyle(GlassButton(large: true))
             }
             note("While it waits, this Mac recognizes the name by itself. Nothing is sent or billed until it hears it. The Mac stays awake, and macOS shows its orange microphone dot.")
         } else if !voice.live {
@@ -206,6 +206,12 @@ struct TourCard: View {
         }
     }
 
+    /// The choice may be the one that was made before, so the card doesn't wait for the setting to change.
+    private func listen(_ on: Bool) {
+        Task {
+            if await voice.attend(on), step == .call { forward() }
+        }
+    }
     private func start() {
         Task { await voice.tour(aloud: false) }
         forward()

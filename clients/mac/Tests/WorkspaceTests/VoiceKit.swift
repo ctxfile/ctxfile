@@ -38,6 +38,16 @@ final class FakeSound: VoiceSound {
     var levels: VoiceLevels { VoiceLevels(you: 0.5, voice: 0.25) }
     /// Muting repeats with every state, so it is left out unless it is on.
     var events: [Event] { memory.withLock { $0.events.filter { $0 != .mute(false) } } }
+    /// What the hardware was asked to do, one after the other. Nothing means it was let go.
+    var uses: [VoiceUse?] {
+        events.compactMap { event in
+            switch event {
+            case .start(let use): .some(use)
+            case .stop: .some(nil)
+            case .play, .flush, .mute: nil
+            }
+        }
+    }
     func hear(_ data: Data) { memory.withLock { $0.capture }?(data) }
     func fail() { memory.withLock { $0.failed }?() }
     func mute(_ on: Bool) { memory.withLock { $0.events.append(.mute(on)) } }
@@ -87,7 +97,7 @@ final class FakeNames: NameListening {
     var connection: FakeConnection { connections()[connections().count - 1] }
 
     init(keys: [String: String] = [:], microphone: Bool = true, launches: Bool = true, store: UserDefaults? = nil,
-         read: (@Sendable (String) throws -> String?)? = nil) throws {
+         allowed: (@MainActor () async -> Bool)? = nil, read: (@Sendable (String) throws -> String?)? = nil) throws {
         let made = OSAllocatedUnfairLock(initialState: [FakeConnection]())
         let saved = OSAllocatedUnfairLock(initialState: keys)
         let store = try store ?? #require(UserDefaults(suiteName: "voice-tests-" + UUID().uuidString))
@@ -102,7 +112,7 @@ final class FakeNames: NameListening {
                 made.withLock { $0.append(connection) }
                 return connection
             },
-            allowed: { microphone },
+            allowed: allowed ?? { microphone },
             keys: VoiceKeys(read: read ?? { name in saved.withLock { $0[name] } }, write: { value, name in saved.withLock { $0[name] = value } }),
             store: store, clock: { [clock] in clock.now })
     }
@@ -150,4 +160,46 @@ func job(_ id: String, _ status: String) -> [String: Any] {
         try image.representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "\(name)-\(light ? "light" : "dark").png"))
     }
     return host.fittingSize
+}
+
+/// A view in a window that never appears, to read and press what VoiceOver finds there.
+@MainActor final class Shown {
+    private let window: NSWindow
+    private let host: NSView
+
+    init(_ view: some View, width: CGFloat = 404, height: CGFloat = 620) {
+        host = NSHostingView(rootView: view.frame(width: width, height: height))
+        window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        // SwiftUI describes its views only once something asks for that.
+        NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
+        wait()
+    }
+
+    func wait(_ seconds: Double = 0.2) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+
+    /// Everything that is written or named on screen.
+    var words: [String] {
+        elements.flatMap { element -> [String] in
+            let label: String? = element.accessibilityLabel?() ?? nil, value: Any? = element.accessibilityValue?() ?? nil
+            return [label, value as? String].compactMap(\.self)
+        }.filter { !$0.isEmpty }
+    }
+    /// Whether there was something to press with this name.
+    func press(_ name: String) async -> Bool {
+        let found = elements.first { ($0.accessibilityLabel?() ?? nil) == name && $0.accessibilityRole?() == .button }
+        guard found?.accessibilityPerformPress?() == true else { return false }
+        await settle()
+        wait()
+        return true
+    }
+
+    private var elements: [AnyObject] {
+        var all: [AnyObject] = [], open: [AnyObject] = [host]
+        while let next = open.popLast() {
+            all.append(next)
+            open += ((next.accessibilityChildren?() ?? nil) ?? []).reversed().map { $0 as AnyObject }
+        }
+        return all
+    }
 }

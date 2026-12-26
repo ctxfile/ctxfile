@@ -100,6 +100,8 @@ struct VoiceKeys: Sendable {
     private var deaf = false
     /// When the name was called, until the station has taken over.
     @ObservationIgnored private var answering: Date?
+    /// Counts the choices about listening for the name, because macOS may still be asking about an earlier one.
+    @ObservationIgnored private var choices = 0
     @ObservationIgnored private let sound: any VoiceSound
     @ObservationIgnored private let launch: () throws -> any VoiceConnection
     @ObservationIgnored private let allowed: () async -> Bool
@@ -247,8 +249,8 @@ struct VoiceKeys: Sendable {
             sound.play(data)
         case .theme(let look): restyle(look)
         case .rest(let how):
-            if how == .muted, settings.wake { change { $0.muted = true } }
-        case .listen(let on): Task { await attend(on) }
+            if how == .muted { change { $0.muted = true } }
+        case .listen(let on): Task { await attend(on, byHand: false) }
         case .clear: sound.flush()
         case .show(let screen): show(screen)
         case .providers(let list):
@@ -281,9 +283,13 @@ struct VoiceKeys: Sendable {
         let announcing = here && state?.announcing == true
         // Until the reply begins the microphone stays as it is. Switching it would swallow part of the first sentence.
         let opening = use == .waiting && !announcing && !replying && [.connecting, .listening, .hearing].contains(state?.phase)
-        let wanted: VoiceUse? = here ? (typed ? .playing : opening ? .waiting : .talking) : waiting ? .waiting : nil
+        // Typing never opens a microphone that was switched off. One that is open already only falls silent, or the reply would be cut.
+        let silent = typed || (settings.muted && use != .talking)
+        let wanted: VoiceUse? = here ? (silent ? .playing : opening ? .waiting : .talking) : waiting ? .waiting : nil
         let practicing = here && !typed && names != nil && (state?.setup.map { $0.named && $0.calls < VoiceState.Setup.calls } ?? false)
-        let next = Route(station: (here && !announcing) || answering != nil, name: waiting || announcing || practicing || (opening && state?.phase == .connecting))
+        let next = Route(
+            station: !muted && ((here && !announcing) || answering != nil),
+            name: !muted && (waiting || announcing || practicing || (opening && state?.phase == .connecting)))
         route.withLock { $0 = next }
         listen(for: next.name && named ? Listening(matcher: matcher, practicing: practicing) : nil)
         sound.mute(muted)
@@ -377,21 +383,29 @@ struct VoiceKeys: Sendable {
         adjust()
     }
 
-    /// Turns listening for the name on or off.
-    func attend(_ on: Bool) async {
+    /// Turns listening for the name on or off, and returns whether that worked. Only turning it on by hand
+    /// also turns a muted microphone on again.
+    @discardableResult func attend(_ on: Bool, byHand: Bool = true) async -> Bool {
+        choices += 1
+        let mine = choices
         deaf = false
         if on {
             await allowListening()
-            guard microphone else { return problem = WorkspaceFailure.microphone.message }
+            guard mine == choices else { return false }
+            guard microphone else {
+                problem = WorkspaceFailure.microphone.message
+                return false
+            }
         }
         change {
             $0.wake = on
-            $0.muted = false
+            if on, byHand { $0.muted = false }
         }
+        return true
     }
 
     func rest(_ how: VoiceRest) {
-        if how == .muted, settings.wake { change { $0.muted = true } }
+        if how == .muted { change { $0.muted = true } }
         if answering != nil || (live && state?.isHere == true) { connection?.send(VoiceCommand.stop) }
     }
     func rename(_ name: String) { connection?.send(VoiceCommand.name(name)) }
@@ -437,11 +451,16 @@ struct VoiceKeys: Sendable {
     }
 
     func end() { connection?.send(VoiceCommand.stop) }
-    /// With a name to listen for, muting turns the microphone off altogether until the user turns it on again.
+    /// Muting lasts until the user turns the microphone on again, also for a conversation that is typed later.
+    /// With a name to listen for it ends this one, because the microphone is off altogether.
     func mute() {
-        if settings.muted { change { $0.muted = false } } else if settings.wake { rest(.muted) } else {
-            connection?.send(VoiceCommand.mute(state?.muted != true))
-        }
+        let on = !muted
+        if on, settings.wake { return rest(.muted) }
+        // The station knows about a mute only while it has the conversation that was muted.
+        if on || state?.muted == true { connection?.send(VoiceCommand.mute(on)) }
+        settings.muted = on
+        settings.save(store)
+        adjust()
     }
     func interrupt() { connection?.send(VoiceCommand.interrupt) }
     func cancel(_ job: String) { connection?.send(VoiceCommand.cancel(job)) }
