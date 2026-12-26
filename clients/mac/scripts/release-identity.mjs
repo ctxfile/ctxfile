@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export function validPublisher({ team, publisher, identity }) {
   return /^[A-Z0-9]{10}$/.test(team ?? "") &&
@@ -13,11 +13,20 @@ export function containsLocalPath(buffer, home) {
   return buffer.includes(Buffer.from(home + "/")) || buffer.includes(Buffer.from(home + "/", "utf16le"));
 }
 
-function checkPaths(directory) {
+/**
+ * The folder whose name in the app would tell who built it, or where: the home folder.
+ * GitHub's computers all share one, and libraries built there contain it, so on those
+ * it is the folder of this project.
+ */
+export function telltaleFolder(home, project) {
+  return home === "/Users/runner" ? project : home;
+}
+
+function checkPaths(directory, folder = telltaleFolder(homedir(), dirname(import.meta.dirname))) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) checkPaths(path);
-    if (entry.isFile() && containsLocalPath(readFileSync(path), homedir())) {
+    if (entry.isDirectory()) checkPaths(path, folder);
+    if (entry.isFile() && containsLocalPath(readFileSync(path), folder)) {
       throw new Error("Local home directory embedded in " + entry.name);
     }
   }

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { validPublisher, containsLocalPath } from "./release-identity.mjs";
+import { validPublisher, containsLocalPath, telltaleFolder } from "./release-identity.mjs";
 
 const team = "T3ST123456";
 const publisher = "Example Software";
@@ -28,4 +28,13 @@ test("detects local paths in binary contents and leaves remapped paths alone", (
     assert.ok(containsLocalPath(Buffer.from("\0/Users/example/Projects/File.swift", encoding), "/Users/example"));
   }
   assert.equal(containsLocalPath(Buffer.from("/ctxfile/Sources/File.swift"), "/Users/example"), false);
+});
+
+test("looks for the builder's home folder, and on GitHub's shared computers for this project's own", () => {
+  assert.equal(telltaleFolder("/Users/example", "/Users/example/ctxfile/clients/mac"), "/Users/example");
+  assert.equal(telltaleFolder("/Users/runner-up", "/Users/runner-up/ctxfile"), "/Users/runner-up");
+  // Other people's libraries are built there too, so its home folder is in some of them.
+  const shared = telltaleFolder("/Users/runner", "/Users/runner/work/ctxfile/ctxfile/clients/mac");
+  assert.equal(containsLocalPath(Buffer.from("/Users/runner/.cargo/registry/src/lib.rs"), shared), false);
+  assert.ok(containsLocalPath(Buffer.from("/Users/runner/work/ctxfile/ctxfile/clients/mac/Sources/File.swift"), shared));
 });
