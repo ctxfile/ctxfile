@@ -133,6 +133,42 @@ describe("what is on the map", () => {
     expect(named(map, "Forged")).toMatchObject({ waiting: true, note: "Task for ChatGPT, waiting for you" });
   });
 
+  it("shows a task as it is by now, though nobody has opened the store since", () => {
+    const actor = { kind: "agent", harness: "grok", door: "post_task", client: null, token: null } as const;
+    const { keyId, publicKey, sign } = loadOrCreateApprovalKey(cache);
+    const signer = { key_id: keyId, public_key: publicKey, sign };
+    const hour = 3_600_000;
+    store((open) => {
+      const post = (title: string, now: number) => {
+        const input = { thread: "Checkout", title, instructions: "Go", assignee: "codex", capabilities: ["read:thread" as const], input_artifacts: [], expires_in_days: 1 };
+        const posted = open.tasks.post(shop, input, actor, { now });
+        if (!posted.ok) throw new Error(posted.error);
+        return posted.task.task_id;
+      };
+      // The oldest last, because saving one also brings the others up to date.
+      for (const [title, ago] of [["Going on", 60_000], ["Abandoned", 2 * hour]] as const) {
+        const id = post(title, Date.now() - ago);
+        expect(open.tasks.humanAction(shop, id, { kind: "approve" }, { now: Date.now() - ago, via: "dashboard", signer }).ok).toBe(true);
+        expect(open.tasks.agentAction(shop, { task_id: id, action: "claim" }, { now: Date.now() - ago, harness: "codex", sessionId: null, proposals: "ask" }).ok).toBe(true);
+      }
+      post("Expired", Date.now() - 25 * hour);
+    });
+    const saved = () => {
+      const db = new DatabaseSync(join(cache, "ingest.db"), { readOnly: true });
+      const rows = db.prepare("SELECT task_id, state, doc FROM tasks").all();
+      db.close();
+      return JSON.stringify(rows);
+    };
+    const before = saved();
+    const map = memoryMap(cache);
+    expect(map.points.filter(({ kind }) => kind === "task").map(({ title, note, waiting }) => [title, note, waiting])).toEqual([
+      ["Going on", "Task for ChatGPT, being worked on", undefined],
+      ["Abandoned", "Task for ChatGPT, not started", undefined],
+    ]);
+    expect(map.hidden).toBe(0);
+    expect(saved()).toBe(before);
+  });
+
   it("never includes private or deleted threads, forgotten facts, or secrets", () => {
     const secret = "sk-" + "s".repeat(30);
     save(shop, "Salaries", "a", { summary: "Everyone gets a raise", key_decisions: ["Double it"] });
@@ -166,6 +202,19 @@ describe("what is on the map", () => {
     const text = JSON.stringify(memoryMap(cache));
     expect(text).toContain("Write it down");
     expect(text).not.toContain("Buy a cake");
+  });
+
+  it("leaves out a thread whose name an older version saved a second time, once it is private", () => {
+    save(shop, "Überraschung", "a", { summary: "A cake" });
+    save(site, "Überraschung", "b", { summary: "Another project" });
+    save(shop, "Other", "c", { summary: "A present", key_decisions: ["Wrap it"] });
+    store((open) => open.setThreadPrivate(shop, open.listThreads(shop).find(({ title }) => title === "Überraschung")?.id ?? 0, true));
+    const db = new DatabaseSync(join(cache, "ingest.db"));
+    db.exec("UPDATE threads SET title='überraschung' WHERE title='Other'");
+    db.close();
+    const text = JSON.stringify(memoryMap(cache));
+    expect(text).toContain("Another project");
+    expect(text).not.toMatch(/überraschung|present|Wrap/);
   });
 
   it("keeps what belonged to a folder that is gone, without offering to open it", () => {
