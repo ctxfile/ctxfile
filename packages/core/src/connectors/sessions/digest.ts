@@ -28,3 +28,10 @@ export function buildDigest(turns: Turn[], maxTokens: number): string {
   }
   return redactContent(parts.join("\n---\n")).text;
 }
+
+/** A digest cut to fewer tokens: the oldest turns go first, and only the newest is ever shortened. */
+export function newestTurns(digest: string, maxTokens: number): string {
+  const turns = digest.split(/\n---\n(?=(?:user|assistant): )/);
+  while (turns.length > 1 && estimateTokens(turns.join("\n---\n")) > maxTokens) turns.shift();
+  return truncateToTokens(turns.join("\n---\n"), maxTokens).text;
+}

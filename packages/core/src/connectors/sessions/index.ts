@@ -1,11 +1,12 @@
 import { SESSION_SOURCES, sessionSources, type SessionSource } from "../../permissions.js";
-import { estimateTokens, truncateToTokens, type TokenBudget } from "../../engine/tokens.js";
+import { estimateTokens, type TokenBudget } from "../../engine/tokens.js";
 import type { SessionDigest } from "../../engine/types.js";
 import type { Connector } from "../types.js";
 import { createAiderConnector } from "./aider.js";
 import { createClaudeCodeConnector } from "./claudeCode.js";
 import { createCodexConnector } from "./codex.js";
 import { createCursorConnector } from "./cursor.js";
+import { newestTurns } from "./digest.js";
 import { createGeminiConnector } from "./gemini.js";
 import { createHermesConnector } from "./hermes.js";
 import { createOpenClawConnector } from "./openclaw.js";
@@ -29,7 +30,7 @@ const SHARE = 1 / 3;
 function fit(sessions: SessionDigest[], room: number, budget: TokenBudget): SessionDigest[] {
   let left = Math.min(room, budget.remaining());
   return sessions.flatMap((session) => {
-    const digest = truncateToTokens(session.digest, left).text;
+    const digest = newestTurns(session.digest, left);
     const tokens = estimateTokens(digest);
     if (digest === "" || !budget.take(tokens)) return [];
     left -= tokens;

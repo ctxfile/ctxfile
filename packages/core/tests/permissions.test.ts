@@ -75,6 +75,15 @@ describe("what a project may do beyond reading itself", () => {
       expect(size((await build()).sessions)).toBeLessThan(700);
     });
 
+    it("keeps the newest questions and answers whole where there is little room", async () => {
+      const turns = ["old", "newest"].map((name) => `#### ${name} question ${"x".repeat(150)} ends\n\n${name} answer ${"y".repeat(150)} ends\n`);
+      writeFileSync(path.join(root, ".aider.chat.history.md"), `# aider chat started at 2026-01-01 10:00:00\n\n${turns.join("\n")}`);
+      setSessionSources(root, ["aider"], home);
+      const { service } = createRuntime(project({ tokenBudget: 400 }), { cache: null, homedir: home, summarizer: null });
+      const [session] = ((await service.getContext()) as ContextObject).sessions ?? [];
+      expect(session?.digest).toMatch(/^user: newest question x+ ends\n---\nassistant: newest answer y+ ends$/);
+    });
+
     it("is off until the user turns it on, here or everywhere", () => {
       expect(sessionSources(root, home)).toEqual([]);
       setSessionSources(root, ["codex", "claude-code"], home);

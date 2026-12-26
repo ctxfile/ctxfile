@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildDigest } from "../../src/connectors/sessions/digest.js";
+import { buildDigest, newestTurns } from "../../src/connectors/sessions/digest.js";
+import { estimateTokens } from "../../src/engine/tokens.js";
 
 const SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -20,5 +21,27 @@ describe("buildDigest", () => {
     const digest = buildDigest(turns, 120);
     expect(digest).not.toContain("first");
     expect(digest).toContain("third");
+  });
+});
+
+describe("newestTurns", () => {
+  const turn = (role: string, text: string) => ({ role, text, timestamp: null });
+  const digest = buildDigest([turn("user", `old ${"x".repeat(300)}`), turn("user", "the last question"), turn("assistant", "first\n---\nthen the end")], 2_000);
+
+  it("leaves a digest that fits as it is", () => {
+    expect(newestTurns(digest, 200)).toBe(digest);
+  });
+
+  it("drops the oldest turns before it shortens one", () => {
+    expect(newestTurns(digest, 40)).toBe("user: the last question\n---\nassistant: first\n---\nthen the end");
+    expect(newestTurns(digest, 12)).toBe("assistant: first\n---\nthen the end");
+  });
+
+  it("shortens the newest turn when not even that fits", () => {
+    const long = buildDigest([turn("user", "a question"), turn("assistant", `start ${"x".repeat(400)} end`)], 2_000);
+    const cut = newestTurns(long, 50);
+    expect(cut).toMatch(/^assistant: start x+\n\[\.\.\.truncated\.\.\.\]\nx+ end$/);
+    expect(estimateTokens(cut)).toBeLessThanOrEqual(50);
+    expect(newestTurns(long, 0)).toBe("");
   });
 });
