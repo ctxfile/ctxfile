@@ -22,6 +22,7 @@ import {
   type TaskTransition,
   type TaskRecord,
 } from "../tasks.js";
+import { UserError } from "../user-error.js";
 import { VERSION } from "../version.js";
 import { openEventStream, readJsonBody, sendJson } from "./http.js";
 import { handleLocalApi, localState, type LocalApiDeps } from "./local-api.js";
@@ -207,8 +208,13 @@ export function createUiServer(deps: UiServerDeps): Server {
       }
       // Join the shared single-flight rebuild so a cold /context can never run
       // a second build concurrently with POST /snapshot.
-      const cached = deps.service.getCached(scope);
-      sendJson(res, 200, cached ?? filterScope(await rebuildShared(), scope));
+      try {
+        const cached = deps.service.getCached(scope);
+        sendJson(res, 200, cached ?? filterScope(await rebuildShared(), scope));
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        sendJson(res, 409, { error: error.message });
+      }
       return;
     }
 
@@ -283,7 +289,7 @@ export function createUiServer(deps: UiServerDeps): Server {
   function rebuildShared(): Promise<ContextObject> {
     if (!inflight) {
       inflight = Promise.resolve()
-        .then(() => deps.service.rebuild((event) => broadcast(event.type, event)))
+        .then(runSnapshot)
         .finally(() => {
           inflight = null;
         });
@@ -291,13 +297,29 @@ export function createUiServer(deps: UiServerDeps): Server {
     return inflight;
   }
 
+  /** The service may build more than once, and every build ends with its own
+      "done". Pages hear one end: the snapshot is saved, or it failed. */
+  async function runSnapshot(): Promise<ContextObject> {
+    try {
+      const ctx = await deps.service.rebuild((event) => {
+        if (event.type !== "done") broadcast(event.type, event);
+      });
+      broadcast("done", { type: "done", generatedAt: ctx.meta.generatedAt });
+      return ctx;
+    } catch (error) {
+      console.error(`ctxfile ui: snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof UserError ? error.message : "The snapshot could not be built. Try again.";
+      broadcast("error", { type: "error", message });
+      throw error;
+    }
+  }
+
   function startSnapshotJob(): { jobId: number; alreadyRunning: boolean } {
     if (inflight) return { jobId: jobCounter, alreadyRunning: true };
     jobCounter += 1;
     const jobId = jobCounter;
-    rebuildShared().catch((error: unknown) => {
-      console.error(`ctxfile ui: snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
-      broadcast("error", { message: "The snapshot could not be built. Try again." });
+    rebuildShared().catch(() => {
+      // Logged and told to every page by runSnapshot.
     });
     return { jobId, alreadyRunning: false };
   }
