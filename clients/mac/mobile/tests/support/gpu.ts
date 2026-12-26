@@ -10,6 +10,9 @@ export const brightness = (color: Color | undefined) => Math.max(...(color ?? [0
 /** How much a color takes away from white. By day, that is what makes something visible. */
 export const pigment = (color: Color | undefined) => 255 - Math.min(...(color ?? [255]));
 
+// Without a graphics card, one picture can take seconds.
+jest.setTimeout(60_000);
+
 // Everything stops working once this is garbage collected. CTXFILE_TEST_GPU names one, as for the software one in CI.
 const wanted = process.env.CTXFILE_TEST_GPU;
 const gpu = create(wanted ? ["adapter=" + wanted] : []);
