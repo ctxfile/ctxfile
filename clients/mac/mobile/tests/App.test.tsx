@@ -797,6 +797,33 @@ describe("the connection", () => {
     await press("Try again");
     await waitFor(() => expect(computer.tried).toHaveLength(2));
     await screen.findByText("This code no longer works");
+  it.each([
+    ["can’t start", () => Promise.resolve(null)],
+    ["never finish starting", () => new Promise(() => undefined)],
+  ])("names the agents in the picture when graphics %s, so they can be opened", async (_how, requestAdapter) => {
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    Object.assign(navigator, { gpu: { requestAdapter } });
+    jest.useFakeTimers();
+    await open();
+    await fireEvent(screen.getByTestId("scene", { includeHiddenElements: true }), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } } });
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    const spot = (name: string) => {
+      const label = screen.getByRole("button", { name: name + ", ready" }).parent;
+      const { value } = label?.props.jestAnimatedStyle as { value: { opacity: number; transform: [{ translateX: number }, { translateY: number }] } };
+      const { opacity, transform } = value;
+      expect(opacity).toBe(1);
+      return { x: transform[0].translateX + 56, y: transform[1].translateY };
+    };
+    const [left, middle, right] = [spot("ChatGPT"), spot("Gemini"), spot("Muse")];
+    expect(middle.x).toBeCloseTo(200, 0);
+    expect(left.x + right.x).toBeCloseTo(400, 0);
+    expect(left.x).toBeGreaterThan(20);
+    expect(middle.y).toBeLessThan(left.y);
+    expect(left.y).toBeLessThan(400);
+    await press("Claude, ready");
+    expect(screen.getByRole("header", { name: "Claude" })).toBeOnTheScreen();
+    jest.useRealTimers();
+  });
     await press("Scan the new code");
     await screen.findByText(/Point at the code/);
     await change(() => mockCamera.scan?.({ data: pairingLink({ ...pairing, key: computer.key }) }));
