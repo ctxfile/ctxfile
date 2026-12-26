@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentID } from "../../shared/voice.js";
 import { agentRunner, hands, outline, spoken, type AgentRun } from "../harness/agents.js";
+import { running } from "./support/running.js";
 
 let home: string;
 let root: string;
@@ -199,11 +200,7 @@ describe("agents in a project", () => {
     expect(await run("claude")).toMatchObject({ text: "Looks fine [REDACTED:api-key]" });
     const alive = ["near", "far"].filter((name) => {
       const id = Number(readFileSync(join(home, name), "utf8"));
-      try {
-        return process.kill(id, "SIGKILL");
-      } catch {
-        return false;
-      }
+      return running(id) && process.kill(id, "SIGKILL");
     });
     expect(alive).toEqual([]);
   }, 15_000);

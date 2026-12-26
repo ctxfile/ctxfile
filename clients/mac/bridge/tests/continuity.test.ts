@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexHistory } from "../providers/session-history.js";
 import { perform, type DesktopServices } from "../service.js";
+import { running } from "./support/running.js";
 
 let home: string, services: DesktopServices;
 const threadID = "26a7c9bd-817d-470f-942b-7c35b2caa476";
@@ -95,12 +96,8 @@ it("waits until the program it read from has really ended, even one that won't l
   const client = { agent: "chatgpt", binary: join(home, ".local/bin/codex"), home } as const;
   expect(await codexHistory({ client, cwd: home, sessionID })).toHaveLength(2);
   const id = Number(readFileSync(pid, "utf8"));
-  let left = true;
-  try {
-    process.kill(id, "SIGKILL");
-  } catch {
-    left = false;
-  }
+  const left = running(id);
+  if (left) process.kill(id, "SIGKILL");
   expect(left).toBe(false);
 });
 
