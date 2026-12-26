@@ -234,11 +234,12 @@ export type StationFrame =
 /** Screen to station. Microphone audio travels as PCM16 frames, outside this union. */
 export type ScreenFrame =
   | { type: "hello"; version: number; kind: "phone"; name: string; nonce: string; proof: string }
-  | { type: "start" }
+  /** "provider": the voice service this screen showed. When it is another one by now, nothing starts and nothing is sent. */
+  | { type: "start"; provider?: string }
   | { type: "stop" }
   | { type: "mute"; on: boolean }
   | { type: "interrupt" }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; provider?: string }
   | { type: "cancel"; job: string }
   /** Has agents who are discussing something give their final answer after this round. */
   | { type: "finish"; job: string }

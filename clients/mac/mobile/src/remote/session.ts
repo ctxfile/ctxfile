@@ -81,8 +81,11 @@ export class Session {
   /** Whether the computer was asked to. */
   private async start(...first: Parameters<Remote["send"]>): Promise<boolean> {
     this.settle(undefined);
+    // Taken now, because the computer can switch while the system asks. Without one, nobody has seen what would start.
+    const { shown } = this;
+    if (!shown) return false;
+    const { typed } = shown;
     // Asked here, by a tap, so the system's question makes sense when it appears.
-    const typed = !!this.view.voice?.provider.typed;
     if (!typed && !(await this.sound.allowed())) {
       this.settle("microphone");
       return false;
@@ -90,8 +93,12 @@ export class Session {
     // Android puts its question in place of the app, so only being away once it is answered counts.
     if (this.away) return false;
     this.chosen = typed ? "typed" : "spoken";
-    this.remote.send(...first, { type: "start" });
+    this.remote.send(...first, { type: "start", provider: shown.id });
     return true;
+  }
+  /** The voice service this phone shows. The computer may have switched to another one that the user hasn't seen yet. */
+  private get shown() {
+    return this.view.voice?.provider;
   }
   end() {
     // Nobody is left to ask about the rest. Sent together, because what follows from ending comes back here.
@@ -110,7 +117,8 @@ export class Session {
   async say(text: string) {
     const words = text.trim();
     if (!words) return;
-    if (this.view.talking || (await this.start())) this.remote.send({ type: "text", text: words });
+    const { shown } = this;
+    if (this.view.talking || (await this.start())) this.remote.send({ type: "text", text: words, provider: shown?.id });
   }
   cancel(job: string) {
     this.remote.send({ type: "cancel", job });

@@ -89,8 +89,8 @@ export class Remote {
   private joined = false;
   private attempts = 0;
   private lastHeard = 0;
-  /** When a conversation was cut off and what this phone was called then, so it can pick up again after a short drop. */
-  private cut?: { at: number; id: string };
+  /** When a conversation was cut off, what this phone was called then and who listened, so it can pick up again after a short drop. */
+  private cut?: { at: number; id: string; provider: string };
   /** Someone tapped to talk on this phone. The computer can't turn the microphone on by itself. */
   private asked = false;
   private askedAt = 0;
@@ -295,7 +295,10 @@ export class Remote {
     if (!cut || Date.now() - cut.at >= 45_000) return;
     // Another screen may have taken over meanwhile. Then it keeps the conversation.
     if (voice.floor && !this.wasHere(voice, cut.id)) return;
-    this.send({ type: "start" }, ...(quiet ? [{ type: "mute", on: true } as const] : []));
+    // Another voice service is a choice to make again. It is named as well, because it can still change before this arrives.
+    const { provider } = cut;
+    if (voice.provider.id !== provider) return;
+    this.send({ type: "start", provider }, ...(quiet ? [{ type: "mute", on: true } as const] : []));
   }
 
   /**
@@ -332,8 +335,8 @@ export class Remote {
   }
 
   private lost() {
-    const { id } = this.snapshot;
-    if (this.talking && id) this.cut = { at: Date.now(), id };
+    const { id, voice } = this.snapshot;
+    if (this.talking && id && voice) this.cut = { at: Date.now(), id, provider: voice.provider.id };
     this.drop();
     this.options.clear();
     const slow = this.attempts > 1;

@@ -4,6 +4,7 @@ import type { SoundOptions } from "../src/remote/sound";
 import { Computer, pairing, state } from "./support/computer";
 
 const typed = { ...state().provider, id: "practice", label: "Practice", typed: true };
+const other = { ...state().provider, id: "openai", label: "OpenAI" };
 let computer: Computer;
 let restore: () => void;
 let session: Session;
@@ -91,6 +92,64 @@ describe("picking up again after a short drop", () => {
     computer.view = state({ phase: "listening", floor: other.id, screens: [other] });
     await reconnect();
     computer.show({ phase: "idle", floor: undefined });
+    expect(computer.commands()).toEqual(["start"]);
+    expect(session.getSnapshot().talking).toBe(false);
+  });
+});
+
+describe("which voice service hears it", () => {
+  const start = { type: "start", provider: "grok" };
+  const setup = { type: "setup", on: true, hears: false };
+  const text = { type: "text", text: "Hey Claude", provider: "grok" };
+  it.each([
+    ["a tap", () => session.begin(), [start]],
+    ["a message", () => session.say("Hey Claude"), [start, text]],
+    ["setup", () => session.setUp(), [setup, start]],
+  ])("is the one shown at the time of %s, also when it changes during the system’s question", async (_what, act, sent) => {
+    let allow: (yes: boolean) => void = () => undefined;
+    sound.allowed.mockImplementationOnce(() => new Promise((resolve) => (allow = resolve)));
+    await join();
+    const acting = act();
+    computer.show({ provider: other });
+    expect(session.getSnapshot().voice?.provider.id).toBe("openai");
+    allow(true);
+    await acting;
+    // The computer refuses this, and says which one it is now.
+    expect(computer.received).toEqual(sent);
+  });
+  it("is nobody’s choice when none was shown yet", async () => {
+    let allow: (yes: boolean) => void = () => undefined;
+    sound.allowed.mockImplementationOnce(() => new Promise((resolve) => (allow = resolve)));
+    session.open();
+    const beginning = session.begin();
+    await pass(0);
+    expect(session.getSnapshot().link).toBe("joined");
+    allow(true);
+    await beginning;
+    expect(computer.received).toEqual([]);
+  });
+  it("is named for a message in a running conversation too", async () => {
+    await join();
+    await converse();
+    await session.say("Hey Claude");
+    expect(computer.received).toEqual([start, text]);
+  });
+  it("is named when a conversation picks up again, because it can change just then", async () => {
+    await join();
+    await converse();
+    session.mute(true);
+    computer.view = state();
+    await reconnect();
+    expect(computer.received.slice(2)).toEqual([start, { type: "mute", on: true }]);
+  });
+  it.each([
+    ["nobody", state({ provider: other })],
+    ["its own old connection", state({ provider: other, phase: "listening", floor: "phone-1", screens: [{ id: "phone-1", kind: "phone", name: "iPhone" }] })],
+  ])("isn’t changed by picking up again, whoever holds the conversation: %s", async (_who, view) => {
+    await join();
+    await converse();
+    computer.view = view;
+    await reconnect();
     expect(computer.commands()).toEqual(["start"]);
     expect(session.getSnapshot().talking).toBe(false);
   });
