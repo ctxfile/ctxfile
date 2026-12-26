@@ -948,6 +948,23 @@ func theSoundHardwareAcceptsOurSetup(listening: Bool) throws {
     #expect(kit.sound.events.last == .start(.waiting) && kit.names.matcher != nil)
 }
 
+/// "Hey Jarvis, go to sleep", before the station has even taken over.
+@Test @MainActor func aCallTakenBackEndsRightAwayAndTheNextOneCounts() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    kit.names.say(.called(at: 0))
+    kit.names.say(.rest(.asleep))
+    await settle()
+    #expect(kit.connection.sent.suffix(2) == [#"{"type":"start"}"#, #"{"type":"stop"}"#])
+    kit.sound.hear(Data([1, 1]))
+    #expect(!kit.connection.sent.contains { $0.contains("audio") })
+    kit.names.say(.called(at: 2))
+    await settle()
+    kit.sound.hear(Data([2, 2]))
+    #expect(kit.connection.sent.suffix(2) == [#"{"type":"start"}"#, #"{"data":"AgI=","type":"audio"}"#])
+}
+
 @Test @MainActor func mutingByVoiceLastsUntilItIsTurnedOnByHand() async throws {
     let kit = try Kit(keys: ["grok": "k"])
     try kit.open()

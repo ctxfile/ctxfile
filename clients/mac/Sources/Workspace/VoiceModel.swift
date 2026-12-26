@@ -390,7 +390,8 @@ struct VoiceKeys: Sendable {
     private func answer(_ position: Int) {
         guard let connection, let names, answering == nil else { return }
         problem = nil
-        answering = .now
+        let now = Date.now
+        answering = now
         connection.send(VoiceCommand.start)
         route.withLock {
             var early = names.audio(from: position)
@@ -403,6 +404,7 @@ struct VoiceKeys: Sendable {
         // Should the station not start, what the microphone hears goes nowhere again.
         Task {
             try? await Task.sleep(for: .seconds(4))
+            guard answering == now else { return }
             answering = nil
             tune()
         }
@@ -437,6 +439,10 @@ struct VoiceKeys: Sendable {
     func rest(_ how: VoiceRest) {
         if how == .muted { change { $0.muted = true } }
         if answering != nil || (live && state?.isHere == true) { connection?.send(VoiceCommand.stop) }
+        guard answering != nil else { return }
+        // The next call may come right away, and until then nothing goes to the station.
+        answering = nil
+        tune()
     }
     /// The station decides which names it takes. It doesn't answer to one that is far too long, so that is said here.
     @discardableResult func rename(_ name: String) -> Bool {
