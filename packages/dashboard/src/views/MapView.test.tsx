@@ -125,9 +125,34 @@ describe("Map view", () => {
     expect(screen.getByRole("button", { name: /Receipts go through a queue/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Press list/ })).toBeNull();
     fireEvent.change(field, { target: { value: "zzz" } });
-    expect(screen.getByText("Nothing saved matches that.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing on the map matches that.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(field).toHaveValue("");
+  });
+
+  it("puts the results away with the button or Escape and keeps the words, until they change", async () => {
+    open();
+    await screen.findByRole("button", { name: "8 threads" });
+    const field = screen.getByRole("searchbox", { name: "Search memory" });
+    const list = screen.getByRole("button", { name: "List" });
+    const result = () => screen.queryByRole("button", { name: /Receipts go through a queue/ });
+    fireEvent.change(field, { target: { value: "receipt" } });
+    expect(result()).toBeInTheDocument();
+    fireEvent.click(list);
+    expect(result()).toBeNull();
+    expect(list).toHaveAttribute("aria-expanded", "false");
+    expect(field).toHaveValue("receipt");
+    fireEvent.click(list);
+    expect(result()).toBeInTheDocument();
+    expect(list).toHaveAttribute("aria-expanded", "true");
+
+    result()!.focus();
+    fireEvent.keyDown(result()!, { key: "Escape" });
+    expect(result()).toBeNull();
+    expect(list).toHaveFocus();
+    expect(field).toHaveValue("receipt");
+    fireEvent.change(field, { target: { value: "receipts" } });
+    expect(result()).toBeInTheDocument();
   });
 
   it("hides and shows a kind", async () => {
@@ -238,6 +263,8 @@ describe("Map view", () => {
     answer = json(empty);
     const { onNavigate } = open();
     expect(await screen.findByRole("heading", { name: "Nothing is saved yet." })).toBeInTheDocument();
+    // A session without a thread is saved too, but never gets here.
+    expect(screen.getByText(/save its session to a named thread/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Open Memory" }));
     expect(onNavigate).toHaveBeenCalledWith("memory");

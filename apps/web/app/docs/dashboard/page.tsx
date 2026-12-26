@@ -93,9 +93,10 @@ ctxfile ui --port 5000    # explicit port (default 4747)`}</code>
             <tr>
               <td>Map</td>
               <td>
-                Everything your agents remember on this computer as a 3D map: projects, threads, decisions, facts,
-                tasks and the agents behind them, across all projects. The same items are in a searchable list.
-                Private threads are left out.
+                What your agents share on this computer as a 3D map: projects, named threads, decisions, imported
+                facts, open tasks and the agents behind them, across all projects. The same items are in a searchable
+                list. Private threads, sessions saved without a thread and what an agent stored with{" "}
+                <code>remember</code> are left out.
               </td>
             </tr>
             <tr>
