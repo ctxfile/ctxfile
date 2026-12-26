@@ -223,7 +223,9 @@ export function settingsAllowed(config: ResolvedConfig, homedir = os.homedir()):
 /** Whether the user said yes to everything the settings name. */
 export function wholeAllowed(config: ResolvedConfig, homedir = os.homedir()): boolean {
   const request = wholeRequest(config);
-  return request === null || stored(homedir, config.root).settings === request.hash;
+  if (request === null) return true;
+  // The hash covers the data folder too, but a yes from before folders were kept says nothing about it.
+  return stored(homedir, config.root).settings === request.hash && (config.askedCacheDir === null || agreedDataDir(config, homedir) !== null);
 }
 
 /** The data folder this project's settings name, by its true path; null unless the user said yes to exactly that place. */

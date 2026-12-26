@@ -3,7 +3,7 @@ import path from "node:path";
 import { loadOrCreateApprovalKey, presentTask, trustedApproverKeys } from "./approval-keys.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
 import { IngestStore } from "./storage/ingest-store.js";
-import { switchTasks, tasksOff } from "./switches.js";
+import { remainingTasksStop, switchTasks, tasksOff } from "./switches.js";
 import { addPushTarget, listPushTargets, removePushTarget, testPushTarget, type PushTargetKind } from "./sync/push-targets.js";
 import { loadVaultConfig, type VaultConfig } from "./sync/vault.js";
 import {
@@ -253,7 +253,8 @@ export async function runTasks(argv: string[], deps: TasksCliDeps = {}): Promise
       return;
     }
     switchTasks(config, { off: sub === "off", at: iso(now) });
-    console.error(sub === "off" ? "ctxfile: tasks are OFF everywhere ('ctxfile tasks on' turns them back on)" : "ctxfile: tasks are on");
+    if (sub === "off") console.error("ctxfile: tasks are OFF everywhere ('ctxfile tasks on' turns them back on)");
+    else console.error(`ctxfile: ${remainingTasksStop(config) ?? "tasks are on"}`);
     return;
   }
 

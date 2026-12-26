@@ -1,17 +1,27 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeBehaviorState } from "../src/behavior.js";
 import { runTasks } from "../src/cli-tasks.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
-import { allowSettings, settingsRequest } from "../src/permissions.js";
+import { allowSettings, settingsRequest, wholeAllowed, wholeRequest } from "../src/permissions.js";
 import { createServer } from "../src/server.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { writeTasksSwitch } from "../src/storage/task-store.js";
-import { captureStop, forgetConsent, pauseCapture, resumeCapture, setConsent, tasksOff } from "../src/switches.js";
+import {
+  captureStop,
+  forgetConsent,
+  pauseCapture,
+  remainingPause,
+  remainingTasksStop,
+  resumeCapture,
+  setConsent,
+  switchTasks,
+  tasksOff,
+} from "../src/switches.js";
 
 // `ctxfile pause` and `ctxfile tasks off` stop every project, whichever data
 // folder it uses and whatever the environment says.
@@ -87,6 +97,61 @@ describe("the switches that stop agents", () => {
     expect(captureStop(moved)).toContain("paused");
     resumeCapture(moved);
     expect(captureStop(moved)).toBeNull();
+  });
+
+  /** As an older version left it: stopped in the folder the settings name, with a yes that says nothing about that folder, or none. */
+  function fromBefore(olderYes: boolean): ResolvedConfig {
+    const store = path.join(dir, "older-store");
+    const root = path.join(dir, "older");
+    mkdirSync(store);
+    mkdirSync(root);
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ cacheDir: store }));
+    writeTasksSwitch(store, { off: true });
+    writeBehaviorState(store, { autoCapture: true, paused: true });
+    const { hash } = settingsRequest(loadConfig({ root, env: {} }))!;
+    const settings = { settings: olderYes ? hash : undefined };
+    writeFileSync(path.join(usual, "permissions.json"), JSON.stringify({ projects: { [realpathSync.native(root)]: settings } }));
+    const config = loadConfig({ root, env: {} });
+    expect(config.cacheDir).toBe(usual);
+    return config;
+  }
+  const stopFiles = (folder: string) => ["behavior.json", "tasks.json"].map((name) => readFileSync(path.join(folder, name), "utf8"));
+
+  it.each([true, false])("keeps a stop an older version stored in the named folder (older yes: %s) until the user agrees to that folder", async (olderYes) => {
+    const waiting = fromBefore(olderYes);
+    const [store, before] = [path.join(dir, "older-store"), stopFiles(path.join(dir, "older-store"))];
+    setConsent(plain, true, "2026-01-01T00:00:00.000Z"); // automatic saves are on for everyone who uses ~/.ctxfile
+    expect(await call(waiting, "list_tasks", {})).toContain("tasks on");
+    expect(await autoSave(waiting)).toContain("paused");
+    expect(await autoSave(plain)).toContain('"stored":true'); // it holds for this project only
+
+    // Turning things on again changes nothing there, and says what to do.
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    await runTasks(["on", "--root", waiting.root], { confirm: () => Promise.resolve(true) });
+    const heard = said.mock.calls.join("\n");
+    said.mockRestore();
+    expect(heard).toContain(store);
+    expect(heard).toContain("'ctxfile allow', then 'ctxfile tasks on'");
+    expect(heard).not.toContain("tasks are on");
+    resumeCapture(waiting);
+    expect(remainingPause(waiting)).toContain("'ctxfile allow', then 'ctxfile resume'");
+    expect(captureStop(waiting)).toContain("paused");
+    expect(stopFiles(store)).toEqual(before);
+
+    // The older yes isn't taken for one to the folder, so it can be given.
+    expect(wholeAllowed(waiting)).toBe(false);
+    allowSettings(waiting, wholeRequest(waiting)!.hash);
+    const agreed = loadConfig({ root: waiting.root, env: {} });
+    expect(agreed.cacheDir).toBe(realpathSync.native(store));
+    switchTasks(agreed, { off: false });
+    resumeCapture(agreed);
+    expect([tasksOff(agreed), captureStop(agreed), remainingTasksStop(agreed), remainingPause(agreed)]).toEqual([false, null, null, null]);
+  });
+
+  it("takes no consent from a folder the user hasn't agreed to", () => {
+    const waiting = fromBefore(false);
+    writeBehaviorState(path.join(dir, "older-store"), { autoCapture: true, paused: false });
+    expect(captureStop(waiting)).toContain("disabled");
   });
 
   it("keeps a pause when one project gives or takes back its consent to automatic saves", () => {

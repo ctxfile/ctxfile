@@ -11,7 +11,7 @@ import { extractJsonPayload, memoryImportPrompt, memoryInputSchema, withMemoryDe
 import type { IngestStore } from "../storage/ingest-store.js";
 import type { MemoryListScope, MemoryListStatus, MemoryStore } from "../storage/memory-store.js";
 import { isThisComputer, providerTarget } from "../permissions.js";
-import { switchTasks, tasksOff } from "../switches.js";
+import { remainingTasksStop, switchTasks, tasksOff } from "../switches.js";
 import {
   isOpenState,
   TASK_CAPABILITIES,
@@ -493,7 +493,9 @@ export function createUiServer(deps: UiServerDeps): Server {
       const off = body["off"];
       if (typeof off !== "boolean") throw new BodyError('body must be {"off": boolean}');
       switchTasks(deps.config, { off, at: new Date(now).toISOString() });
-      sendJson(res, 200, { off });
+      const left = off ? null : remainingTasksStop(deps.config);
+      if (left === null) sendJson(res, 200, { off });
+      else sendJson(res, 409, { error: left });
       return;
     }
 

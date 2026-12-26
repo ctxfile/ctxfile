@@ -44,7 +44,7 @@ import { UserError } from "./user-error.js";
 import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
-import { forgetConsent, pauseCapture, resumeCapture, setConsent } from "./switches.js";
+import { forgetConsent, pauseCapture, remainingPause, resumeCapture, setConsent } from "./switches.js";
 import { CONNECT_USAGE, runConnect } from "./cli-connect.js";
 import { generateToken } from "./ui/security.js";
 import { createUiServer, DEFAULT_UI_PORT, listenOnAvailablePort } from "./ui/server.js";
@@ -453,7 +453,9 @@ async function runInit(argv: string[]): Promise<void> {
     }
   }
   console.error("ctxfile: for any other harness: ctxfile init --print generic");
-  console.error("ctxfile: auto-capture ON. Every save is announced; 'ctxfile pause' stops it; 'ctxfile ingest list' reviews it.");
+  console.error(
+    `ctxfile: ${remainingPause(config) ?? "auto-capture ON. Every save is announced; 'ctxfile pause' stops it; 'ctxfile ingest list' reviews it."}`
+  );
 }
 
 function runPauseResume(paused: boolean, argv: string[]): void {
@@ -464,7 +466,7 @@ function runPauseResume(paused: boolean, argv: string[]): void {
   console.error(
     paused
       ? "ctxfile: auto-capture paused everywhere ('ctxfile resume' to re-enable; manual saves still work)"
-      : "ctxfile: auto-capture resumed"
+      : `ctxfile: ${remainingPause(config) ?? "auto-capture resumed"}`
   );
 }
 
