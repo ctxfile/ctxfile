@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { loadConfig, TokenBudget } from "../../src/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCursorConnector, encodeCursorProjectPath, type CursorConnectorOptions } from "../../src/connectors/sessions/cursor.js";
+import { UserError } from "../../src/user-error.js";
 
 function transcriptLine(role: string, text: string): string {
   return JSON.stringify({ role, message: { content: [{ type: "text", text }] } }) + "\n";
@@ -20,6 +22,7 @@ describe("cursor session connector", () => {
     projectRoot = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "cb-cur-root-"));
     cursorHomeDir = mkdtempSync(path.join(os.tmpdir(), "cb-cur-home-"));
     cursorUserDir = mkdtempSync(path.join(os.tmpdir(), "cb-cur-user-"));
+    openedInCursor(projectRoot);
   });
 
   afterEach(() => {
@@ -33,6 +36,14 @@ describe("cursor session connector", () => {
   async function snapshot(extra: Partial<CursorConnectorOptions> = {}) {
     const config = loadConfig({ root: projectRoot, env: {} });
     return connector(extra).snapshot({ config, budget: new TokenBudget(50_000) });
+  }
+
+  /** Cursor keeps a record of every folder that was opened in it. */
+  function openedInCursor(folder: string, record: object = { folder: pathToFileURL(folder).href }): string {
+    const dir = path.join(cursorUserDir, "workspaceStorage", encodeURIComponent(folder).slice(-100));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "workspace.json"), JSON.stringify(record));
+    return dir;
   }
 
   function writeTranscript(id: string, lines: string) {
@@ -152,10 +163,69 @@ describe("cursor session connector", () => {
     const parent = projectRoot;
     projectRoot = path.join(parent, "my-app");
     mkdirSync(projectRoot);
+    openedInCursor(projectRoot);
     writeTranscript("t1", transcriptLine("user", "the velvet plan"));
     expect((await snapshot()).sessions).toHaveLength(1);
     mkdirSync(path.join(parent, "my", "app"), { recursive: true });
-    expect((await snapshot()).sessions).toEqual([]);
+    await expect(snapshot()).rejects.toThrow(UserError);
     projectRoot = parent;
+  });
+
+  describe("chats that may be from a project that is gone", () => {
+    let parent: string;
+    beforeEach(() => {
+      parent = projectRoot;
+      projectRoot = path.join(parent, "my-app");
+      mkdirSync(projectRoot);
+      writeTranscript("theirs", transcriptLine("user", "the velvet plan"));
+    });
+    afterEach(() => rmSync(parent, { recursive: true, force: true }));
+
+    it("are left out, with a reason, while Cursor has no record of this folder", async () => {
+      await expect(snapshot()).rejects.toThrow("Open this folder in the Cursor app");
+      await expect(snapshot()).rejects.toThrow(UserError);
+    });
+
+    it.each([
+      ["another folder", () => ({ folder: pathToFileURL(path.join(parent, "my", "app")).href })],
+      ["one that differs only in punctuation or case", () => ({ folder: pathToFileURL(path.join(parent, "My.App")).href })],
+      ["one on another computer", () => ({ folder: `vscode-remote://ssh-remote%2Bserver${pathToFileURL(projectRoot).pathname}` })],
+    ])("are left out when Cursor also knew %s by that name", async (_what, record) => {
+      openedInCursor(projectRoot);
+      openedInCursor(path.join(parent, "other"), record());
+      await expect(snapshot()).rejects.toThrow("another folder");
+    });
+
+    it("are left out when they are older than Cursor's record of this folder", async () => {
+      const old = path.join(cursorHomeDir, "projects", encodeCursorProjectPath(projectRoot), "agent-transcripts", "theirs", "theirs.jsonl");
+      utimesSync(old, 1_000, 1_000);
+      openedInCursor(projectRoot);
+      await expect(snapshot()).rejects.toThrow("Open this folder in the Cursor app");
+      writeTranscript("mine", transcriptLine("user", "the plain plan"));
+      const { sessions } = await snapshot();
+      expect(sessions?.map(({ sessionId }) => sessionId)).toEqual(["mine"]);
+    });
+
+    it("don't stand in the way of folders with other names, damaged records, or this folder under a second name", async () => {
+      openedInCursor(projectRoot);
+      openedInCursor(path.join(parent, "elsewhere"));
+      openedInCursor(path.join(parent, "odd"), { folder: "not an address" });
+      openedInCursor(path.join(parent, "several"), { workspace: "file:///x/several.code-workspace" });
+      writeFileSync(path.join(openedInCursor(path.join(parent, "broken")), "workspace.json"), "{");
+      mkdirSync(path.join(cursorUserDir, "workspaceStorage", "empty"));
+      const link = path.join(parent, "link");
+      symlinkSync(parent, link, "junction");
+      openedInCursor(path.join(link, "my-app"));
+      writeTranscript("theirs", transcriptLine("user", "in fact ours"));
+      expect((await snapshot()).sessions).toHaveLength(1);
+    });
+  });
+
+  it("goes on without a chat that disappears while the folder is read", async () => {
+    writeTranscript("kept", transcriptLine("user", "hello"));
+    const dir = path.join(cursorHomeDir, "projects", encodeCursorProjectPath(projectRoot), "agent-transcripts", "gone");
+    mkdirSync(dir);
+    symlinkSync(path.join(dir, "nowhere"), path.join(dir, "gone.jsonl"));
+    expect((await snapshot()).sessions?.map(({ sessionId }) => sessionId)).toEqual(["kept"]);
   });
 });

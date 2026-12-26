@@ -82,8 +82,8 @@ export default function Connectors() {
             </tr>
             <tr>
               <td>cursor-sessions</td>
-              <td>~/.cursor project transcripts</td>
-              <td>Project slug; left out when two folders on the computer share it</td>
+              <td>~/.cursor project transcripts, and the Cursor app&apos;s list of opened folders</td>
+              <td>Project slug; left out unless Cursor&apos;s list has this folder and no other with the same slug</td>
             </tr>
             <tr>
               <td>codex-sessions</td>
