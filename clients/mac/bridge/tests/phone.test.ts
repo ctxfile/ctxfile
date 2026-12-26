@@ -223,7 +223,8 @@ it("stays muted until this phone lifts it, also after a drop", async () => {
   await vi.waitFor(() => expect(item.state().voice?.muted).toBe(false));
   item.remote.hear(new Uint8Array([5, 6]));
   await vi.waitFor(() => expect(kit.voice.session.audio).toHaveBeenCalledWith(Buffer.from([5, 6])));
-  expect(kit.voice.session.audio).toHaveBeenCalledTimes(1);
+  // Apart from the silence that ends what was said before.
+  expect(kit.voice.session.audio.mock.calls.filter(([chunk]) => chunk.some((byte) => byte !== 0))).toHaveLength(1);
 });
 
 it("doesn't pick a conversation up again with another voice service", async () => {

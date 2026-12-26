@@ -158,6 +158,8 @@ describe("a private thread", () => {
     expect(JSON.stringify(ask.mock.calls)).toContain("Wrote the report.");
     expect(JSON.stringify(ask.mock.calls)).not.toContain("Ordered the cake.");
     ask.mockClear();
+    // A part of its name finds nothing, and doesn't bring up the rest of it.
+    expect((await call("distill_playbook", { thread: "party" })).text).not.toMatch(new RegExp(`${PRIVATE}|private`));
     expect(await call("distill_playbook", { thread: PRIVATE })).toEqual({ text: expect.stringContaining("is private") as string, failed: true });
     expect(ask).not.toHaveBeenCalled();
   });
