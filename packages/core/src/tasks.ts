@@ -87,6 +87,7 @@ export const MAX_TASK_TTL_DAYS = 30;
 export const TASK_LEASE_MS = 30 * 60_000;
 export const MAX_OPEN_TASKS_PER_THREAD = 10;
 export const MAX_OPEN_TASKS_PER_PROJECT = 50;
+export const FROZEN_REASON = "thread frozen by the user";
 const HISTORY_CAP = 20;
 const DAY_MS = 86_400_000;
 
@@ -486,6 +487,12 @@ export function normalizeTask(task: TaskRecord, now: number): TaskRecord {
     });
   }
   return task;
+}
+
+/** Ends an open task because the user froze its thread. As of the freeze, so
+    that every device that learns of it ends the task in the same way. */
+export function endFrozenTask(task: TaskRecord, frozenAt: number): TaskRecord {
+  return bump(task, frozenAt, "cancel", "system:freeze", { state: "canceled", lease: null, pending_effect: null, reason: FROZEN_REASON });
 }
 
 export interface AgentContext {

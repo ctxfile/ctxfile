@@ -8,6 +8,8 @@ export class TestRelay implements RelayStore {
   stored = 0;
   /** Runs before a write is looked at, to fail it or let another device in. */
   beforePut: (id: string) => void | Promise<void> = () => undefined;
+  /** Runs once a write is stored, to lose the answer. */
+  afterPut: (id: string) => void = () => undefined;
 
   async list(): Promise<SyncBlobMeta[]> {
     return [...this.blobs.values()].map(({ meta }) => ({ ...meta }));
@@ -25,6 +27,7 @@ export class TestRelay implements RelayStore {
     if (existing && existing.meta.version >= meta.version) return false;
     this.blobs.set(id, { meta: { ...meta }, data: new Uint8Array(data) });
     this.stored += 1;
+    this.afterPut(id);
     return true;
   }
 }

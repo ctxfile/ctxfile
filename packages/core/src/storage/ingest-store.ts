@@ -962,6 +962,7 @@ export class IngestStore {
           else if (payload.kind === "task") applied += this.tasks.applySyncPayload(root, payload);
           else if (payload.kind === "task_freeze") applied += this.tasks.applyFreezePayload(root, payload);
         }
+        this.tasks.endFrozenTasks(root);
         const agree = this.db.prepare("INSERT OR REPLACE INTO sync_agreed (root, blob_id, version) VALUES (?, ?, ?)");
         for (const { payload, blobId, version } of incoming) {
           if (blobId !== undefined && isMerged(payload)) agree.run(root, blobId, version);
@@ -987,6 +988,7 @@ export class IngestStore {
         const rows = this.db.prepare("SELECT blob_id, version FROM sync_agreed WHERE root = ?").all(root) as { blob_id: string; version: number }[];
         return new Map(rows.map((row) => [row.blob_id, row.version]));
       },
+      markSending: async ({ payload }) => this.tasks.markSending(root, payload),
       markSynced: async (entries) => {
         // Another process may have gone further by now, so this only moves forward.
         const agree = this.db.prepare(

@@ -9,6 +9,7 @@ import { memoryId, memoryInputSchema } from "../src/memory.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SyncClient } from "../src/sync/client.js";
 import { decryptBlob, deriveBlobId, encryptBlob } from "../src/sync/crypto.js";
+import { postTaskSchema, type TaskActor } from "../src/tasks.js";
 import { TestRelay } from "./support/relay.js";
 
 // What the user decided (private or not, frozen or not) has to reach every
@@ -16,6 +17,7 @@ import { TestRelay } from "./support/relay.js";
 // sync is cut off.
 
 const root = "/projects/shop";
+const AGENT: TaskActor = { kind: "agent", harness: "claude", door: "post_task", client: null, token: null };
 let dir: string;
 let key: Uint8Array;
 let relay: TestRelay;
@@ -66,6 +68,16 @@ function computer(name: string) {
     reject: (text: string, at: number) => expect(store.memory.reject(root, fact(text).id, at)).toBe(true),
     approve: (text: string, at: number) => expect(store.memory.approve(root, fact(text).id, at)).toBe(true),
     facts: () => Object.fromEntries(store.memory.list(root).map(({ text, status }) => [text, status])),
+    post: (thread: string, title: string, at: number) => {
+      const posted = store.tasks.post(root, postTaskSchema.parse({ thread, title, instructions: "Do it.", assignee: "any" }), AGENT, { now: at });
+      if (!posted.ok) throw new Error(posted.error);
+      return posted.task.task_id;
+    },
+    act: (id: string, action: "claim" | "renew" | "release", now: number) =>
+      store.tasks.agentAction(root, { task_id: id, action }, { now, harness: "claude", sessionId: null, proposals: "ask" }),
+    cancel: (id: string, now: number) => expect(store.tasks.humanAction(root, id, { kind: "cancel" }, { now, via: "cli" }).ok).toBe(true),
+    freeze: (title: string, frozen: boolean, now: number) => store.tasks.freezeThread(root, title, frozen, { now, via: "cli" }),
+    task: (id: string, now: number) => store.tasks.get(root, id, now),
     sessions: () => store.list(root).map(({ sessionId }) => sessionId).sort(),
   };
 }
@@ -476,6 +488,76 @@ describe("a freeze", () => {
     b.store.tasks.freezeThread(root, "Plan", false, { now: 3_000, via: "cli" });
     await rounds([b, a]);
     expect([a, b].map(({ store }) => store.tasks.isFrozen(root, "Plan"))).toEqual([false, false]);
+    await settled([a, b]);
+  });
+});
+
+describe("a task", () => {
+  it("stays canceled when the upload before was cut off", async () => {
+    const a = computer("a");
+    const ids = [a.post("Plan", "One", 1_000), a.post("Plan", "Two", 1_001)];
+    // The threads and one of the two tasks get through.
+    const taskBlobs = new Set(await Promise.all(ids.map((id) => deriveBlobId(key, `task:${id}`))));
+    let tasksSent = 0;
+    relay.beforePut = (id) => {
+      if (taskBlobs.has(id) && (tasksSent += 1) > 1) throw new Error("connection lost");
+    };
+    await expect(a.sync()).rejects.toThrow("connection lost");
+    relay.beforePut = () => undefined;
+    for (const id of ids) a.cancel(id, 2_000);
+    expect((await a.sync()).conflicts).toBe(0);
+    expect(ids.map((id) => a.task(id, 3_000)?.state)).toEqual(["canceled", "canceled"]);
+    await settled([a]);
+  });
+
+  it("stays canceled when only the relay's answer got lost", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    const id = a.post("Plan", "One", 1_000);
+    const blob = await deriveBlobId(key, `task:${id}`);
+    relay.afterPut = (stored) => {
+      if (stored === blob) throw new Error("connection lost");
+    };
+    await expect(a.sync()).rejects.toThrow("connection lost");
+    relay.afterPut = () => undefined;
+    a.cancel(id, 2_000);
+    expect((await a.sync()).conflicts).toBe(0);
+    await rounds([b, a]);
+    expect([a, b].map((c) => c.task(id, 3_000)?.state)).toEqual(["canceled", "canceled"]);
+    await settled([a, b]);
+  });
+
+  it("ends when its thread is frozen, even if it was claimed on a computer that was offline", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    const shared = a.post("Plan", "Known to both", 1_000);
+    await rounds([a, b]);
+    expect(b.act(shared, "claim", 1_500).ok).toBe(true);
+    const own = b.post("Plan", "Posted offline", 1_600);
+    expect(b.act(own, "claim", 1_700).ok).toBe(true);
+    a.freeze("Plan", true, 2_000);
+    await a.sync();
+    await b.sync();
+    for (const id of [shared, own]) expect(b.act(id, "renew", 2_100).ok).toBe(false);
+    await rounds([a, b]);
+    for (const { task } of [a, b]) {
+      expect([shared, own].map((id) => task(id, 2_200))).toMatchObject([{ state: "canceled", lease: null }, { state: "canceled", lease: null }]);
+      expect(task(own, 2_200)?.reason).toBe("thread frozen by the user");
+    }
+    await settled([a, b]);
+  });
+
+  it("isn't kept alive on a frozen thread by an older build", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    const id = a.post("Plan", "One", 1_000);
+    expect(a.act(id, "claim", 1_100).ok).toBe(true);
+    await rounds([a, b]);
+    a.freeze("Plan", true, 2_000);
+    await rounds([a, b]);
+    const over = await onRelay(`task:${id}`);
+    const lease = { harness: "claude", session_id: null, claimed_at: 1_100, expires_at: 9_000_000 };
+    await olderBuildWrites(`task:${id}`, 5_000, { ...over, state: "claimed", lease, reason: null, updated_at: 5_000 });
+    await rounds([b, a]);
+    expect([a, b].map(({ task }) => task(id, 6_000)?.state)).toEqual(["canceled", "canceled"]);
+    expect(await onRelay(`task:${id}`)).toMatchObject({ state: "canceled" });
     await settled([a, b]);
   });
 });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -9,6 +10,8 @@ import {
   applyAgentAction,
   applyHumanAction,
   createTaskRecord,
+  endFrozenTask,
+  FROZEN_REASON,
   isOpenState,
   MAX_OPEN_TASKS_PER_PROJECT,
   MAX_OPEN_TASKS_PER_THREAD,
@@ -48,6 +51,10 @@ interface TaskRow {
 }
 
 const textEncoder = new TextEncoder();
+
+function fingerprint(task: TaskRecord): string {
+  return createHash("sha256").update(canonicalJson(task)).digest("hex");
+}
 
 function redact(text: string): string {
   return redactContent(text).text;
@@ -114,6 +121,9 @@ export function tasksSwitchExists(cacheDir: string): boolean {
   return existsSync(switchPath(cacheDir));
 }
 
+/** What an agent can't do any more once the user froze the thread. Giving a task back or ending it stays possible. */
+const STOPPED_BY_FREEZE: ReadonlySet<UpdateTaskInput["action"]> = new Set(["claim", "renew", "request_approval"]);
+
 export class TaskStore {
   /** Local, never-pushed changes replaced by the relay's version since the
       last takeConflicts() (they lost a race to another device). */
@@ -144,6 +154,9 @@ export class TaskStore {
       );
       CREATE INDEX IF NOT EXISTS idx_tasks_root_state ON tasks (root, state, updated_at DESC);
     `);
+    if (!(this.db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).some(({ name }) => name === "sent")) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN sent TEXT");
+    }
     const threadColumns = new Set(
       (this.db.prepare("PRAGMA table_info(threads)").all() as { name: string }[]).map((c) => c.name)
     );
@@ -173,9 +186,10 @@ export class TaskStore {
       .run(task.thread, task.state, task.assignee, task.updated_at, task.deleted ? 1 : 0, JSON.stringify(task), root, task.task_id, readAt);
   }
 
-  private readRow(root: string, taskId: string): TaskRow | undefined {
-    return this.db.prepare("SELECT root, task_id, doc, synced_version, updated_at FROM tasks WHERE root = ? AND task_id = ?").get(root, taskId) as
-      | TaskRow
+  /** `sent` is the fingerprint of the record that went to the relay last. */
+  private readRow(root: string, taskId: string): (TaskRow & { sent: string | null }) | undefined {
+    return this.db.prepare("SELECT root, task_id, doc, synced_version, updated_at, sent FROM tasks WHERE root = ? AND task_id = ?").get(root, taskId) as
+      | (TaskRow & { sent: string | null })
       | undefined;
   }
 
@@ -190,7 +204,7 @@ export class TaskStore {
       .run(root, task.task_id, task.thread, task.state, task.assignee, task.updated_at, task.deleted ? 1 : 0, JSON.stringify(task));
   }
 
-  private parse(row: TaskRow): TaskRecord | null {
+  private parse(row: Pick<TaskRow, "doc">): TaskRecord | null {
     try {
       return parseTaskRecord(JSON.parse(row.doc));
     } catch {
@@ -311,7 +325,7 @@ export class TaskStore {
       if (!task || task.deleted) {
         return { ok: false as const, code: "not_found" as const, error: noTask(clean.task_id) };
       }
-      if (clean.action === "claim" && this.isFrozen(root, task.thread)) {
+      if (STOPPED_BY_FREEZE.has(clean.action) && this.isFrozen(root, task.thread)) {
         return { ok: false as const, code: "forbidden" as const, error: `thread "${task.thread}" is frozen for tasks by the user` };
       }
       const shown = present(task);
@@ -361,7 +375,7 @@ export class TaskStore {
       let canceled = 0;
       for (const task of this.list(root, ctx.now)) {
         if (task.thread.toLowerCase() !== thread.title.toLowerCase() || !isOpenState(task.state)) continue;
-        const result = applyHumanAction(task, { kind: "cancel", reason: "thread frozen by the user" }, ctx);
+        const result = applyHumanAction(task, { kind: "cancel", reason: FROZEN_REASON }, ctx);
         if (result.ok) {
           this.write(root, result.task);
           canceled += 1;
@@ -450,9 +464,32 @@ export class TaskStore {
     return 1;
   }
 
-  /** Records that the relay now holds exactly this version. */
+  /** Ends the open tasks of frozen threads: those that were claimed or posted
+      on a device that didn't know of the freeze yet. */
+  endFrozenTasks(root: string): void {
+    const rows = this.db
+      .prepare(
+        `SELECT k.doc, t.tasks_frozen_at AS frozen_at FROM tasks k JOIN threads t ON t.root = k.root AND folded(t.title) = folded(k.thread_title)
+         WHERE k.root = ? AND k.deleted = 0 AND t.deleted = 0 AND t.tasks_frozen_at > t.tasks_unfrozen_at`
+      )
+      .all(root) as (Pick<TaskRow, "doc"> & { frozen_at: number })[];
+    for (const row of rows) {
+      const task = this.parse(row);
+      if (task && isOpenState(task.state)) this.write(root, endFrozenTask(task, row.frozen_at));
+    }
+  }
+
+  /** Notes what is about to go to the relay. If the answer gets lost, the
+      relay's record is recognized as this device's own the next time. */
+  markSending(root: string, payload: Uint8Array): void {
+    const task = parseTaskRecord(JSON.parse(new TextDecoder().decode(payload)));
+    if (task) this.db.prepare("UPDATE tasks SET sent = ? WHERE root = ? AND task_id = ?").run(fingerprint(task), root, task.task_id);
+  }
+
+  /** Records that the relay holds this version. Another process may have
+      gone further by now, so this only moves forward. */
   markSynced(root: string, taskId: string, version: number): void {
-    this.db.prepare("UPDATE tasks SET synced_version = ? WHERE root = ? AND task_id = ?").run(version, root, taskId);
+    this.db.prepare("UPDATE tasks SET synced_version = MAX(COALESCE(synced_version, 0), ?) WHERE root = ? AND task_id = ?").run(version, root, taskId);
   }
 
   /** Applies a task payload from the relay. The relay is the arbiter: any
@@ -467,6 +504,11 @@ export class TaskStore {
     if (row) {
       const agreed = row.synced_version ?? -1;
       if (remoteVersion <= agreed) return 0;
+      // Sent from here, only the answer never came. What changed since then stays.
+      if (row.sent === fingerprint(task) && row.updated_at >= remoteVersion) {
+        this.markSynced(root, task.task_id, remoteVersion);
+        return 0;
+      }
       // A local change never pushed, replaced by different content (two
       // devices can even reach the same version number from one base).
       const local = this.parse(row);

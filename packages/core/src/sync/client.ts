@@ -99,6 +99,9 @@ export interface LocalBlobSource {
   skipped?(): Promise<Map<string, number>>;
   /** Optional: remembers unusable blobs so they are not downloaded again. */
   recordSkipped?(entries: { blobId: string; version: number; kind: string | null }[]): Promise<void>;
+  /** Optional: a record goes out now where the relay decides. If the answer
+      gets lost, the source can tell its own version from another device's. */
+  markSending?(entry: SyncEntry): Promise<void>;
   /** Optional: a compare-and-set push succeeded; the relay now holds `version`. */
   markSynced?(entries: { naturalId: string; version: number; blobId?: string }[]): Promise<void>;
   /** Optional: how many local, never-pushed changes the last applies replaced
@@ -199,6 +202,7 @@ export class SyncClient {
       the record at all (another vault, a restore) gets it in any case. */
   private async pushArbitrated(id: string, entry: SyncEntry, theirs: number | null): Promise<"stored" | "unchanged" | "conflict"> {
     if (theirs !== null && entry.baseVersion === entry.version) return "unchanged";
+    await this.local.markSending?.(entry);
     try {
       if (await this.upload(id, entry, { ifVersion: theirs === null ? null : (entry.baseVersion ?? null) })) {
         await this.local.markSynced?.([{ naturalId: entry.naturalId, version: entry.version, blobId: id }]);
