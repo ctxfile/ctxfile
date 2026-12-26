@@ -170,7 +170,8 @@ describe("Map view", () => {
     const { onNavigate } = open();
     await choose("Founder building developer tools");
     fireEvent.click(within(await card(/Fact/)).getByRole("button", { name: "Open in Memory" }));
-    expect(onNavigate).toHaveBeenLastCalledWith("memory");
+    const fact = full.points.find(({ title }) => title === "Founder building developer tools.");
+    expect(onNavigate).toHaveBeenLastCalledWith("memory", Number(fact?.id.replace("fact:", "")));
     await choose("Push the replay-window fix");
     fireEvent.click(within(await card(/Task/)).getByRole("button", { name: "Open in Tasks" }));
     expect(onNavigate).toHaveBeenLastCalledWith("tasks");

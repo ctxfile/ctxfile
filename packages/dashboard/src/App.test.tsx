@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
 import { installMockServer } from "./demo/mockServer";
 import { VIEWS } from "./lib/views";
@@ -15,6 +15,8 @@ describe("App with the demo's answers", () => {
       disconnect() {}
     });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    // jsdom has no layout, so nothing to scroll either.
+    Element.prototype.scrollIntoView = () => undefined;
     installMockServer();
     captureToken({ hash: `#token=${"t".repeat(43)}`, pathname: "/", search: "" } as Location, { replaceState: () => undefined } as unknown as History);
   });
@@ -34,6 +36,21 @@ describe("App with the demo's answers", () => {
     expect(window.location.hash).toBe("#/map");
     fireEvent.keyDown(document.body, { key: "9" });
     expect(window.location.hash).toBe("#/tasks");
+  });
+
+  it("opens a fact from the map at its place in Memory, and Memory from the top the next time", async () => {
+    render(<App demo />);
+    fireEvent.keyDown(document.body, { key: "0" });
+    await screen.findByRole("button", { name: "8 threads" });
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Founder building developer tools/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in Memory" }));
+    expect(window.location.hash).toBe("#/memory");
+    const fact = () => screen.findByText(/^Founder building developer tools/);
+    await waitFor(async () => expect((await fact()).closest("li")).toHaveFocus());
+    fireEvent.keyDown(document.body, { key: "8" });
+    fireEvent.keyDown(document.body, { key: "4" });
+    expect((await fact()).closest("li")).not.toHaveFocus();
   });
 
   it("opens every page with its key, and none of them is locked or for sale", async () => {

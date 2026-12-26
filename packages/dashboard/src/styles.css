@@ -3351,6 +3351,14 @@ mark {
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
   animation: fade-in var(--dur-fast) var(--ease);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: outline-color var(--dur-slow);
+}
+
+/* The entry someone came for from the map, also when they came with the mouse. */
+.memory-row:focus {
+  outline-color: var(--accent);
 }
 
 .memory-row:last-child {

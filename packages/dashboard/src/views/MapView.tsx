@@ -55,7 +55,8 @@ export interface MapViewProps {
   root?: string;
   /** The map is a night sky in the dark theme and a day sky in the light one. */
   theme: "dark" | "light";
-  onNavigate: (view: ViewId) => void;
+  /** For a fact, with its number in Memory. */
+  onNavigate: (view: ViewId, memory?: number) => void;
   onServerGone: () => void;
 }
 
@@ -269,7 +270,7 @@ interface CardProps {
   here: boolean;
   onOpen: (index: number) => void;
   onClose: () => void;
-  onNavigate: (view: ViewId) => void;
+  onNavigate: MapViewProps["onNavigate"];
 }
 function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProps) {
   const now = useNow(30_000);
@@ -280,6 +281,10 @@ function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProp
   const spoken = kind === "fact" || kind === "decision";
   const words = spoken ? (text ?? title) : text;
   const page = kind === "fact" ? "memory" : kind === "task" ? "tasks" : undefined;
+  const go = () => {
+    if (page === "memory") onNavigate(page, Number(point.id.replace("fact:", "")));
+    else if (page) onNavigate(page);
+  };
   return (
     <>
       <header>
@@ -320,7 +325,7 @@ function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProp
         </ul>
       )}
       {page && here && (
-        <button type="button" className="btn" onClick={() => onNavigate(page)}>
+        <button type="button" className="btn" onClick={go}>
           Open in {page === "memory" ? "Memory" : "Tasks"}
         </button>
       )}

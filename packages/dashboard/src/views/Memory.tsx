@@ -14,12 +14,17 @@ import { ImportedMemory } from "./ImportedMemory";
 /** Entries of one agent put on the page at a time. */
 const PORTION = 100;
 
-export interface MemoryProps {
+interface PartProps {
   onServerGone: () => void;
 }
 
+export interface MemoryProps extends PartProps {
+  /** The imported entry to open at, when the user comes from it on the map. */
+  focus?: number;
+}
+
 /** Memory: what was imported on top, what agents stored themselves below. */
-export function Memory({ onServerGone }: MemoryProps) {
+export function Memory({ focus, onServerGone }: MemoryProps) {
   return (
     <div className="view">
       <header className="view-header">
@@ -28,13 +33,13 @@ export function Memory({ onServerGone }: MemoryProps) {
           <p className="view-sub">What your assistants know about you, and what your agents remember between sessions.</p>
         </div>
       </header>
-      <ImportedMemory onServerGone={onServerGone} />
+      <ImportedMemory focus={focus} onServerGone={onServerGone} />
       <AgentMemory onServerGone={onServerGone} />
     </div>
   );
 }
 
-function AgentMemory({ onServerGone }: MemoryProps) {
+function AgentMemory({ onServerGone }: PartProps) {
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
