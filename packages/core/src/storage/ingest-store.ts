@@ -623,7 +623,7 @@ export class IngestStore {
   /** The threads a save has to do with. It goes to the one it names, or else
       where its session is already, or else, so that lineage carries on, where
       the session it continues is. */
-  private threadsOfSave(root: string, { source, session }: IngestInput, sessionId: string): { goesTo: FoundThread | null; isIn: FoundThread | null; all: (FoundThread | null)[] } {
+  private threadsOfSave(root: string, { source, session }: IngestInput, sessionId: string): { goesTo: FoundThread | null; all: (FoundThread | null)[] } {
     const threadOf = (where: string, ...params: string[]): FoundThread | null =>
       (this.db
         .prepare(
@@ -634,7 +634,7 @@ export class IngestStore {
     const isIn = threadOf("s.harness = ? AND s.session_id = ?", source.harness, sessionId);
     const continued = session.continues_from ? threadOf("s.session_id = ?", session.continues_from) : null;
     const named = session.thread?.trim() ? this.findThread(root, session.thread) : null;
-    return { goesTo: session.thread?.trim() ? named : (isIn ?? continued), isIn, all: [named, isIn, continued] };
+    return { goesTo: session.thread?.trim() ? named : (isIn ?? continued), all: [named, isIn, continued] };
   }
 
   /** The newest automatic save where this one would go, for the debounce. */
@@ -653,7 +653,7 @@ export class IngestStore {
   private save(root: string, input: IngestInput, now: number, door: IngestDoor): IngestResult {
     const threads = this.threadsOfSave(root, input, ingestSessionId(input));
     if (input.session.trigger === "auto" && threads.all.some((thread) => thread?.private === 1)) throw new PrivateThreadError();
-    const result = this.upsertSession(root, input, now, door, threads);
+    const result = this.upsertSession(root, input, now, door, threads.goesTo);
     const directives = input.session.user_directives ?? [];
     if (directives.length === 0) return result;
     const imported = this.memory.import(
@@ -671,17 +671,21 @@ export class IngestStore {
     return { ...result, directives: imported };
   }
 
-  private upsertSession(
-    root: string,
-    input: IngestInput,
-    now: number,
-    door: IngestDoor,
-    { goesTo, isIn }: { goesTo: FoundThread | null; isIn: FoundThread | null }
-  ): IngestResult {
-    // A save for another thread takes nothing out of a private one. It becomes a session of its own.
+  /** The id a save gets. One for another thread takes nothing out of a private
+      thread: it becomes a session of its own. */
+  private freeSessionId(root: string, input: IngestInput, goesTo: FoundThread | null): string {
     const named = input.session.thread?.trim();
-    const isTaken = named && isIn?.private === 1 && goesTo?.private !== 1;
-    const sessionId = isTaken ? ownSessionId(ingestSessionId(input), cleanThreadTitle(named)) : ingestSessionId(input);
+    let id = ingestSessionId(input);
+    if (!named || goesTo?.private === 1) return id;
+    const isTaken = this.db.prepare(
+      "SELECT 1 FROM ingest_sessions s JOIN threads t ON t.id = s.thread_id WHERE s.root = ? AND s.harness = ? AND s.session_id = ? AND s.deleted = 0 AND t.private = 1"
+    );
+    while (isTaken.get(root, input.source.harness, id)) id = ownSessionId(id, cleanThreadTitle(named));
+    return id;
+  }
+
+  private upsertSession(root: string, input: IngestInput, now: number, door: IngestDoor, goesTo: FoundThread | null): IngestResult {
+    const sessionId = this.freeSessionId(root, input, goesTo);
     // Everything ingested is redacted at write, like every other connector.
     const session = input.session;
     const summary = redact(session.summary);
@@ -911,10 +915,15 @@ export class IngestStore {
   remove(root: string, id: number, now = Date.now()): boolean {
     return this.db
       .transaction(() => {
-        const row = this.db.prepare("SELECT updated_at FROM ingest_sessions WHERE root = ? AND id = ? AND deleted = 0").get(root, id) as
-          | Pick<Row, "updated_at">
+        const row = this.db.prepare("SELECT updated_at, other_at FROM ingest_sessions WHERE root = ? AND id = ? AND deleted = 0").get(root, id) as
+          | Pick<Row, "updated_at" | "other_at">
           | undefined;
         if (!row) return false;
+        if (row.other_at > 0) {
+          // What the vault has under this id is another session. A tombstone would remove that one.
+          this.db.prepare("DELETE FROM ingest_sessions WHERE id = ?").run(id);
+          return true;
+        }
         this.db.prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = ? WHERE id = ?").run(clockAfter(row.updated_at, now, true), id);
         this.eraseText(id);
         return true;

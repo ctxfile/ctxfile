@@ -146,6 +146,28 @@ describe("a session with the id of one in a private thread here", () => {
     expect(b.sessions()).toEqual(a.sessions());
   });
 
+  it("isn't removed with that one, and shows up here then", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_000 });
+    a.mark("Diary", true, 1_100);
+    b.save({ thread: "Work", id: "monday", summary: "Weekly report.", at: 2_000 });
+    await meet(b, a);
+    a.remove("monday", 3_000);
+    await meet(a, b);
+    expect(b.sessions()).toEqual(["Work: Weekly report."]);
+    expect(a.sessions()).toEqual(["Work: Weekly report."]);
+  });
+
+  it("takes nothing out of a private thread by the id that it got here either", () => {
+    const a = computer("a");
+    a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_000 });
+    a.mark("Diary", true, 1_100);
+    const { sessionId } = a.save({ thread: "Work", id: "monday", summary: "Weekly report.", at: 2_000 });
+    a.save({ thread: "Diary", id: sessionId, summary: "I am ill.", at: 3_000 });
+    a.save({ thread: "Work", id: "monday", summary: "Weekly report again.", at: 4_000 });
+    expect(a.sessions()).toEqual(["Diary: Dear diary.", "Diary: I am ill.", "Work: Weekly report again."]);
+  });
+
   it.each([undefined, "Work"])("doesn't take it along when it is removed elsewhere (thread %s)", async (thread) => {
     const [a, b] = [computer("a"), computer("b")];
     a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_000 });
