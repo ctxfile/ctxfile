@@ -24,8 +24,9 @@ const vague = [
   "evet|tamam|devam|kaydet|tak|zapisz|dalej|spara|fortsätt|lagre|gem|fortsett|fortsæt",
 ].join("|");
 const whole = (list: string) => new RegExp("(?<![\\p{L}\\p{N}])(?:" + list + ")(?![\\p{L}\\p{N}])", "iu");
+const unseen = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 /** A label as people read it: without invisible characters, and every letter written in one way. */
-const read = (label: string) => label.normalize("NFKC").replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
+const read = (label: string) => label.replace(unseen, "").normalize("NFKC").replace(unseen, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
 const weighty = whole(words);
 const unclear = whole(vague);
 /** Links often have such a word in their text, and are buttons only when that is all they say. */

@@ -594,6 +594,7 @@ describe("the rules", () => {
   it.each([
     ["letters made of two parts", "Lo\u0308schen"],
     ["a soft hyphen", "De\u00ADlete"],
+    ["a soft hyphen between the two parts of a letter", "Lo\u00AD\u0308schen"],
     ["an invisible space", "S\u200Bend"],
     ["an invisible mark", "De\uFE0Flete"],
     ["wide letters", "\uFF33\uFF45\uFF4E\uFF44"],
