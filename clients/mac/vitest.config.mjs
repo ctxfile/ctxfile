@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+import { coreFolder } from "./scripts/core.mjs";
 
-// Like the build, the tests use the published core unless CTXFILE_CORE_DIR names a built one.
-// That one still takes its native modules from here: the repository's may be built for another Node.
-const core = process.env.CTXFILE_CORE_DIR;
+// The same core as in the build. It takes its native modules from here: the repository's may be built for another Node.
+const core = coreFolder();
 const own = (name) => join(import.meta.dirname, "node_modules", name);
 
 export default defineConfig({

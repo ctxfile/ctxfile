@@ -53,9 +53,10 @@ If CocoaPods stops with a Unicode error, run `LANG=en_US.UTF-8 npm run ios`. The
 
 ## Build from source
 
-Use the Swift 6 toolchain with the macOS SDK and an Apple silicon Node.js 24 distribution. Run these commands in `clients/mac`.
+Use Xcode 26 or newer, which has the macOS 26 SDK, and an Apple silicon Node.js 24 distribution. An older SDK can’t build the app, which itself runs on macOS 14 and newer. Run these commands in `clients/mac`. The first one builds the ctxfile core of this repository, which goes into the app.
 
 ```sh
+(cd ../.. && npm ci && npm run build)
 npm ci
 npm run lint
 npm run typecheck
@@ -68,14 +69,8 @@ The build creates an ad hoc signed app and `dist/ctxfile.dmg` for local testing.
 
 `scripts/sign-mac.sh` signs a release with your own Developer ID. Set `CTXFILE_SIGN_IDENTITY` (the certificate fingerprint), `CTXFILE_TEAM_ID` and `CTXFILE_PUBLISHER` (the exact name on the certificate, which everyone who opens the app can see). Notarize the image before publishing it. Tag Mac releases `mac-v1.2.3` and create them with `--latest=false`, because the Claude Desktop extension is downloaded from the latest release.
 
-The lockfile pins the published ctxfile core. To build and test with the core in this repository, build it first, then name it:
+The app, its tests and `npm run station` use the core in `packages/core`, so build it again after changing it. `CTXFILE_CORE_DIR` names another built core. With `CTXFILE_PUBLISHED_CORE=1` they use the package from npm that the lockfile pins, which can be older and miss fixes that keep private threads private.
 
-```sh
-(cd ../.. && npm ci && npm run build)
-CTXFILE_CORE_DIR="$PWD/../../packages/core" npm test
-CTXFILE_CORE_DIR="$PWD/../../packages/core" npm run build
-```
-
- Task tools require core 0.7.0 or later. The packaged smoke test verifies the expected MCP tools, local dashboard, handoffs and redaction with isolated test accounts.
+The packaged smoke test verifies the complete list of MCP tools, that the app brings its own keychain module, the local dashboard, handoffs and redaction with isolated test accounts. It turns down an app with an older core.
 
 See the [provider contracts](bridge/providers/PROVIDERS.md) for the CLI commands, model overrides, supported authentication methods, API formats and compatibility tests.

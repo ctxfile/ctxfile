@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { missingTools, strayModules } from "./bundle.mjs";
 
 const contents = resolve(process.argv[2], "Contents");
 const cwd = join(contents, "Resources");
@@ -46,43 +47,24 @@ async function roundTrip() {
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    for (const name of [
-      "get_context",
-      "save_session",
-      "continue_thread",
-      "list_threads",
-      "ingest_memory",
-      "ingest_context",
-    ]) {
-      assert.ok(tools.includes(name), name);
-    }
-    for (const name of ["list_tasks", "post_task", "update_task"]) assert.ok(tools.includes(name), name);
-    // The core under test must bring what used to be sold separately, and its keychain module must load here.
-    // Loading it asks the system for nothing; only using a key does.
-    if (process.env.CTXFILE_CORE_DIR) {
-      for (const name of ["remember", "recall", "forget", "consult", "distill_playbook", "list_playbooks",
-        "get_playbook", "rm_playbook", "transcribe_voice"]) {
-        assert.ok(tools.includes(name), name);
-      }
-      execFileSync(node, ["--input-type=module", "--eval", 'await import("@napi-rs/keyring")'], { cwd, env });
-    }
-    if (tools.includes("post_task")) {
-      const proposed = await client.callTool({
-        name: "post_task",
-        arguments: {
-          thread: "Desktop",
-          title: "Review checkout",
-          instructions: "Check the tax rules",
-          assignee: "any",
-        },
-      });
-      assert.ok(!proposed.isError, JSON.stringify(proposed.content));
-      const tasks = run({ action: "threads" }).tasks;
-      assert.equal(tasks[0].title, "Review checkout");
-      assert.equal(tasks[0].state, "proposed");
-      assert.match(run({ action: "task", taskID: tasks[0].id }).text, /Check the tax rules/);
-      assert.equal(run({ action: "threads" }).tasks[0].state, "proposed");
-    }
+    assert.deepEqual(missingTools(tools), [], "This app has an older ctxfile core, which lacks these tools");
+    const strays = strayModules({ node, folder: cwd, names: ["@napi-rs/keyring"], env });
+    assert.deepEqual(strays, [], "The app would miss these on another Mac");
+    const proposed = await client.callTool({
+      name: "post_task",
+      arguments: {
+        thread: "Desktop",
+        title: "Review checkout",
+        instructions: "Check the tax rules",
+        assignee: "any",
+      },
+    });
+    assert.ok(!proposed.isError, JSON.stringify(proposed.content));
+    const tasks = run({ action: "threads" }).tasks;
+    assert.equal(tasks[0].title, "Review checkout");
+    assert.equal(tasks[0].state, "proposed");
+    assert.match(run({ action: "task", taskID: tasks[0].id }).text, /Check the tax rules/);
+    assert.equal(run({ action: "threads" }).tasks[0].state, "proposed");
     const resumed = await client.callTool({ name: "continue_thread", arguments: { thread: "Desktop" } });
     assert.match(JSON.stringify(resumed.content), /Desktop marker/);
     const saved = await client.callTool({
