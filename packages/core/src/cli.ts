@@ -1,16 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
-import {
-  buildExportEnvelope,
-  EXPORT_PROFILES,
-  renderExportMarkdown,
-  type ExportProfile,
-} from "./export.js";
+import { EXPORT_PROFILES, type ExportProfile } from "./export.js";
 import { installHook, uninstallHook } from "./hooks.js";
 import { IngestStore } from "./storage/ingest-store.js";
 import {
@@ -45,6 +40,7 @@ import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
 import { forgetConsent, pauseCapture, remainingPause, resumeCapture, setConsent } from "./switches.js";
+import { runExport } from "./cli-export.js";
 import { CONNECT_USAGE, runConnect } from "./cli-connect.js";
 import { generateToken } from "./ui/security.js";
 import { createUiServer, DEFAULT_UI_PORT, listenOnAvailablePort } from "./ui/server.js";
@@ -361,6 +357,17 @@ async function maybeOfferVault(config: ResolvedConfig, configPath: string, nonIn
   }
 }
 
+/** Says why one tool's files can't be written, so the others still get theirs. */
+function unlessRefused<T>(work: () => T): T | null {
+  try {
+    return work();
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    console.error(`ctxfile: ${error.message}`);
+    return null;
+  }
+}
+
 /** The Behavior Layer install (design doc 11): explicit consent, then the
     skill/rules files land where each detected harness looks for them. */
 async function runInit(argv: string[]): Promise<void> {
@@ -370,8 +377,8 @@ async function runInit(argv: string[]): Promise<void> {
     // Every file-writing harness, whether or not its directory still exists.
     let removed = 0;
     for (const harness of ["claude-code", "cursor", "opencode", "gemini", "agents-md"] as const) {
-      const result = uninstallBehavior(harness, config.root);
-      if (result.action === "absent") continue;
+      const result = unlessRefused(() => uninstallBehavior(harness, config.root));
+      if (result === null || result.action === "absent") continue;
       removed += 1;
       console.error(`ctxfile: ${harness} behaviors ${result.action}: ${result.target}`);
     }
@@ -445,8 +452,10 @@ async function runInit(argv: string[]): Promise<void> {
     console.error("ctxfile: auto-capture enabled; no harness directories detected in this project.");
   }
   for (const { harness, reason } of detected) {
-    const result = installBehavior(harness, config.root);
-    if (result.action === "printed") {
+    const result = unlessRefused(() => installBehavior(harness, config.root));
+    if (result === null) {
+      console.error(`ctxfile: nothing was written for ${harness}. To add it by hand: ctxfile init --print ${harness}`);
+    } else if (result.action === "printed") {
       console.error(`ctxfile: ${harness} detected (${reason}); paste block via: ctxfile init --print ${harness}`);
     } else {
       console.error(`ctxfile: ${harness} behaviors ${result.action}: ${result.target} (${reason})`);
@@ -669,53 +678,6 @@ function runThreads(argv: string[]): void {
     }
   } finally {
     store.close();
-  }
-}
-
-const FULL_PROFILE_WARNING = `ctxfile: WARNING — profile "full" includes session digests, Notion content,
-ctxfile: personal vault notes, and file bodies. Committing it to a repository
-ctxfile: shares private working notes with everyone who can clone it. Keep it
-ctxfile: out of version control unless that is exactly what you intend.`;
-
-async function runExport(args: CliArgs): Promise<void> {
-  const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const profile = args.profile ?? config.export.profile;
-  const runtime = createRuntime(config);
-  // Always rebuild: an export is an explicit act and must reflect the working
-  // tree as it is now, not a cache from up to cacheMaxAgeMs ago.
-  const ctx = await runtime.service.rebuild();
-  const envelope = buildExportEnvelope(ctx, { profile, customSections: config.export.include });
-
-  if (profile === "full") console.error(FULL_PROFILE_WARNING);
-
-  if (args.stdout) {
-    process.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
-    return;
-  }
-
-  const outDir = path.join(config.root, ".ctxfile");
-  mkdirSync(outDir, { recursive: true });
-  const jsonPath = path.join(outDir, "context.json");
-  const mdPath = path.join(outDir, "context.md");
-  writeFileSync(jsonPath, `${JSON.stringify(envelope, null, 2)}\n`, "utf8");
-  writeFileSync(mdPath, renderExportMarkdown(envelope), "utf8");
-  console.error(`ctxfile export (${profile}) wrote:`);
-  console.error(`  ${jsonPath}`);
-  console.error(`  ${mdPath}`);
-
-  if (profile === "full" && !gitignoreCovers(config.root)) {
-    console.error(`ctxfile: consider adding ".ctxfile/" to .gitignore before committing.`);
-  }
-}
-
-/** True when .gitignore already mentions the .ctxfile directory. */
-function gitignoreCovers(root: string): boolean {
-  try {
-    return readFileSync(path.join(root, ".gitignore"), "utf8")
-      .split("\n")
-      .some((line) => line.trim().replace(/\/$/, "") === ".ctxfile");
-  } catch {
-    return false;
   }
 }
 

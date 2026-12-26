@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { replaceFile } from "./project-files.js";
 
 /** `ctxfile init` vault discovery (spec §7): the project root itself, its
     direct children, then the parent directory. First hit wins. */
@@ -69,8 +70,6 @@ export function appendVaultToConfig(configPath: string, vaultPath: string, exclu
   const entry: Record<string, unknown> = { path: tildeRelative(vaultPath) };
   if (excludes.length > 0) entry.exclude = excludes;
   parsed.vaults = [entry];
-  const tmp = `${configPath}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`);
-  renameSync(tmp, configPath);
+  replaceFile(configPath, `${JSON.stringify(parsed, null, 2)}\n`);
   return "written";
 }

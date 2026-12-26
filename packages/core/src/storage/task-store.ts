@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { canonicalJson } from "../canonical-json.js";
+import { replaceFile } from "../project-files.js";
 import { redactContent } from "../redact.js";
 import type { SyncEntry } from "../sync/client.js";
 import type { TaskFreezeSyncPayload, TaskSyncPayload } from "../sync/payload.js";
@@ -101,8 +102,7 @@ export function readTasksSwitch(cacheDir: string): TasksSwitchState {
 }
 
 export function writeTasksSwitch(cacheDir: string, state: TasksSwitchState): void {
-  mkdirSync(cacheDir, { recursive: true });
-  writeFileSync(switchPath(cacheDir), `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  replaceFile(switchPath(cacheDir), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 export function tasksSwitchExists(cacheDir: string): boolean {

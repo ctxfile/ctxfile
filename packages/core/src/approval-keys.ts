@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { replaceFile } from "./project-files.js";
 import { approvalStatement, effectStatement, taskContentHash, type EffectDecision, type TaskRecord } from "./tasks.js";
 
 /**
@@ -62,13 +63,7 @@ export function loadOrCreateApprovalKey(dir: string): ApprovalKey {
     public_key_spki_b64: publicB64,
     private_key_pkcs8_b64: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
   };
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(file, `${JSON.stringify(stored, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  try {
-    chmodSync(file, 0o600);
-  } catch {
-    // best-effort on platforms without POSIX modes
-  }
+  replaceFile(file, `${JSON.stringify(stored, null, 2)}\n`, 0o600);
   return fromStored(stored);
 }
 
