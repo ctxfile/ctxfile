@@ -58,6 +58,10 @@ export default function Changelog() {
                   files, and <code>--yes</code> removes them.
                 </li>
                 <li>
+                  Reading a project&apos;s git status no longer starts programs that the project&apos;s own git settings
+                  name. Until now, a folder someone else prepared could run one when you opened it.
+                </li>
+                <li>
                   A thread marked private stays on its computer: snapshots, exports and your other devices get
                   nothing new from it, and nothing can be saved into it through a relay. Removing a session now
                   also erases its text, on every device that syncs.

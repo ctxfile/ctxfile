@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { merged } from "../activity.js";
+import { execute } from "../github.js";
 import { perform, type DesktopServices } from "../service.js";
 
 const secret = "sk-" + "Z".repeat(32);
@@ -52,6 +53,25 @@ it("reports real merge commits independently of squash-style subjects", async ()
   expect((await activity()).text).toMatch(/Merge commits[\s\S]*Integrate the pilot/);
 });
 
+it("starts no program that the project's own settings name", async () => {
+  setup();
+  const [program, ran] = [join(root, "program.sh"), join(root, "..", basename(root) + "-ran")];
+  writeFileSync(program, '#!/bin/sh\ntouch "' + ran + '"\ncat\n', { mode: 0o755 });
+  writeFileSync(join(root, "note.txt"), "one\n");
+  git("add", "note.txt");
+  git("commit", "-q", "-m", "Add a note");
+  writeFileSync(join(root, ".git/info/attributes"), "note.txt filter=theirs\n");
+  for (const key of ["filter.theirs.clean", "core.fsmonitor", "gpg.program"]) git("config", key, program);
+  git("config", "filter.theirs.required", "true");
+  writeFileSync(join(root, "note.txt"), "two\n");
+  try {
+    expect((await activity()).text).toContain("unstaged M · note.txt");
+    expect(existsSync(ran)).toBe(false);
+  } finally {
+    rmSync(ran, { force: true });
+  }
+});
+
 it("does not walk up into another repository or follow a linked .git folder", async () => {
   setup();
   const child = join(root, "child");
@@ -76,7 +96,7 @@ it("checks the reviewed repository with GET only and sorts by merge time, includ
   setup();
   const calls: string[] = [];
   const result = await merged(root, repo, async ({ command, args }) => {
-    if (command === "git") return git(...args);
+    if (command === "git") return execute({ command, args, root });
     expect(args.slice(0, 5)).toEqual(["api", "--hostname", "github.com", "--method", "GET"]);
     calls.push(args[5]!);
     if (args[5] === "repos/" + repo) return "release/main";

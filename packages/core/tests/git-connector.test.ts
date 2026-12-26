@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { gitConnector } from "../src/connectors/git.js";
 import { TokenBudget } from "../src/engine/tokens.js";
@@ -96,5 +96,112 @@ describe("gitConnector", () => {
       rmSync(empty, { recursive: true, force: true });
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+});
+
+// Its git settings come along when somebody hands over a folder, and git starts the programs they name.
+describe.skipIf(process.platform === "win32")("gitConnector in a project someone else prepared", () => {
+  let dir: string;
+  let repo: string;
+  let ran: string;
+  let program: string;
+  const snapshot = async () => (await gitConnector.snapshot({ config: loadConfig({ root: repo, env: {} }), budget: new TokenBudget(50_000) })).gitState;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "cb-git-theirs-"));
+    [repo, ran, program] = [path.join(dir, "project"), path.join(dir, "ran"), path.join(dir, "project", "program.sh")];
+    mkdirSync(repo);
+    git(repo, "init", "-b", "main");
+    git(repo, "config", "user.email", "test@example.com");
+    git(repo, "config", "user.name", "Test User");
+    writeFileSync(program, `#!/bin/sh\ntouch "${ran}"\ncat\n`, { mode: 0o755 });
+    writeFileSync(path.join(repo, "a.txt"), "one\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "first commit");
+    writeFileSync(path.join(repo, "a.txt"), "two\n");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("starts no file monitor", async () => {
+    git(repo, "config", "core.fsmonitor", program);
+    expect((await snapshot())?.modified).toEqual(["a.txt"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it.each([
+    ["x", "clean"],
+    ["x", "process"],
+    ["a.b", "clean"],
+    ["", "clean"],
+  ])("starts no filter (%j, %s)", async (name, kind) => {
+    git(repo, "config", `filter.${name}.${kind}`, program);
+    git(repo, "config", `filter.${name}.required`, "true");
+    writeFileSync(path.join(repo, ".git", "info", "attributes"), `a.txt filter=${name}\n`);
+    expect((await snapshot())?.modified).toEqual(["a.txt"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("reads nothing from git when a filter can't be switched off", async () => {
+    writeFileSync(path.join(repo, ".git", "config"), `[filter "a=b"]\n\tclean = ${program}\n`, { flag: "a" });
+    writeFileSync(path.join(repo, ".git", "info", "attributes"), "a.txt filter=a=b\n");
+    await expect(snapshot()).rejects.toThrow("can't be switched off");
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("checks no signature with a program", async () => {
+    const commit = execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: repo, encoding: "utf8" });
+    const signed = commit.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\n");
+    const hash = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: repo, input: signed, encoding: "utf8" }).trim();
+    git(repo, "update-ref", "HEAD", hash);
+    git(repo, "config", "log.showSignature", "true");
+    git(repo, "config", "gpg.program", program);
+    expect((await snapshot())?.commits.map(({ message }) => message)).toEqual(["first commit"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("runs no hook, and leaves git's own files alone", async () => {
+    writeFileSync(path.join(repo, ".git", "hooks", "post-index-change"), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+    // Written again but the same, so git would like to note that down.
+    execFileSync("touch", ["-t", "203001010000", program]);
+    expect((await snapshot())?.modified).toEqual(["a.txt"]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("fetches nothing that is missing", async () => {
+    const missing = execFileSync("git", ["rev-parse", "HEAD:a.txt"], { cwd: repo, encoding: "utf8" }).trim();
+    rmSync(path.join(repo, ".git", "objects", missing.slice(0, 2), missing.slice(2)));
+    git(repo, "config", "core.repositoryFormatVersion", "1");
+    git(repo, "config", "extensions.partialClone", "origin");
+    git(repo, "config", "remote.origin.url", `ext::${program}`);
+    git(repo, "config", "remote.origin.promisor", "true");
+    git(repo, "config", "protocol.ext.allow", "always");
+    await snapshot().catch(() => undefined);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it("shows nothing of another folder that the settings point to", async () => {
+    const other = path.join(dir, "elsewhere");
+    mkdirSync(other);
+    writeFileSync(path.join(other, "salaries.txt"), "x");
+    git(repo, "config", "core.worktree", other);
+    await expect(snapshot()).rejects.toThrow("another folder");
+  });
+
+  it("names files as they are, with what was staged, renamed or deleted", async () => {
+    git(repo, "mv", "a.txt", "ü b.txt");
+    writeFileSync(path.join(repo, "neu.txt"), "x");
+    rmSync(program);
+    expect(await snapshot()).toMatchObject({ branch: "main", staged: ["ü b.txt"], modified: ["program.sh"], untracked: ["neu.txt"], ahead: 0, behind: 0 });
+  });
+
+  it("counts how far the branch is from the one it follows", async () => {
+    git(dir, "clone", "-q", repo, "copy");
+    git(repo, "commit", "-qam", "theirs");
+    repo = path.join(dir, "copy");
+    for (const message of ["mine", "mine too"]) git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message);
+    git(repo, "fetch", "-q");
+    expect(await snapshot()).toMatchObject({ ahead: 2, behind: 1 });
+    git(repo, "checkout", "-q", "--detach");
+    expect((await snapshot())?.branch).toBe("(detached)");
   });
 });

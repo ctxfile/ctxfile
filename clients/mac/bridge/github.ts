@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { CLOSED_GIT_ENV } from "ctxfile";
 import { z } from "zod";
 
 const ref = z
@@ -40,10 +41,7 @@ export const execute: Runner = ({ command, args, root, input }) =>
           PATH: "/usr/bin:/bin",
           GH_PROMPT_DISABLED: "1",
           GH_NO_UPDATE_NOTIFIER: "1",
-          GIT_OPTIONAL_LOCKS: "0",
-          GIT_NO_LAZY_FETCH: "1",
-          GIT_ALLOW_PROTOCOL: "",
-          GIT_TERMINAL_PROMPT: "0",
+          ...CLOSED_GIT_ENV,
         },
       },
       (error, stdout) => (error ? reject(error) : resolve(args.includes("-z") ? stdout : stdout.trim())),

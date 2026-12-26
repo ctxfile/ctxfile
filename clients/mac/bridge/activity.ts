@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isDeniedPath } from "ctxfile";
+import { closedGit, isDeniedPath } from "ctxfile";
 import { z } from "zod";
 import { execute, githubOrigin, type Runner } from "./github.js";
 
@@ -11,11 +11,9 @@ export const activityRequests = [
 ] as const;
 
 type Read = (...args: string[]) => Promise<string>;
-function reader(root: string, run: Runner): Read {
-  return (...args) => run({
-    command: "git", root,
-    args: ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false", ...args],
-  });
+async function reader(root: string, run: Runner): Promise<Read> {
+  const git = await closedGit((args) => run({ command: "git", root, args }));
+  return (...args) => git(args);
 }
 
 async function selectedRoot(root: string, read: Read) {
@@ -62,7 +60,7 @@ async function history(read: Read, ref: string, merges = false) {
 }
 
 export async function activity(root: string, run: Runner = execute) {
-  const read = reader(root, run);
+  const read = await reader(root, run);
   const name = line(basename(root));
   if (!await selectedRoot(root, read)) return { text: "Selected folder · " + name + "\nNo Git repository at this folder root." };
   const [branch, base, repo, status, current] = await Promise.all([
@@ -103,7 +101,7 @@ const pull = z.object({
 });
 
 export async function merged(root: string, expected: string, run: Runner = execute) {
-  if (!await selectedRoot(root, reader(root, run)) || await githubOrigin(root, run) !== expected)
+  if (!await selectedRoot(root, await reader(root, run)) || await githubOrigin(root, run) !== expected)
     throw new Error("Repository changed");
   const get = (path: string, filter: string) => run({
     command: "gh", root,

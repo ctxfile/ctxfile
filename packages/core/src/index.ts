@@ -209,6 +209,7 @@ export {
   verifyTaskApproval,
   type ApprovalKey,
 } from "./approval-keys.js";
+export { CLOSED_GIT_ENV, closedGit, type RunGit } from "./project-git.js";
 export {
   buildContextMemory,
   cleanMemoryText,
