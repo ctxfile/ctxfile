@@ -8,7 +8,7 @@ import { hasNamesake, loosely, realPath } from "../../paths.js";
 import { UserError } from "../../user-error.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
-import { newestSessions } from "./transcript.js";
+import { modifiedAt, newestSessions } from "./transcript.js";
 
 export interface CursorConnectorOptions {
   /** ~/.cursor override (newer agent transcripts). */
@@ -142,8 +142,8 @@ function listTranscripts(transcriptsDir: string): Transcript[] {
       for (const name of readdirSync(dir)) {
         if (!name.endsWith(".jsonl")) continue;
         const filePath = path.join(dir, name);
-        const status = statSync(filePath, { throwIfNoEntry: false });
-        if (status) files.push({ filePath, id: entry.name, mtimeMs: status.mtimeMs });
+        const mtimeMs = modifiedAt(filePath);
+        if (mtimeMs !== null) files.push({ filePath, id: entry.name, mtimeMs });
       }
     } catch {
       // unreadable: skip

@@ -1,4 +1,4 @@
-import { closeSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type { ResolvedConfig } from "../../config.js";
 import type { SessionDigest } from "../../engine/types.js";
 import type { Connector } from "../types.js";
@@ -111,6 +111,32 @@ export function readFirstLine(filePath: string, maxBytes = 1024 * 1024): string 
 /** An id as a tool wrote it, or the file's name when it is missing or no text. */
 export function sessionIdOr(id: unknown, fromName: string): string {
   return typeof id === "string" && id.trim() ? id : fromName;
+}
+
+/** When a file was last written, or null when it is gone or a link to nothing. */
+export function modifiedAt(filePath: string): number | null {
+  try {
+    return statSync(filePath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** What belongs to a conversation as it is now, without the ways it left: from its last entry back to the start. */
+export function currentBranch<Entry>(
+  entries: Entry[],
+  { id, before, last }: { id: (entry: Entry) => unknown; before: (entry: Entry) => unknown; last: unknown }
+): Entry[] {
+  const byId = new Map(entries.map((entry) => [id(entry), entry]));
+  const branch = new Set<Entry>();
+  let next = last;
+  while (typeof next === "string") {
+    const entry = byId.get(next);
+    if (!entry || branch.has(entry)) break;
+    branch.add(entry);
+    next = before(entry);
+  }
+  return entries.filter((entry) => branch.has(entry));
 }
 
 /** The newest sessions that hold a conversation. One without a word takes no other's place. */
