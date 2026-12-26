@@ -437,6 +437,20 @@ export async function taskBlobId(dataKey: Uint8Array, taskId: string): Promise<s
   return deriveBlobId(dataKey, `task:${taskId}`);
 }
 
+/** Whether the vault's devices made a thread private, straight from its record. */
+export async function isThreadPrivate(db: RelayDb, keyring: KeyProvider, vault: VaultRow, title: string): Promise<boolean> {
+  const dataKey = unwrapDataKey(keyring, vault);
+  const blobId = await deriveBlobId(dataKey, `thread:${title.toLowerCase()}`);
+  const blob = db.getBlob(vault.id, blobId);
+  if (!blob) return false;
+  try {
+    const record = parseSyncPayload(await decryptBlob(dataKey, blob.data, blobId));
+    return record?.kind === "thread" && record.private === true;
+  } catch {
+    return false; // Not readable, as for every other reader of the vault.
+  }
+}
+
 /** One task straight from its blob (not the cache), with the version the
     relay holds, for a compare-and-set write. */
 export async function readTask(

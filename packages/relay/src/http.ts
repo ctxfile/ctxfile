@@ -77,19 +77,13 @@ export function createRelayContext(config: RelayConfig, publicUrl?: string): Rel
     publicUrl: publicUrl ?? relayPublicUrl(config),
     push,
     // Push decisions run after the write and never fail it.
-    onBlobStored: (vault, blobId) => {
-      void push.onBlobStored(vault, blobId).catch((error: unknown) => {
-        console.error(`ctxfile-relay: push check failed: ${error instanceof Error ? error.message : String(error)}`);
-      });
-    },
-    onTaskWritten: (vault, task) => {
-      try {
-        push.onTask(vault, task);
-      } catch (error) {
-        console.error(`ctxfile-relay: push check failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    },
+    onBlobStored: (vault, blobId) => void push.onBlobStored(vault, blobId).catch(pushCheckFailed),
+    onTaskWritten: (vault, task) => void push.onTask(vault, task).catch(pushCheckFailed),
   };
+}
+
+function pushCheckFailed(error: unknown): void {
+  console.error(`ctxfile-relay: push check failed: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 export interface RunningRelay {
