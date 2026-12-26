@@ -61,6 +61,13 @@ const say = (text: string, structuredContent?: Record<string, unknown>): LocalTo
   ...(structuredContent ? { structuredContent } : {}),
 });
 
+/** What the user reads about an error. What really happened goes to the log. */
+function plainError(error: unknown, name: string, failed: string): UserError {
+  if (error instanceof UserError) return error;
+  console.error(`ctxfile: ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  return new UserError(failed);
+}
+
 function defineTool<Input extends z.ZodRawShape>({ failed, run, ...tool }: ToolDefinition<Input>): LocalTool {
   const input = z.object(tool.inputSchema);
   return {
@@ -69,9 +76,7 @@ function defineTool<Input extends z.ZodRawShape>({ failed, run, ...tool }: ToolD
       try {
         return await run(input.parse(args), signal);
       } catch (error) {
-        if (error instanceof UserError) return { ...say(error.message), isError: true };
-        console.error(`ctxfile: ${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`);
-        return { ...say(failed), isError: true };
+        return { ...say(plainError(error, tool.name, failed).message), isError: true };
       }
     },
   };
@@ -298,9 +303,13 @@ export function playbookPrompts({ stores }: Pick<LocalToolsDeps, "stores">): Loc
     title,
     description: `Playbook distilled from your sessions (${provenance})`,
     async text() {
-      const entry = (await stores.savedPlaybooks())?.get(playbook);
-      if (!entry) throw new UserError("This playbook is no longer there.");
-      return entry.prompt;
+      try {
+        const entry = (await stores.savedPlaybooks())?.get(playbook);
+        if (!entry) throw new UserError("This playbook is no longer there.");
+        return entry.prompt;
+      } catch (error) {
+        throw plainError(error, "opening a playbook", MEMORY_FAILED);
+      }
     },
   }));
 }

@@ -194,6 +194,20 @@ describe("the tools for this computer only", () => {
     }
   });
 
+  it("says in plain words that a playbook picked from the menu can't be opened", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, config } = await connect({ key: () => Promise.reject(new Error("dbus: no such file /run/user/1000/bus")) });
+    const other = openEncryptedStores(config.cacheDir, getKey);
+    (await other.playbooks()).add({ title: "Ship a release", prompt: "Run the checks", provenance: "test" });
+    other.close();
+    const prompt = (await client.listPrompts()).prompts.at(-1);
+    const picked = client.getPrompt({ name: prompt?.name ?? "" });
+    await expect(picked).rejects.toThrow("Encrypted memory can't be opened right now.");
+    await expect(picked).rejects.not.toThrow("dbus");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("dbus"));
+    log.mockRestore();
+  });
+
   it("shows the chats of another tool from the moment the user allows it, and no longer once they don't", async () => {
     writeFileSync(path.join(root, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### the velvet plan\n\nhello\n");
     const { call } = await connect();
