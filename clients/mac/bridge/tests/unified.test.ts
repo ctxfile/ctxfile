@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { IngestStore } from "ctxfile";
+import { IngestStore, type TaskActor } from "ctxfile";
 import { perform } from "../service.js";
 
 let cacheDir: string, root: string;
@@ -133,10 +133,59 @@ it("removes only the reviewed shared message, including every chunk, while prese
   expect((await exchange({ entries: [long] })).events?.map((e) => e.text)).toEqual([other.text]);
 });
 
-it("never tombstones a fact when an edit normalizes to the same MCP identity", async () => {
-  const add = await call({ action: "library", root, operation: "add", text: "Keep this" });
+it("never tombstones a fact when an edit normalizes to the same MCP identity, and keeps the new wording", async () => {
+  const add = await call({ action: "library", root, operation: "add", text: "Keep This" });
   const fact = add.facts?.[0];
   const edited = await call({ action: "library", root, operation: "edit", text: "keep this.", fact });
-  expect(edited.facts).toEqual([fact]);
-  expect((await exchange()).hints).toContain("Keep this");
+  expect(edited.facts).toEqual([{ ...fact, text: "keep this.", updatedAt: expect.any(String) }]);
+  // Newer than before, so the user's other computers take it over.
+  expect(Date.parse(edited.facts?.[0]?.updatedAt ?? "")).toBeGreaterThan(Date.parse(fact?.updatedAt ?? ""));
+  expect((await exchange()).hints).toContain("keep this.");
+  expect((await call({ action: "library", root, operation: "edit", text: "KEEP this", fact })).error).toBe("sync");
+});
+
+it("shares a message that is too long shortened, says so, and never holds up the ones after it", async () => {
+  const note = "[Shortened. The whole message is in ctxfile on the Mac it came from.]";
+  const secret = "sk-" + "X".repeat(36);
+  // As long as one that comes from a linked desktop chat can be, and with characters that take two places.
+  for (const text of ["abcd ".repeat(100_000), "🌊".repeat(125_000), (secret + " ").repeat(12_000)]) {
+    const long = { ...entry, id: randomUUID(), text };
+    const next = { ...entry, id: randomUUID(), text: "And then?" };
+    const { events = [], thread, error } = await exchange({ threadID: randomUUID(), entries: [long, next] });
+    expect(error).toBeUndefined();
+    expect(events.map(({ key }) => key)).toEqual([long.id, next.id]);
+    const shared = events[0]?.text ?? "";
+    expect(shared.endsWith(note)).toBe(true);
+    expect(shared).not.toContain(secret);
+    expect(shared.length).toBeGreaterThan(100_000);
+    if (!text.includes(secret)) expect(text.startsWith(shared.slice(0, -note.length).trimEnd())).toBe(true);
+    const remove = { action: "forgetTurn", thread, root, eventKey: long.id };
+    expect((await call({ ...remove, text: "Changed " + shared })).error).toBe("sync");
+    expect((await call({ ...remove, text: shared })).events?.map(({ key }) => key)).toEqual([next.id]);
+  }
+});
+
+it("offers no task of a private thread, and none of a thread that is gone", async () => {
+  const actor: TaskActor = { kind: "agent", harness: "claude-code", door: "post_task", client: null, token: null };
+  const ids: Record<string, string> = {};
+  const store = new IngestStore(join(cacheDir, "ingest.db"));
+  try {
+    for (const thread of ["Checkout", "Überraschung", "Old"]) {
+      const posted = store.tasks.post(root, { thread, title: "Task in " + thread, instructions: "The instructions", assignee: "any", capabilities: [], input_artifacts: [] }, actor);
+      if (!posted.ok) throw new Error(posted.error);
+      ids[thread] = posted.task.task_id;
+    }
+    store.setThreadPrivate(root, store.listThreads(root).find(({ title }) => title === "Überraschung")!.id, true);
+    // Removed on another computer.
+    const [entries] = [store.exportSyncEntries(root)];
+    const old = entries.find(({ naturalId }) => naturalId === "thread:old")!;
+    const payload = { ...(JSON.parse(new TextDecoder().decode(old.payload)) as object), deleted: true, last_active: Date.now() + 1000 };
+    store.importSyncEntries(root, [{ ...old, payload: new TextEncoder().encode(JSON.stringify(payload)) }]);
+  } finally {
+    store.close();
+  }
+  expect((await call({ action: "threads", root })).tasks?.map(({ title }) => title)).toEqual(["Task in Checkout"]);
+  expect((await call({ action: "task", root, taskID: ids.Checkout })).text).toContain("The instructions");
+  for (const thread of ["Überraschung", "Old"]) expect(await call({ action: "task", root, taskID: ids[thread] })).toEqual({ error: "invalid" });
+  expect((await exchange()).hints).not.toMatch(/Überraschung|Old/);
 });
