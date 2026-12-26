@@ -9,6 +9,7 @@ import { UserError } from "../user-error.js";
 import type { LocalBlobSource, SyncEntry } from "../sync/client.js";
 import {
   parseSyncPayload,
+  threadNameOf,
   SYNC_PAYLOAD_KINDS,
   syncPayloadKind,
   type SessionSyncPayload,
@@ -912,7 +913,7 @@ export class IngestStore {
         version: row.updated_at,
         deleted: row.deleted === 1,
         payload: textEncoder.encode(JSON.stringify(row.deleted === 1 ? tombstone(payload, isHidden) : payload)),
-        ...(isHidden ? (row.deleted === 1 ? { onlyWith: naturalId } : { withheld: true }) : {}),
+        ...(row.deleted === 1 ? { onlyWith: naturalId } : isHidden ? { withheld: true } : {}),
       });
     }
     // Of two threads with one place in the vault, the last one counts.
@@ -964,12 +965,17 @@ export class IngestStore {
       a decision made meanwhile in another process would be overwritten by
       what was read before it. */
   importSyncEntries(root: string, entries: SyncEntry[]): number {
-    const incoming = entries.flatMap(({ payload, blobId, version }) => {
-      const parsed = parseSyncPayload(payload);
-      return parsed ? [{ payload: parsed, blobId, version }] : [];
+    const parsed = entries.flatMap(({ payload, blobId, version }) => {
+      const value = parseSyncPayload(payload);
+      return value ? [{ payload: value, blobId, version }] : [];
     });
     return this.db
       .transaction(() => {
+        // A private thread that was never here is none of this computer's business, whatever the vault still has of it.
+        const unheard = new Set(
+          parsed.flatMap(({ payload }) => (payload.kind === "thread" && payload.private === true && !this.findThread(root, payload.title) ? [payload.title.toLowerCase()] : []))
+        );
+        const incoming = parsed.filter(({ payload }) => !unheard.has(threadNameOf(payload)?.toLowerCase() ?? ""));
         let applied = 0;
         // Threads first: a session's ensureThread would otherwise create a bare
         // thread, and its activity would count before what the thread itself says.

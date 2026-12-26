@@ -274,6 +274,15 @@ describe("the private mark of a thread", () => {
   });
 });
 
+it("doesn't mention what was removed before it was ever shared", async () => {
+  const a = computer("a");
+  a.save("Plan", "draft", 1_000);
+  expect(a.store.remove(root, a.store.list(root)[0]!.id, 2_000)).toBe(true);
+  await a.sync();
+  expect(relay.blobs.has(await deriveBlobId(key, "session:claude:draft"))).toBe(false);
+  expect(relay.blobs.has(await deriveBlobId(key, "thread:plan"))).toBe(true);
+});
+
 describe("what is in a private thread", () => {
   const post = ({ store }: Computer, title: string, now: number) => {
     const posted = store.tasks.post(
@@ -341,6 +350,31 @@ describe("what is in a private thread", () => {
     expect(b.sessions()).toEqual([]);
     expect(await kept()).not.toContain("Plan");
     expect(b.store.listThreads(root).map(({ title }) => title)).toEqual(["Work"]);
+    await settled([a, b]);
+  });
+
+  it("doesn't come to a computer that has never heard of it", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "gift", 1_000);
+    a.save("Plan", "gone", 1_010);
+    a.save("Work", "report", 1_050);
+    post(a, "Order the cake", 1_100);
+    await a.sync();
+    a.mark("Plan", true, 2_000);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 2_100, via: "cli" });
+    expect(a.store.remove(root, a.store.list(root).find(({ sessionId }) => sessionId === "gone")!.id, 2_200)).toBe(true);
+    await rounds([a, b]);
+    expect(b.store.listThreads(root).map(({ title }) => title)).toEqual(["Work"]);
+    expect(b.sessions()).toEqual(["report"]);
+    expect(b.store.tasks.list(root)).toEqual([]);
+    // Once there is a thread of that name, it is private there too.
+    b.save("Plan", "mine", 3_000);
+    await b.sync();
+    expect(b.isPrivate("Plan")).toBe(true);
+    expect(await kept()).not.toContain("mine");
+    a.mark("Plan", false, 4_000);
+    await rounds([a, b]);
+    expect(b.sessions()).toEqual(["gift", "mine", "report"]);
     await settled([a, b]);
   });
 

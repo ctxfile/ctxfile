@@ -267,8 +267,9 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
 
   it("a thread's private flag syncs across devices (M2)", async () => {
     storeA.ingest(rootA, input("priv-1", "Sensitive HR matter.", "claude", "HR review"), 20_000, "save_session");
-    // Only a thread the vault already has is worth a mark there.
+    // Only a thread the other computer already has is worth a mark there.
     await clientA.sync();
+    await clientB.pull();
     const threadId = storeA.listThreads(rootA).find((t) => t.title === "HR review")?.id as number;
     expect(storeA.setThreadPrivate(rootA, threadId, true)).toBe(true);
     await clientA.sync();

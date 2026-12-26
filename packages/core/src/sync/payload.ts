@@ -212,13 +212,19 @@ export interface VaultView {
   hidden: { threads: string[]; sessions: string[] };
 }
 
+/** The thread a record is about, or null when it is about none. */
+export function threadNameOf(payload: SyncPayload): string | null {
+  if (payload.kind === "memory") return null;
+  return payload.kind === "thread" ? payload.title : payload.kind === "session" ? payload.thread_title : payload.thread;
+}
+
 /** Rebuilds the queryable view a local IngestStore would give, from nothing
     but decrypted payloads. Tombstoned records and private threads are dropped;
     a session whose thread payload never arrived still yields a thread summary. */
 export function buildVaultView(everything: SyncPayload[]): VaultView {
   const privateTitles = new Set(everything.flatMap((p) => (p.kind === "thread" && p.private === true ? [p.title.toLowerCase()] : [])));
   const isHidden = (p: SyncPayload): boolean => {
-    const title = p.kind === "thread" ? p.title : p.kind === "session" ? p.thread_title : p.kind === "task" ? p.thread : null;
+    const title = threadNameOf(p);
     return title !== null && privateTitles.has(title.toLowerCase());
   };
   const payloads = everything.filter((p) => !isHidden(p));

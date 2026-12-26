@@ -316,24 +316,23 @@ it("stops the tasks of a shared thread everywhere, also when it is private by th
   expect(seen("laptop").threads).toEqual({ Plan: true });
 });
 
-it("keeps a rule for agents here until the user approves it, because it may come from a private thread", async () => {
+it("keeps a rule for agents here when it comes from a private thread, whatever the user decides about it", async () => {
   save("studio", "Surprise party", "gift", 1_000, { user_directives: ["Never mention the surprise", "Order the cake in secret"] });
   mark("studio", "Surprise party", true);
   save("studio", "Plan", "steps", 1_000, { user_directives: ["Write short sentences"] });
-  const decide = (text: string, how: "approve" | "reject") => using("studio", (store, path) => store.memory[how](path, store.memory.list(path).find((fact) => fact.text === text)?.id ?? 0));
-  await sync("studio");
-  expect(await kept()).not.toMatch(/surprise|cake|short sentences/i);
-  expect(decide("Order the cake in secret", "reject")).toBe(true);
-  await sync("studio");
-  expect(await kept()).not.toMatch(/surprise|cake/i);
-  expect(decide("Write short sentences", "approve")).toBe(true);
+  const decide = (mac: string, text: string, how: "approve" | "reject") => using(mac, (store, path) => store.memory[how](path, store.memory.list(path).find((fact) => fact.text === text)?.id ?? 0));
   await sync("studio");
   await sync("laptop");
+  expect(facts("laptop")).toEqual([["Write short sentences", "pending"]]);
+  expect(decide("studio", "Never mention the surprise", "approve")).toBe(true);
+  expect(decide("studio", "Order the cake in secret", "reject")).toBe(true);
+  // What the user decides on one Mac about the others holds on all of them.
+  expect(decide("laptop", "Write short sentences", "approve")).toBe(true);
+  for (const mac of ["studio", "laptop", "studio"]) await sync(mac);
+  expect(facts("studio")).toEqual(expect.arrayContaining([["Never mention the surprise", "active"], ["Write short sentences", "active"]]));
   expect(facts("laptop")).toEqual([["Write short sentences", "active"]]);
-  // Once it is shared, the other Macs hear of everything that happens to it.
-  expect(decide("Write short sentences", "reject")).toBe(true);
-  await sync("studio");
-  await sync("laptop");
+  expect(decide("studio", "Write short sentences", "reject")).toBe(true);
+  for (const mac of ["studio", "laptop"]) await sync(mac);
   expect(facts("laptop")).toEqual([]);
   expect(await kept()).not.toMatch(/surprise|cake/i);
 });
