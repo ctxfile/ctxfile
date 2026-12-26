@@ -60,9 +60,18 @@ export function createOllamaSummarizer(options: OllamaSummarizerOptions = {}): S
         throw new UserError("Summaries by a model on another computer need your OK. Run `ctxfile allow` in this project.");
       }
 
+      const request = async (route: string, init: RequestInit): Promise<Response> => {
+        const response = await fetchImpl(`${baseUrl}${route}`, { ...init, redirect: "manual" });
+        // The user agreed to this address and to no other.
+        if (response.status >= 300 && response.status < 400) {
+          throw new UserError("Ollama wants to pass this on to another address, so nothing was sent there. Put the final address in this project's settings.");
+        }
+        return response;
+      };
+
       let model = config.ollama.model;
       try {
-        const tagsResponse = await fetchImpl(`${baseUrl}/api/tags`, {
+        const tagsResponse = await request("/api/tags", {
           signal: AbortSignal.timeout(healthTimeoutMs),
         });
         if (!tagsResponse.ok) return null;
@@ -70,13 +79,14 @@ export function createOllamaSummarizer(options: OllamaSummarizerOptions = {}): S
         if (!model) {
           model = tags.models?.[0]?.name ?? null;
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof UserError) throw error;
         // Ollama not running — summarization is best-effort, skip quietly.
         return null;
       }
       if (!model) return null;
 
-      const generateResponse = await fetchImpl(`${baseUrl}/api/generate`, {
+      const generateResponse = await request("/api/generate", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ model, prompt: buildPrompt(ctx), stream: false }),
