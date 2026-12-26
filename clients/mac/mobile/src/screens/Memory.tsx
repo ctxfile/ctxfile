@@ -9,6 +9,7 @@ import type { MemoryView } from "../remote/remote";
 import { Button } from "../ui/Button";
 import { Glass } from "../ui/Glass";
 import { MapSymbol } from "../ui/MapSymbol";
+import { Behind, Layers } from "../ui/layers";
 import { Sheet } from "../ui/Sheet";
 import { Front, themed, useLook } from "../ui/look";
 import { counted, legend, search, since, ties } from "../view";
@@ -55,12 +56,14 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
 
   const index = map.points.findIndex(({ id }) => id === chosen);
   const point = map.points[index];
-  const matches = useMemo(() => (hidden.size ? map.points.map(({ kind }) => !hidden.has(kind)) : undefined), [hidden, map]);
+  const off = useMemo(() => (hidden.size ? map.points.map(({ kind }) => hidden.has(kind)) : undefined), [hidden, map]);
   const choose = useCallback(
     (at?: number) => {
       const next = at === undefined ? undefined : map.points[at];
       if (next) void Haptics.selectionAsync().catch(() => undefined);
       setChosen(next && next.kind !== "core" ? next.id : undefined);
+      // Going to something hidden shows its kind again.
+      if (next) setHidden((old) => (old.has(next.kind) ? new Set([...old].filter((kind) => kind !== next.kind)) : old));
       setCard(0);
     },
     [map],
@@ -70,63 +73,67 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
 
   return (
     <View style={styles.screen} accessibilityViewIsModal onAccessibilityEscape={point ? () => choose() : onClose}>
-      <MapScene map={map} chosen={point ? index : undefined} matches={matches} covered={point ? Math.min(card / height, 0.6) : 0} still={still} onChoose={choose} />
+      <MapScene map={map} chosen={point ? index : undefined} hidden={off} covered={point ? Math.min(card / height, 0.6) : 0} still={still} onChoose={choose} />
       <Front>
-        <View style={[styles.top, { paddingTop: top + 6 }]} pointerEvents="box-none">
-          <View style={styles.fill} pointerEvents="none">
-            <Text style={type.title} accessibilityRole="header">
-              Memory
-            </Text>
-            <Text style={type.small}>{joined ? "On " + computer : "Looking for " + computer}</Text>
-          </View>
-          {map.points.length > 1 ? <Button label="Find in memory" icon={{ ios: "magnifyingglass", android: "search" }} compact onPress={() => setFinding(true)} /> : null}
-          <Button label="Close memory" icon={{ ios: "xmark", android: "close" }} compact onPress={onClose} />
-        </View>
-        <View style={styles.fill} pointerEvents="none" />
+        <Layers>
+          <Behind style={styles.fill}>
+            <View style={[styles.top, { paddingTop: top + 6 }]} pointerEvents="box-none">
+              <View style={styles.fill} pointerEvents="none">
+                <Text style={type.title} accessibilityRole="header">
+                  Memory
+                </Text>
+                <Text style={type.small}>{joined ? "On " + computer : "Looking for " + computer}</Text>
+              </View>
+              {map.points.length > 1 ? <Button label="Find in memory" icon={{ ios: "magnifyingglass", android: "search" }} compact onPress={() => setFinding(true)} /> : null}
+              <Button label="Close memory" icon={{ ios: "xmark", android: "close" }} compact onPress={onClose} />
+            </View>
+            <View style={styles.fill} pointerEvents="none" />
 
-        {problem ? (
-          <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.message}>
-            <Text style={[type.body, styles.centered]} accessibilityLiveRegion="polite">
-              {problem}
-            </Text>
-            <Button label="Try again" disabled={!joined} onPress={() => setAsked((count) => count + 1)} />
-          </Animated.View>
-        ) : null}
-        {nothing ? (
-          <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.message}>
-            <Text style={[type.reply, styles.centered]}>Nothing is saved yet.</Text>
-            <Text style={[type.body, styles.centered, styles.help]}>What your agents decide and what you ask them to remember appears here, with who it came from.</Text>
-          </Animated.View>
-        ) : null}
-        {point ? (
-          <Animated.View
-            key={point.id}
-            entering={FadeInDown.duration(260)}
-            exiting={FadeOutDown.duration(160)}
-            onLayout={({ nativeEvent }) => setCard(nativeEvent.layout.height)}
-            style={[styles.card, { paddingBottom: bottom + 12 }]}
-          >
-            <Card map={map} index={index} point={point} tall={height * 0.42} onChoose={choose} />
-          </Animated.View>
-        ) : map.points.length > 1 ? (
-          <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={{ paddingBottom: bottom + 12 }}>
-            <Legend
+            {problem ? (
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.message}>
+                <Text style={[type.body, styles.centered]} accessibilityLiveRegion="polite">
+                  {problem}
+                </Text>
+                <Button label="Try again" disabled={!joined} onPress={() => setAsked((count) => count + 1)} />
+              </Animated.View>
+            ) : null}
+            {nothing ? (
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.message}>
+                <Text style={[type.reply, styles.centered]}>Nothing is saved yet.</Text>
+                <Text style={[type.body, styles.centered, styles.help]}>What your agents decide and what you ask them to remember appears here, with who it came from.</Text>
+              </Animated.View>
+            ) : null}
+            {point ? (
+              <Animated.View
+                key={point.id}
+                entering={FadeInDown.duration(260)}
+                exiting={FadeOutDown.duration(160)}
+                onLayout={({ nativeEvent }) => setCard(nativeEvent.layout.height)}
+                style={[styles.card, { paddingBottom: bottom + 12 }]}
+              >
+                <Card map={map} index={index} point={point} tall={height * 0.42} onChoose={choose} />
+              </Animated.View>
+            ) : map.points.length > 1 ? (
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={{ paddingBottom: bottom + 12 }}>
+                <Legend
+                  map={map}
+                  hidden={hidden}
+                  onToggle={(kind) => setHidden((old) => new Set(old.has(kind) ? [...old].filter((item) => item !== kind) : [...old, kind]))}
+                />
+              </Animated.View>
+            ) : null}
+          </Behind>
+          {finding ? (
+            <Finder
               map={map}
-              hidden={hidden}
-              onToggle={(kind) => setHidden((old) => new Set(old.has(kind) ? [...old].filter((item) => item !== kind) : [...old, kind]))}
+              onClose={() => setFinding(false)}
+              onChoose={(at) => {
+                setFinding(false);
+                choose(at);
+              }}
             />
-          </Animated.View>
-        ) : null}
-        {finding ? (
-          <Finder
-            map={map}
-            onClose={() => setFinding(false)}
-            onChoose={(at) => {
-              setFinding(false);
-              choose(at);
-            }}
-          />
-        ) : null}
+          ) : null}
+        </Layers>
       </Front>
     </View>
   );

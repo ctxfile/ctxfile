@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MemoryMap } from "../../shared/voice";
 import { createRoom, renderMap, type Room } from "../src/map/renderer";
-import { advanceMap, choose, createMapStage, family, gathered, mapCamera, nameMap, orbit, pick, show, TALL, zoom, type MapStage } from "../src/map/stage";
+import { advanceMap, choose, createMapStage, family, gathered, mapCamera, nameMap, orbit, pick, presence, show, TALL, zoom, type MapStage } from "../src/map/stage";
 import { place } from "../src/scene/camera";
 import { createFrame } from "../src/scene/tools";
 import { brightness, openGPU, pigment, takePicture } from "./support/gpu";
@@ -48,6 +48,15 @@ describe("movement", () => {
     advanceMap(stage, 1 / 60, 0.46, true);
     stage.places.forEach((spot, index) => expect(spot).toEqual(map.points[index]?.place));
     expect(gathered(stage)).toBe(1);
+    // A choice is simply in front, without walking there.
+    const thread = find("Checkout redesign", stage);
+    choose(stage, thread);
+    advanceMap(stage, 1 / 60, 0.46, true);
+    const camera = mapCamera(stage);
+    expect(at(stage, thread).x).toBeCloseTo(0.5, 1);
+    expect(at(stage, thread).y).toBeCloseTo(0.5, 1);
+    for (let count = 0; count < 1200; count++) advanceMap(stage, 1 / 60, 0.46, true);
+    expect(mapCamera(stage)).toEqual(camera);
   });
   it.each([[393 / 852], [360 / 800], [820 / 1180], [852 / 393]])("fits the whole map in a screen of shape %f", (aspect) => {
     const stage = shown(aspect);
@@ -80,13 +89,27 @@ describe("movement", () => {
     run(stage);
     expect(Math.min(...stage.lights)).toBeGreaterThan(0.95);
   });
-  it("dims everything a search didn't find", () => {
+  it("takes what is switched off away completely, and brings it back", () => {
     const stage = shown();
-    const hit = find("Offline maps", stage);
-    stage.matches = map.points.map((_, index) => index === hit);
+    const threads = map.points.flatMap(({ kind }, index) => (kind === "thread" ? [index] : []));
+    const spots = threads.map((index) => at(stage, index));
+    stage.hidden = map.points.map(({ kind }) => kind === "thread");
+    run(stage);
+    for (const index of threads) {
+      expect(stage.lights[index]).toBeLessThan(0.001);
+      expect(presence(stage, index)).toBeLessThan(0.01);
+    }
+    for (const { x, y } of spots) expect(threads).not.toContain(pick(stage, x * width, y * height, screen(stage), 24));
+    for (const { from, to, light } of stage.links) if (threads.includes(from) || threads.includes(to)) expect(light).toBeLessThan(0.001);
+    // A choice that ties to them doesn't show them either.
+    choose(stage, find("storefront", stage));
     run(stage, 2);
-    expect(stage.lights[hit]).toBeGreaterThan(0.95);
-    expect(stage.lights[find("storefront", stage)]).toBeLessThan(0.15);
+    for (const index of threads) expect(stage.lights[index]).toBeLessThan(0.001);
+    expect(nameMap(stage, { ...screen(stage), elapsed: 1, most: 14 }).some(({ index }) => threads.includes(index))).toBe(false);
+    choose(stage, undefined);
+    stage.hidden = undefined;
+    run(stage);
+    for (const index of threads) expect(stage.lights[index]).toBeGreaterThan(0.95);
   });
   it("never goes under the water, upside down or out of reach", () => {
     const stage = shown();

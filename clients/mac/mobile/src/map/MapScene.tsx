@@ -29,8 +29,8 @@ interface MapSceneProps {
   map: MemoryMap;
   /** Its place in the map. */
   chosen?: number;
-  /** When set, only these stay lit. */
-  matches?: boolean[];
+  /** Switched off, so not on the map at all. */
+  hidden?: boolean[];
   /** How much of the screen a card covers, from the bottom. */
   covered: number;
   still: boolean;
@@ -41,7 +41,7 @@ interface MapSceneProps {
 const focus = (_width: number, height: number) => height / (2 * TALL);
 
 /** Memory in 3D. Drag to walk around it, pinch to come closer, tap to choose. */
-export function MapScene({ map, chosen, matches, covered, still, onChoose }: MapSceneProps) {
+export function MapScene({ map, chosen, hidden, covered, still, onChoose }: MapSceneProps) {
   const studio = useStudio();
   const room = useMemo(() => studio && roomFor(studio), [studio]);
   const [named, setNamed] = useState<number[]>([]);
@@ -49,7 +49,7 @@ export function MapScene({ map, chosen, matches, covered, still, onChoose }: Map
   const stage = useSharedValue<MapStage | null>(null);
   const content = useSharedValue({ version: 0, map });
   const shown = useSharedValue(-1);
-  const wish = useSharedValue({ chosen, matches, covered });
+  const wish = useSharedValue({ chosen, hidden, covered });
   const names = useSharedValue<MapName[]>([]);
   const listed = useSharedValue("");
   const size = useSharedValue({ width: 1, height: 1 });
@@ -59,8 +59,8 @@ export function MapScene({ map, chosen, matches, covered, still, onChoose }: Map
     content.set((old) => ({ version: old.version + 1, map }));
   }, [content, map]);
   useEffect(() => {
-    wish.set({ chosen, matches, covered });
-  }, [chosen, covered, matches, wish]);
+    wish.set({ chosen, hidden, covered });
+  }, [chosen, covered, hidden, wish]);
 
   const draw = useCallback(
     ({ tools, frame, target, elapsed, density }: Picture<Room>) => {
@@ -75,14 +75,14 @@ export function MapScene({ map, chosen, matches, covered, still, onChoose }: Map
       }
       const wanted = wish.get();
       if (wanted.chosen !== current.chosen) choose(current, wanted.chosen);
-      current.matches = wanted.matches;
+      current.hidden = wanted.hidden;
       current.covered = [0, wanted.covered];
       advanceMap(current, elapsed, frame.width / frame.height, still);
       const camera = mapCamera(current);
       renderMap(tools, frame, target, current, camera, density);
       const [width, height] = [frame.width / density, frame.height / density];
       size.set({ width, height });
-      const next = nameMap(current, { camera, width, height, elapsed, most: NAMES });
+      const next = nameMap(current, { camera, width, height, elapsed, most: NAMES, still });
       names.set(next);
       const list = next.map(({ index }) => index).sort((a, b) => a - b);
       if (list.join() !== listed.get()) {

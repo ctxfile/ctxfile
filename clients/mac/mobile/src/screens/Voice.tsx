@@ -18,6 +18,7 @@ import { PreferenceSheet } from "../ui/PreferenceSheet";
 import { RequestCard } from "../ui/RequestCard";
 import { NameSheet, SettingsSheet } from "../ui/SettingsSheet";
 import { SetupCard } from "../ui/SetupCard";
+import { Behind, Layers } from "../ui/layers";
 import { Sheet } from "../ui/Sheet";
 import { themed, useLook } from "../ui/look";
 import { cards, status } from "../view";
@@ -63,127 +64,131 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
   const news = voice?.notice && voice.notice !== notice ? voice.notice : undefined;
 
   return (
-    <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior={Platform.OS === "ios" ? "padding" : "height"} pointerEvents="box-none">
-      <AgentLabels agents={voice?.agents ?? []} places={places} onOpen={setShown} />
-      <View style={[styles.top, { paddingTop: top + 6 }]} pointerEvents="box-none">
-        <View style={styles.computer} accessible accessibilityLabel={computer + ", " + (link === "joined" ? "connected" : "not connected")}>
-          <Text style={[type.button, styles.name]} numberOfLines={1}>
-            {computer}
-          </Text>
-          <Text style={type.small} numberOfLines={1}>
-            {link === "joined" ? (voice?.project?.split(/[\\/]/).at(-1) ?? "Connected") : "Looking for it"}
-          </Text>
-        </View>
-        <Button label="Memory" hint="Shows everything your agents remember" icon={{ ios: "point.3.connected.trianglepath.dotted", android: "hub" }} compact disabled={link !== "joined"} onPress={onMemory} />
-        <Button label="Settings" icon={{ ios: "slider.horizontal.3", android: "tune" }} compact onPress={() => setSettings("main")} />
-      </View>
-
-      <View style={styles.fill} pointerEvents="none" />
-
-      <View style={[styles.bottom, { paddingBottom: bottom + 14 }]} pointerEvents="box-none">
-        <View style={styles.shade} pointerEvents="none" />
-        <ScrollView
-          style={{ maxHeight: height * (typed ? 0.27 : 0.35) }}
-          contentContainerStyle={styles.stack}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* A question from an agent comes first. */}
-          {voice?.setup && remote.talking && !request ? (
-            <SetupCard voice={voice} onName={() => setSettings("name")} onPreferences={() => setSettings("preferences")} onFinish={() => session.finishSetup()} />
-          ) : null}
-          {voice ? <Words voice={voice} computer={computer} /> : <Looking computer={computer} slow={slow} />}
-          {cards(voice?.jobs ?? [], hidden).map((job) => (
-            <JobCard
-              key={job.id}
-              job={job}
-              ahead={remote.ahead}
-              workers={voice?.agents.filter((agent) => agent.job === job.id) ?? []}
-              onRead={() => setRead(job.id)}
-              onStop={() => session.cancel(job.id)}
-              onDismiss={() => setHidden((old) => new Set([...old, job.id]))}
-            />
-          ))}
-        </ScrollView>
-        {request ? <RequestCard key={request.id} request={request} onAnswer={(allow) => session.answer(request.id, allow)} /> : null}
-        {news ? (
-          <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} layout={LinearTransition}>
-            <Glass style={styles.notice}>
-              <Text style={[type.body, styles.fill]} accessibilityLiveRegion="assertive">
-                {news}
+    <Layers>
+      <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior={Platform.OS === "ios" ? "padding" : "height"} pointerEvents="box-none">
+        <Behind style={styles.fill}>
+          <AgentLabels agents={voice?.agents ?? []} places={places} onOpen={setShown} />
+          <View style={[styles.top, { paddingTop: top + 6 }]} pointerEvents="box-none">
+            <View style={styles.computer} accessible accessibilityLabel={computer + ", " + (link === "joined" ? "connected" : "not connected")}>
+              <Text style={[type.button, styles.name]} numberOfLines={1}>
+                {computer}
               </Text>
-              <Button label="Dismiss message" icon={{ ios: "xmark", android: "close" }} compact onPress={() => setNotice(news)} />
-            </Glass>
-          </Animated.View>
-        ) : null}
-        {typed ? <MessageField key={message} draft={draft} onDraft={setDraft} onSend={send} /> : null}
-        <Controls remote={remote} session={session} />
-      </View>
+              <Text style={type.small} numberOfLines={1}>
+                {link === "joined" ? (voice?.project?.split(/[\\/]/).at(-1) ?? "Connected") : "Looking for it"}
+              </Text>
+            </View>
+            <Button label="Memory" hint="Shows everything your agents remember" icon={{ ios: "point.3.connected.trianglepath.dotted", android: "hub" }} compact disabled={link !== "joined"} onPress={onMemory} />
+            <Button label="Settings" icon={{ ios: "slider.horizontal.3", android: "tune" }} compact onPress={() => setSettings("main")} />
+          </View>
 
-      {agent ? (
-        <AgentSheet
-          agent={agent}
-          preferences={voice?.preferences}
-          onMessage={
-            typed
-              ? () => {
-                  setShown(undefined);
-                  begin("Hey " + agentNames[agent.id] + ", ");
-                }
-              : undefined
-          }
-          onClose={() => setShown(undefined)}
-        />
-      ) : null}
-      {talk?.discussion ? (
-        <DiscussionSheet job={talk} discussion={talk.discussion} onFinish={() => session.finish(talk.id)} onClose={() => setRead(undefined)} />
-      ) : null}
-      {settings === "main" ? (
-        <SettingsSheet
-          computer={computer}
-          voice={voice}
-          onName={() => setSettings("name")}
-          onSetup={() => {
-            setSettings(undefined);
-            void session.setUp();
-          }}
-          onPreferences={() => setSettings("preferences")}
-          onClose={() => setSettings(undefined)}
-          onForget={() => {
-            setSettings(undefined);
-            onForget();
-          }}
-        />
-      ) : null}
-      {settings === "name" && voice ? <NameSheet name={voice.name && voice.name !== DEFAULT_NAME ? voice.name : ""} onName={(name) => session.name(name)} onClose={() => setSettings(undefined)} /> : null}
-      {settings === "preferences" && voice?.preferences ? (
-        <PreferenceSheet preferences={voice.preferences} onPrefer={(kind, agent) => session.prefer(kind, agent)} onClose={() => setSettings(undefined)} />
-      ) : null}
-      {problem === "microphone" ? (
-        <Sheet title="Turn on the microphone" text="ctxfile needs it to hear you. You can allow it in your phone’s settings." onClose={() => session.settle(undefined)}>
-          <Button look="main" label="Open settings" onPress={() => void Linking.openSettings().finally(() => session.settle(undefined))} />
-          <Button label="Not now" onPress={() => session.settle(undefined)} />
-        </Sheet>
-      ) : null}
-      {problem === "sound" ? (
-        <Sheet title="The conversation stopped" text="Another app or a call is using the sound. Your agents are still working." onClose={() => session.settle(undefined)}>
-          <Button look="main" label="Start again" onPress={() => void session.begin()} />
-          <Button label="Not now" onPress={() => session.settle(undefined)} />
-        </Sheet>
-      ) : null}
-      {link === "refused" ? (
-        <Sheet title="This code no longer works" text={"The pairing code on " + computer + " was replaced. Scan the new one to connect again."} onClose={() => session.open()}>
-          <Button look="main" label="Scan the new code" onPress={onScan} />
-          <Button label="Try again" onPress={() => session.open()} />
-        </Sheet>
-      ) : null}
-      {link === "outdated" ? (
-        <Sheet title="Update ctxfile" text={"The app on this phone and the one on " + computer + " are too far apart in version. Update both, then try again."} onClose={() => session.open()}>
-          <Button look="main" label="Try again" onPress={() => session.open()} />
-        </Sheet>
-      ) : null}
-    </KeyboardAvoidingView>
+          <View style={styles.fill} pointerEvents="none" />
+
+          <View style={[styles.bottom, { paddingBottom: bottom + 14 }]} pointerEvents="box-none">
+            <View style={styles.shade} pointerEvents="none" />
+            <ScrollView
+              style={{ maxHeight: height * (typed ? 0.27 : 0.35) }}
+              contentContainerStyle={styles.stack}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              showsVerticalScrollIndicator={false}
+            >
+              {/* A question from an agent comes first. */}
+              {voice?.setup && remote.talking && !request ? (
+                <SetupCard voice={voice} onName={() => setSettings("name")} onPreferences={() => setSettings("preferences")} onFinish={() => session.finishSetup()} />
+              ) : null}
+              {voice ? <Words voice={voice} computer={computer} /> : <Looking computer={computer} slow={slow} />}
+              {cards(voice?.jobs ?? [], hidden).map((job) => (
+                <JobCard
+                  key={job.id}
+                  job={job}
+                  ahead={remote.ahead}
+                  workers={voice?.agents.filter((agent) => agent.job === job.id) ?? []}
+                  onRead={() => setRead(job.id)}
+                  onStop={() => session.cancel(job.id)}
+                  onDismiss={() => setHidden((old) => new Set([...old, job.id]))}
+                />
+              ))}
+            </ScrollView>
+            {request ? <RequestCard key={request.id} request={request} onAnswer={(allow) => session.answer(request.id, allow)} /> : null}
+            {news ? (
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} layout={LinearTransition}>
+                <Glass style={styles.notice}>
+                  <Text style={[type.body, styles.fill]} accessibilityLiveRegion="assertive">
+                    {news}
+                  </Text>
+                  <Button label="Dismiss message" icon={{ ios: "xmark", android: "close" }} compact onPress={() => setNotice(news)} />
+                </Glass>
+              </Animated.View>
+            ) : null}
+            {typed ? <MessageField key={message} draft={draft} onDraft={setDraft} onSend={send} /> : null}
+            <Controls remote={remote} session={session} />
+          </View>
+        </Behind>
+
+        {agent ? (
+          <AgentSheet
+            agent={agent}
+            preferences={voice?.preferences}
+            onMessage={
+              typed
+                ? () => {
+                    setShown(undefined);
+                    begin("Hey " + agentNames[agent.id] + ", ");
+                  }
+                : undefined
+            }
+            onClose={() => setShown(undefined)}
+          />
+        ) : null}
+        {talk?.discussion ? (
+          <DiscussionSheet job={talk} discussion={talk.discussion} onFinish={() => session.finish(talk.id)} onClose={() => setRead(undefined)} />
+        ) : null}
+        {settings === "main" ? (
+          <SettingsSheet
+            computer={computer}
+            voice={voice}
+            onName={() => setSettings("name")}
+            onSetup={() => {
+              setSettings(undefined);
+              void session.setUp();
+            }}
+            onPreferences={() => setSettings("preferences")}
+            onClose={() => setSettings(undefined)}
+            onForget={() => {
+              setSettings(undefined);
+              onForget();
+            }}
+          />
+        ) : null}
+        {settings === "name" && voice ? <NameSheet name={voice.name && voice.name !== DEFAULT_NAME ? voice.name : ""} onName={(name) => session.name(name)} onClose={() => setSettings(undefined)} /> : null}
+        {settings === "preferences" && voice?.preferences ? (
+          <PreferenceSheet preferences={voice.preferences} onPrefer={(kind, agent) => session.prefer(kind, agent)} onClose={() => setSettings(undefined)} />
+        ) : null}
+        {problem === "microphone" ? (
+          <Sheet title="Turn on the microphone" text="ctxfile needs it to hear you. You can allow it in your phone’s settings." onClose={() => session.settle(undefined)}>
+            <Button look="main" label="Open settings" onPress={() => void Linking.openSettings().finally(() => session.settle(undefined))} />
+            <Button label="Not now" onPress={() => session.settle(undefined)} />
+          </Sheet>
+        ) : null}
+        {problem === "sound" ? (
+          <Sheet title="The conversation stopped" text="Another app or a call is using the sound. Your agents are still working." onClose={() => session.settle(undefined)}>
+            <Button look="main" label="Start again" onPress={() => void session.begin()} />
+            <Button label="Not now" onPress={() => session.settle(undefined)} />
+          </Sheet>
+        ) : null}
+        {link === "refused" ? (
+          <Sheet title="This code no longer works" text={"The pairing code on " + computer + " was replaced. Scan the new one to connect again."} onClose={() => session.open()}>
+            <Button look="main" label="Scan the new code" onPress={onScan} />
+            <Button label="Try again" onPress={() => session.open()} />
+          </Sheet>
+        ) : null}
+        {link === "outdated" ? (
+          <Sheet title="Update ctxfile" text={"The app on this phone and the one on " + computer + " are too far apart in version. Update both, then try again."} onClose={() => session.open()}>
+            <Button look="main" label="Try again" onPress={() => session.open()} />
+          </Sheet>
+        ) : null}
+      </KeyboardAvoidingView>
+    </Layers>
   );
 }
 

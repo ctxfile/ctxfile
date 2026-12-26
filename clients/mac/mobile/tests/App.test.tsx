@@ -9,6 +9,7 @@ import { pairingLink, parsePairing, type MapPoint } from "../../shared/voice";
 import { App } from "../src/App";
 import type { SoundOptions } from "../src/remote/sound";
 import { agents, Computer, job, pairing, state } from "./support/computer";
+import { quiet } from "./support/quiet";
 
 const mockSound = {
   muted: false,
@@ -706,6 +707,35 @@ describe("the connection", () => {
     await press("Send");
     await waitFor(() => expect(computer.received.at(-1)).toEqual({ type: "text", text: "Hey Claude, what’s le" }));
     jest.useRealTimers();
+  });
+  it("keeps TalkBack within the sheet on top", async () => {
+    await open();
+    const all = { includeHiddenElements: true };
+    expect(quiet(screen.getByText("Start talking", all))).toBe(false);
+    await press("Settings");
+    expect(quiet(screen.getByText("Start talking", all))).toBe(true);
+    expect(quiet(screen.getByText("Forget this computer", all))).toBe(false);
+    // The computer can replace the code at any time, which opens a second one over the first.
+    computer.key = "z".repeat(43);
+    await change(() => computer.drop(4401));
+    await screen.findByText("This code no longer works");
+    expect(quiet(screen.getByText("Forget this computer", all))).toBe(true);
+    expect(quiet(screen.getByText("Try again", all))).toBe(false);
+  });
+  it("keeps TalkBack within a question about a new computer, and within the camera", async () => {
+    await open();
+    const behind = () => screen.getByText("Start talking", { includeHiddenElements: true });
+    await change(() => mockLinks.open?.({ url: pairingLink({ ...pairing, name: "Stranger" }) }));
+    expect(quiet(behind())).toBe(true);
+    expect(quiet(screen.getByText("Not now"))).toBe(false);
+    await press("Not now");
+    expect(quiet(behind())).toBe(false);
+    computer.key = "z".repeat(43);
+    await change(() => computer.drop(4401));
+    await screen.findByText("This code no longer works");
+    await press("Scan the new code");
+    await screen.findByText(/Point at the code/);
+    expect(quiet(behind())).toBe(true);
   });
   it("offers to scan again when the code was replaced", async () => {
     computer.key = "z".repeat(43);

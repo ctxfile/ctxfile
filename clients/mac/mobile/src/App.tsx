@@ -18,6 +18,7 @@ import { Memory } from "./screens/Memory";
 import { Pair } from "./screens/Pair";
 import { Voice } from "./screens/Voice";
 import { Button } from "./ui/Button";
+import { Behind, Layers } from "./ui/layers";
 import { Sheet } from "./ui/Sheet";
 import { dress, Front, LookProvider, themed, useLook, wear } from "./ui/look";
 import { moodOf } from "./view";
@@ -93,30 +94,36 @@ function Rooms() {
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <StatusBar style={dark ? "light" : "dark"} animated />
       <View style={styles.app}>
-        {pairing ? (
-          // A new code means a new connection, even to the same computer.
-          <Paired key={pairing.key} pairing={pairing} places={places} onForget={forget} onScan={() => setScanning(true)} />
-        ) : pairing === null ? (
-          <Room places={places}>
-            <Pair onPair={pair} />
-          </Room>
-        ) : null}
-        {scanning ? (
-          <View style={[StyleSheet.absoluteFill, styles.app]}>
-            <Pair scanning onPair={pair} onCancel={() => setScanning(false)} />
-          </View>
-        ) : null}
-        {offered ? (
-          // Any web page can open such a link, and it decides who hears this phone.
-          <Sheet
-            title={"Connect to " + offered.name + "?"}
-            text="Only continue if you just opened this link from your own computer. It will hear you when you talk here."
-            onClose={() => setOffered(undefined)}
-          >
-            <Button look="main" label="Connect" onPress={() => pair(offered)} />
-            <Button label="Not now" onPress={() => setOffered(undefined)} />
-          </Sheet>
-        ) : null}
+        <Layers>
+          <Behind style={StyleSheet.absoluteFill}>
+            <Behind style={StyleSheet.absoluteFill} covered={scanning}>
+              {pairing ? (
+                // A new code means a new connection, even to the same computer.
+                <Paired key={pairing.key} pairing={pairing} places={places} onForget={forget} onScan={() => setScanning(true)} />
+              ) : pairing === null ? (
+                <Room places={places}>
+                  <Pair onPair={pair} />
+                </Room>
+              ) : null}
+            </Behind>
+            {scanning ? (
+              <View style={[StyleSheet.absoluteFill, styles.app]}>
+                <Pair scanning onPair={pair} onCancel={() => setScanning(false)} />
+              </View>
+            ) : null}
+          </Behind>
+          {offered ? (
+            // Any web page can open such a link, and it decides who hears this phone.
+            <Sheet
+              title={"Connect to " + offered.name + "?"}
+              text="Only continue if you just opened this link from your own computer. It will hear you when you talk here."
+              onClose={() => setOffered(undefined)}
+            >
+              <Button look="main" label="Connect" onPress={() => pair(offered)} />
+              <Button label="Not now" onPress={() => setOffered(undefined)} />
+            </Sheet>
+          ) : null}
+        </Layers>
       </View>
     </SafeAreaProvider>
   );

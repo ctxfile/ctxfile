@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, typ
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Glass } from "./Glass";
+import { unheard, useCovered } from "./layers";
 import { useLook } from "./look";
 
 interface SheetProps {
@@ -21,6 +22,7 @@ interface SheetProps {
 /** Settings, questions and anything that went wrong. Slides up from the bottom, and a tap outside closes it. */
 export function Sheet({ title, mark, text, onClose, follow, fixed, children }: SheetProps) {
   const { color, type } = useLook();
+  const covered = useCovered();
   const list = useRef<ScrollViewInstance>(null);
   const atEnd = useRef(true);
   // Only once a scroll has ended, or its own scrolling would look like someone leaving the end.
@@ -40,7 +42,7 @@ export function Sheet({ title, mark, text, onClose, follow, fixed, children }: S
     </View>
   );
   return (
-    <View style={[styles.cover, { paddingTop: top }]} accessibilityViewIsModal onAccessibilityEscape={onClose}>
+    <View style={[styles.cover, { paddingTop: top }]} accessibilityViewIsModal={!covered} onAccessibilityEscape={onClose} {...unheard(covered)}>
       <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(180)} style={[StyleSheet.absoluteFill, { backgroundColor: color.shade }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
       </Animated.View>

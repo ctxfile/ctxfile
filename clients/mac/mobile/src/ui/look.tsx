@@ -4,6 +4,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValu
 import { scheduleOnRN } from "react-native-worklets";
 import type { Theme } from "../../../shared/voice";
 import { loadTheme, saveTheme } from "../remote/storage";
+import { unheard } from "./layers";
 import { looks, type Look } from "./theme";
 
 let chosen: Theme = "system";
@@ -77,7 +78,7 @@ export function Front({ children, hidden = false }: { children: ReactNode; hidde
   const seen = useSeen();
   const shown = useAnimatedStyle(() => ({ opacity: seen.get() }));
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, shown]} pointerEvents="box-none" accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}>
+    <Animated.View style={[StyleSheet.absoluteFill, shown]} pointerEvents="box-none" {...unheard(hidden)}>
       {children}
     </Animated.View>
   );

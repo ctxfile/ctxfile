@@ -59,6 +59,8 @@ const talk = (recorder: MockRecorder | undefined, samples: Float32Array) =>
 let failures: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(AudioManager.setAudioSessionActivity).mockImplementation(() => Promise.resolve());
+  jest.mocked(AudioManager.observeAudioInterruptions).mockImplementation(() => undefined);
   mockContexts.length = mockRecorders.length = 0;
   failures = jest.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -133,6 +135,39 @@ it("closes everything, even when one part fails to close", async () => {
   expect(sound.levels()).toEqual({ you: 0, voice: 0 });
   sound.play(speech);
   expect(mockContexts[0]?.speaker.enqueueBuffer).not.toHaveBeenCalled();
+});
+
+it("hands the sound back to other apps, after the call session that would keep it", async () => {
+  const calls: string[] = [];
+  jest.mocked(AudioManager.setAudioSessionActivity).mockImplementation((on) => Promise.resolve(void calls.push("session " + on)));
+  jest.mocked(AudioManager.observeAudioInterruptions).mockImplementation((on) => void calls.push("focus " + on));
+  const sound = new Sound();
+  // Typing uses the speaker too, and pauses other apps just the same.
+  sound.start({ lost: jest.fn() });
+  await settle();
+  expect(calls).toEqual(["focus true", "session true"]);
+  sound.stop();
+  await settle();
+  expect(calls.slice(2)).toEqual(["session false", "focus false"]);
+});
+
+it.each(["session", "speaker", "microphone"])("hands the sound back when the %s won't start", async (part) => {
+  const lost = jest.fn();
+  if (part === "session") jest.mocked(AudioManager.setAudioSessionActivity).mockRejectedValueOnce(new Error("refused"));
+  if (part === "speaker") jest.mocked(AudioContext).mockImplementationOnce(() => { throw new Error("no output"); });
+  if (part === "microphone") mockStart.mockResolvedValueOnce({ status: "error", message: "busy" });
+  new Sound().start({ capture: jest.fn(), lost });
+  await settle();
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(AudioManager.observeAudioInterruptions).toHaveBeenLastCalledWith(false);
+  expect(AudioManager.setAudioSessionActivity).toHaveBeenLastCalledWith(false);
+});
+
+it("is only offered to Android versions that can hold a spoken conversation", () => {
+  const { expo } = jest.requireActual<{ expo: { plugins: (string | [string, { android?: { minSdkVersion?: number } }])[] } }>("../app.json");
+  const build = expo.plugins.find((plugin) => plugin[0] === "expo-build-properties");
+  // The audio library refuses a call session before Android 12.
+  expect(typeof build === "object" && build[1].android?.minSdkVersion).toBe(31);
 });
 
 it("follows the last of several quick taps", async () => {

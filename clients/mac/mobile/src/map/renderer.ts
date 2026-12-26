@@ -5,7 +5,7 @@ import { backdrop, grains, marks } from "../scene/shaders";
 import { cast, glow, type V3 } from "../scene/stage";
 import { buffers, createPipeline, finish, pass, seen, type Frame, type Tools } from "../scene/tools";
 import { bodies, signs } from "./shaders";
-import { gathered, type MapStage } from "./stage";
+import { gathered, presence, type MapStage } from "./stage";
 
 /** More than the engine ever sends. */
 const most = { items: 800, links: 4_096 };
@@ -175,7 +175,7 @@ export function renderMap(room: Room, frame: Frame, target: GPUTextureView, stag
     const point = map.points[index];
     const slot = point?.agent ? cast.indexOf(point.agent) : -1;
     if (!point || slot < 0) return;
-    numbers.set([...at(index), point.size, ...tint(point), 0.62 + 0.38 * bright(index), 0, 0, time * 0.4 + index, slot], 44 + slot * 12);
+    numbers.set([...at(index), point.size * presence(stage, index), ...tint(point), 0.62 + 0.38 * bright(index), 0, 0, time * 0.4 + index, slot], 44 + slot * 12);
   });
   queue.writeBuffer(room.numbers.scene, 0, numbers);
   queue.writeBuffer(room.numbers.sky, 0, sky);

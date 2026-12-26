@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parsePairing, type Pairing } from "../../../shared/voice";
 import { Button } from "../ui/Button";
 import { Glass } from "../ui/Glass";
+import { Behind, Layers } from "../ui/layers";
 import { Sheet } from "../ui/Sheet";
 import { themed, useLook } from "../ui/look";
 
@@ -51,71 +52,75 @@ export function Pair({ onPair, scanning: first = false, onCancel }: PairProps) {
     );
   }
   return (
-    <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior={Platform.OS === "ios" ? "padding" : "height"} pointerEvents="box-none">
-      <View style={styles.fill} pointerEvents="none" />
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: bottom + 18 }]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-      >
-        <Animated.View entering={FadeIn.duration(400)} style={styles.words}>
-          <Text style={type.title} accessibilityRole="header">
-            Talk to every agent on your computer.
-          </Text>
-          <Text style={[type.body, styles.help]}>
-            In ctxfile on your Mac, open Voice settings and turn on “Use from your phone”. Then scan the code it shows.
-          </Text>
-        </Animated.View>
-        <Button look="main" label="Scan the code" icon={{ ios: "qrcode.viewfinder", android: "qr_code_scanner" }} onPress={() => void scan()} />
-        {pasting ? (
-          <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(140)} style={styles.words}>
-            <Glass style={styles.field}>
-              <TextInput
-                style={styles.input}
-                value={link}
-                onChangeText={(text) => {
-                  setLink(text);
-                  setWrong(false);
-                }}
-                onSubmitEditing={connect}
-                autoFocus
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="go"
-                placeholder="ctxfile://pair…"
-                placeholderTextColor={color.quiet}
-                accessibilityLabel="Pairing link"
-                keyboardAppearance={dark ? "dark" : "light"}
-                selectionColor={color.ember}
-              />
-              <Button label="Connect" look="main" disabled={!link.trim()} onPress={connect} />
-            </Glass>
-            {wrong ? (
-              <Animated.View entering={FadeIn.duration(200)}>
-                <Text style={type.body} accessibilityLiveRegion="assertive">
-                  That isn’t a pairing link. Copy it again from Voice settings on your computer.
-                </Text>
+    <Layers>
+      <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior={Platform.OS === "ios" ? "padding" : "height"} pointerEvents="box-none">
+        <Behind style={styles.fill}>
+          <View style={styles.fill} pointerEvents="none" />
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[styles.content, { paddingBottom: bottom + 18 }]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
+            <Animated.View entering={FadeIn.duration(400)} style={styles.words}>
+              <Text style={type.title} accessibilityRole="header">
+                Talk to every agent on your computer.
+              </Text>
+              <Text style={[type.body, styles.help]}>
+                In ctxfile on your Mac, open Voice settings and turn on “Use from your phone”. Then scan the code it shows.
+              </Text>
+            </Animated.View>
+            <Button look="main" label="Scan the code" icon={{ ios: "qrcode.viewfinder", android: "qr_code_scanner" }} onPress={() => void scan()} />
+            {pasting ? (
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(140)} style={styles.words}>
+                <Glass style={styles.field}>
+                  <TextInput
+                    style={styles.input}
+                    value={link}
+                    onChangeText={(text) => {
+                      setLink(text);
+                      setWrong(false);
+                    }}
+                    onSubmitEditing={connect}
+                    autoFocus
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    placeholder="ctxfile://pair…"
+                    placeholderTextColor={color.quiet}
+                    accessibilityLabel="Pairing link"
+                    keyboardAppearance={dark ? "dark" : "light"}
+                    selectionColor={color.ember}
+                  />
+                  <Button label="Connect" look="main" disabled={!link.trim()} onPress={connect} />
+                </Glass>
+                {wrong ? (
+                  <Animated.View entering={FadeIn.duration(200)}>
+                    <Text style={type.body} accessibilityLiveRegion="assertive">
+                      That isn’t a pairing link. Copy it again from Voice settings on your computer.
+                    </Text>
+                  </Animated.View>
+                ) : null}
               </Animated.View>
-            ) : null}
-          </Animated.View>
-        ) : (
-          <Button label="Paste a link instead" onPress={() => setPasting(true)} />
-        )}
-      </ScrollView>
-      {denied ? (
-        <Sheet title="Turn on the camera" text="ctxfile needs it to scan the code. You can allow it in your phone’s settings, or paste the link instead." onClose={() => setDenied(false)}>
-          <Button look="main" label="Open settings" onPress={() => void Linking.openSettings().finally(() => setDenied(false))} />
-          <Button
-            label="Paste a link"
-            onPress={() => {
-              setDenied(false);
-              setPasting(true);
-            }}
-          />
-        </Sheet>
-      ) : null}
-    </KeyboardAvoidingView>
+            ) : (
+              <Button label="Paste a link instead" onPress={() => setPasting(true)} />
+            )}
+          </ScrollView>
+        </Behind>
+        {denied ? (
+          <Sheet title="Turn on the camera" text="ctxfile needs it to scan the code. You can allow it in your phone’s settings, or paste the link instead." onClose={() => setDenied(false)}>
+            <Button look="main" label="Open settings" onPress={() => void Linking.openSettings().finally(() => setDenied(false))} />
+            <Button
+              label="Paste a link"
+              onPress={() => {
+                setDenied(false);
+                setPasting(true);
+              }}
+            />
+          </Sheet>
+        ) : null}
+      </KeyboardAvoidingView>
+    </Layers>
   );
 }
 

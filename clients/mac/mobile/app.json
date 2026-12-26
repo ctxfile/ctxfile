@@ -29,7 +29,7 @@
       "react-native-webgpu",
       ["expo-splash-screen", { "backgroundColor": "#DDE4EE", "image": "./assets/splash.png", "imageWidth": 160, "dark": { "backgroundColor": "#0A1226", "image": "./assets/splash.png" } }],
       ["expo-camera", { "cameraPermission": "ctxfile uses the camera to scan the code on your computer.", "recordAudioAndroid": false }],
-      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true, "minSdkVersion": 31 } }],
       [
         "react-native-audio-api",
         {

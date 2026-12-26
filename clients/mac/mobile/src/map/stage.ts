@@ -41,8 +41,8 @@ export interface MapStage {
   day: number;
   chosen?: number;
   hovered?: number;
-  /** When set, only these stay lit. */
-  matches?: boolean[];
+  /** Switched off by the person, so neither drawn nor found. */
+  hidden?: boolean[];
   /** How much of the view something covers, such as a card. The map moves out of its way. */
   covered: [number, number];
   /** 0 when nothing is chosen, for the ring that settles around a choice. */
@@ -162,7 +162,7 @@ export function show(stage: MapStage, next: MemoryMap) {
     signs: all(small),
     marks: all(({ agent }) => !!agent),
   };
-  stage.hovered = stage.matches = stage.chosen = undefined;
+  stage.hovered = stage.hidden = stage.chosen = undefined;
   const again = kept === undefined ? -1 : points.findIndex(({ id }) => id === kept);
   choose(stage, again < 0 ? undefined : again);
 }
@@ -198,12 +198,13 @@ function framing(stage: MapStage): { target: V3; distance: number } {
   return { target: [x, y, z], distance: Math.max(fit(radius * 1.6 + 0.3, radius * 1.5 + 0.3), 2) };
 }
 
+/** The next moment of the map. With reduced motion (`still`) time stands and everything is where it belongs at once. */
 export function advanceMap(stage: MapStage, elapsed: number, aspect: number, still: boolean) {
   const step = clamp(elapsed, 0, 0.1);
-  const ease = (value: number, target: number, rate: number) => target + (value - target) * Math.exp(-rate * step);
+  const ease = (value: number, target: number, rate: number) => (still ? target : target + (value - target) * Math.exp(-rate * step));
   stage.aspect = aspect;
-  stage.time += step * (still ? 0.12 : 1);
-  const { map, wanted, chosen, matches, lights, related } = stage;
+  if (!still) stage.time += step;
+  const { map, wanted, chosen, hidden, lights, related } = stage;
   if (!map.points.length) return;
   stage.arrival = still ? 1 : Math.min(1, stage.arrival + step / 1.9);
   // Turns by itself until someone takes hold of it, and again once they have let it be for a while.
@@ -215,20 +216,20 @@ export function advanceMap(stage: MapStage, elapsed: number, aspect: number, sti
   wanted.aside = [stage.covered[0], stage.covered[1]];
   if (!stage.started) {
     stage.started = true;
-    stage.view = { ...wanted, target: [...target], aside: [...wanted.aside], distance: wanted.distance * (still ? 1 : 1.5) };
-    if (still) stage.places = map.points.map(({ place: [x, y, z] }) => [x, y, z]);
+    stage.view = { ...wanted, target: [...target], aside: [...wanted.aside], distance: wanted.distance * 1.5 };
   }
   const { view, places } = stage;
-  const rate = still ? 9 : 3.4;
+  const rate = 3.4;
   view.target = [ease(view.target[0], target[0], rate), ease(view.target[1], target[1], rate), ease(view.target[2], target[2], rate)];
   view.aside = [ease(view.aside[0], wanted.aside[0], rate), ease(view.aside[1], wanted.aside[1], rate)];
   view.distance = ease(view.distance, wanted.distance, rate);
   // Turning by hand follows the hand closely. Walking to a choice takes its time.
-  const grip = still || stage.time - stage.held < 0.3 ? 12 : rate;
+  const grip = stage.time - stage.held < 0.3 ? 12 : rate;
   view.yaw = ease(view.yaw, wanted.yaw, grip);
   view.pitch = ease(view.pitch, wanted.pitch, grip);
   stage.ring = ease(stage.ring, chosen === undefined ? 0 : 1, 5);
 
+  if (stage.hovered !== undefined && hidden?.[stage.hovered]) stage.hovered = undefined;
   map.points.forEach((point, index) => {
     const progress = clamp((stage.arrival - order[point.kind]) / 0.5, 0, 1);
     const out = progress * progress * (3 - 2 * progress);
@@ -240,20 +241,26 @@ export function advanceMap(stage: MapStage, elapsed: number, aspect: number, sti
       }
     }
     let light = 1;
-    if (matches) light = matches[index] ? 1 : point.kind === "core" ? 0.5 : 0.1;
+    if (hidden?.[index]) light = 0;
     else if (chosen !== undefined) light = !related[index] ? 0.13 : point.kind === "core" ? 0.42 : 1;
     if (index === stage.hovered) light += 0.35;
     lights[index] = ease(lights[index] ?? 0, light * out, 7);
   });
   const agent = (index?: number) => index !== undefined && map.points[index]?.kind === "agent";
   for (const link of stage.links) {
-    const tied = !!related[link.from] && !!related[link.to];
+    const gone = !!hidden?.[link.from] || !!hidden?.[link.to];
+    const tied = !gone && !!related[link.from] && !!related[link.to];
     const active = chosen !== undefined && tied && (link.from === chosen || link.to === chosen || !agent(link.to) || !agent(chosen));
-    const quiet = matches ? 0.1 : chosen === undefined ? 0.34 : 0.05;
+    const quiet = gone ? 0 : chosen === undefined ? 0.34 : 0.05;
     const near = Math.min(lights[link.from] ?? 0, lights[link.to] ?? 0, 1);
     link.light = ease(link.light, active ? 1 : quiet * near, 6);
     link.flow = ease(link.flow, active && !still ? 1 : 0, 4);
   }
+}
+
+/** How much of an icon is there: all of it even when it is dimmed, and nothing once it is switched off. */
+export function presence({ lights }: MapStage, index: number): number {
+  return clamp((lights[index] ?? 0) / 0.1, 0, 1);
 }
 
 /** 1 once the core has pulled itself together. */
@@ -288,7 +295,7 @@ export function pick(stage: MapStage, x: number, y: number, { camera, width, hei
   stage.map.points.forEach((point, index) => {
     const light = stage.lights[index] ?? 0;
     const spot = place(camera, stage.places[index] ?? [0, 0, 0]);
-    if (light <= 0.05 || !spot.ahead) return;
+    if (stage.hidden?.[index] || light <= 0.05 || !spot.ahead) return;
     const radius = point.size * unit * spot.scale;
     const off = Math.hypot(spot.x * width - x, spot.y * height - y);
     // How far outside of it the finger is. Little things can be missed by a few points.
@@ -305,11 +312,13 @@ interface Naming extends Screen {
   elapsed: number;
   /** The most names at once. */
   most: number;
+  /** With reduced motion names come and go at once. */
+  still?: boolean;
 }
 
 /** Names that fit without covering each other, most important first. */
-export function nameMap(stage: MapStage, { camera, width, height, elapsed, most }: Naming): MapName[] {
-  const { map, lights, chosen, hovered, matches, children, parents, names } = stage;
+export function nameMap(stage: MapStage, { camera, width, height, elapsed, most, still }: Naming): MapName[] {
+  const { map, lights, chosen, hovered, children, parents, names } = stage;
   const unit = height / (2 * TALL) / camera.distance;
   const candidates: { index: number; x: number; y: number; radius: number; wide: number; rank: number; strong: boolean }[] = [];
   map.points.forEach((point, index) => {
@@ -321,8 +330,8 @@ export function nameMap(stage: MapStage, { camera, width, height, elapsed, most 
     if (!name || point.kind === "core" || (light <= 0.4 && !pointed)) return;
     const spot = place(camera, stage.places[index] ?? [0, 0, 0]);
     const pixels = point.size * unit * spot.scale;
-    // Little things are named once they matter: found, chosen, pointed at, or close enough to read.
-    const matters = small(point) ? tied || !!matches?.[index] || pixels > 17 : tied || pixels > 11;
+    // Little things are named once they matter: chosen, pointed at, or close enough to read.
+    const matters = small(point) ? tied || pixels > 17 : tied || pixels > 11;
     const [x, y] = [spot.x * width, spot.y * height];
     if (!spot.ahead || !(strong || matters) || x < 0 || x > width || y < 0 || y > height) return;
     candidates.push({
@@ -360,7 +369,7 @@ export function nameMap(stage: MapStage, { camera, width, height, elapsed, most 
       break;
     }
   }
-  const step = 1 - Math.exp(-9 * clamp(elapsed, 0, 0.1));
+  const step = still ? 1 : 1 - Math.exp(-9 * clamp(elapsed, 0, 0.1));
   return candidates.flatMap((item) => {
     const name = names[item.index];
     if (!name) return [];

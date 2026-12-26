@@ -39,7 +39,7 @@ Agents run through the clients you signed in to. Two switches are off until you 
 
 ## The phone app
 
-`mobile/` is an iOS and Android app that talks to your agents through your Mac. It has no account and no server in between: turn on **Use from your phone** in the voice settings and scan the code. Both need to be on the same Wi-Fi or Tailscale network. Anyone with the code can use your agents, so replace it if someone else saw it.
+`mobile/` is an app for iOS and Android 12 or later that talks to your agents through your Mac. It has no account and no server in between: turn on **Use from your phone** in the voice settings and scan the code. Both need to be on the same Wi-Fi or Tailscale network. Anyone with the code can use your agents, so replace it if someone else saw it.
 
 The app isn't in the app stores. Build it with Xcode or Android Studio installed:
 

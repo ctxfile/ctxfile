@@ -100,48 +100,49 @@ export class Sound {
     }
   }
 
-  private async open({ capture, lost }: SoundOptions): Promise<Graph> {
-    AudioManager.setSystemOptions({
-      ios: capture
-        ? { category: "playAndRecord", mode: "voiceChat", options: ["defaultToSpeaker", "allowBluetoothHFP"], allowHaptics: true }
-        : { category: "playback", mode: "spokenAudio" },
-      android: capture ? { mode: "inCommunication", communicationDevice: "speaker" } : {},
-    });
-    AudioManager.observeAudioInterruptions(true);
-    await AudioManager.setAudioSessionActivity(true);
-    const context = new AudioContext({
-      sampleRate: SAMPLE_RATE,
-      androidOutputProfile: capture ? "voiceCommunication" : "media",
-    });
-    const speaker = context.createBufferQueueSource();
-    speaker.connect(context.destination);
-    speaker.start();
-    const interruption = AudioManager.addSystemEventListener("interruption", ({ type }) => {
-      if (type === "began") lost();
-    });
-    const graph: Graph = { context, speaker, release: () => interruption.remove() };
-    if (!capture) return graph;
+  private async open(options: SoundOptions): Promise<Graph> {
+    const { capture, lost } = options;
+    const parts: Partial<Graph> = {};
     try {
-      // Voice processing removes the phone's own speech from what the microphone hears.
-      const recorder = new AudioRecorder({ androidInputPreset: "voiceCommunication", iosVoiceProcessing: true });
-      graph.recorder = recorder;
-      recorder.onError(() => lost());
-      const ready = recorder.onAudioReady(
-        { sampleRate: SAMPLE_RATE, bufferLength: SAMPLE_RATE / 20, channelCount: 1 },
-        ({ buffer, numFrames }) => {
-          const floats = buffer.getChannelData(0).subarray(0, numFrames);
-          this.you = loudness(floats);
-          if (!this.muted) capture(toBytes(floats));
-        },
-      );
-      if (ready.status === "error") throw new Error(ready.message);
-      const started = await recorder.start();
-      if (started.status === "error") throw new Error(started.message);
-      return graph;
+      AudioManager.setSystemOptions({
+        ios: capture
+          ? { category: "playAndRecord", mode: "voiceChat", options: ["defaultToSpeaker", "allowBluetoothHFP"], allowHaptics: true }
+          : { category: "playback", mode: "spokenAudio" },
+        android: capture ? { mode: "inCommunication", communicationDevice: "speaker" } : {},
+      });
+      AudioManager.observeAudioInterruptions(true);
+      await AudioManager.setAudioSessionActivity(true);
+      const context = new AudioContext({ sampleRate: SAMPLE_RATE, androidOutputProfile: capture ? "voiceCommunication" : "media" });
+      parts.context = context;
+      const speaker = context.createBufferQueueSource();
+      speaker.connect(context.destination);
+      speaker.start();
+      const interruption = AudioManager.addSystemEventListener("interruption", ({ type }) => {
+        if (type === "began") lost();
+      });
+      parts.release = () => interruption.remove();
+      if (capture) {
+        // Voice processing removes the phone's own speech from what the microphone hears.
+        parts.recorder = new AudioRecorder({ androidInputPreset: "voiceCommunication", iosVoiceProcessing: true });
+        await this.listen(parts.recorder, capture, lost);
+      }
+      return { context, speaker, recorder: parts.recorder, release: parts.release };
     } catch (error) {
-      await this.end(graph);
+      await this.end(parts);
       throw error;
     }
+  }
+
+  private async listen(recorder: AudioRecorder, capture: (chunk: Uint8Array) => void, lost: () => void) {
+    recorder.onError(() => lost());
+    const ready = recorder.onAudioReady({ sampleRate: SAMPLE_RATE, bufferLength: SAMPLE_RATE / 20, channelCount: 1 }, ({ buffer, numFrames }) => {
+      const floats = buffer.getChannelData(0).subarray(0, numFrames);
+      this.you = loudness(floats);
+      if (!this.muted) capture(toBytes(floats));
+    });
+    if (ready.status === "error") throw new Error(ready.message);
+    const started = await recorder.start();
+    if (started.status === "error") throw new Error(started.message);
   }
 
   private async close() {
@@ -150,12 +151,20 @@ export class Sound {
     if (graph) await this.end(graph);
   }
 
-  private async end({ context, recorder, release }: Graph) {
-    release();
+  /** Also after a start that got only part of the way. */
+  private async end({ context, recorder, release }: Partial<Graph>) {
+    release?.();
     recorder?.clearOnAudioReady();
     recorder?.clearOnError();
+    const steps = [
+      () => recorder?.stop(),
+      () => context?.close(),
+      () => AudioManager.setAudioSessionActivity(false),
+      // Lets other apps play again. Android ignores this for as long as the session above is on.
+      () => AudioManager.observeAudioInterruptions(false),
+    ];
     // Each step is worth trying even when the one before it failed.
-    for (const step of [() => recorder?.stop(), () => context.close(), () => AudioManager.setAudioSessionActivity(false)]) {
+    for (const step of steps) {
       try {
         await step();
       } catch (error) {

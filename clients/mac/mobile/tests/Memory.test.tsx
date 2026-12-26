@@ -6,6 +6,7 @@ import type { MemoryMap } from "../../shared/voice";
 import type { MemoryView } from "../src/remote/remote";
 import { Memory } from "../src/screens/Memory";
 import { counted, search, since, ties } from "../src/view";
+import { quiet } from "./support/quiet";
 
 const map = JSON.parse(readFileSync(join(__dirname, "../../Tests/Fixtures/memory-map.json"), "utf8")) as MemoryMap;
 const place = (title: string) => map.points.findIndex((point) => point.title === title);
@@ -90,6 +91,17 @@ describe("finding and reading", () => {
     expect(screen.getByText("Thread")).toBeTruthy();
     expect(Haptics.selectionAsync).toHaveBeenCalled();
   });
+  it("keeps TalkBack within the search while it is open", async () => {
+    await render(view({ map }));
+    const all = { includeHiddenElements: true };
+    const behind = () => [screen.getByText("Memory", all), screen.getAllByRole("switch", all)[0]];
+    behind().forEach((element) => expect(element && quiet(element)).toBe(false));
+    await press("Find in memory");
+    behind().forEach((element) => expect(element && quiet(element)).toBe(true));
+    expect(quiet(screen.getByLabelText("Search memory"))).toBe(false);
+    await press("Close");
+    behind().forEach((element) => expect(element && quiet(element)).toBe(false));
+  });
   it("closes the search without choosing", async () => {
     await render(view({ map }));
     await press("Find in memory");
@@ -130,6 +142,16 @@ describe("finding and reading", () => {
     await fireEvent.press(chip());
     expect(chip()).not.toBeChecked();
     await fireEvent.press(chip());
+    expect(chip()).toBeChecked();
+  });
+  it("shows a kind again when something of it is opened from the search", async () => {
+    await render(view({ map }));
+    const chip = () => screen.getByRole("switch", { name: / threads$/ });
+    await fireEvent.press(chip());
+    expect(chip()).not.toBeChecked();
+    await find("checkout redesign");
+    await press("thread, Checkout redesign");
+    await press("Close details");
     expect(chip()).toBeChecked();
   });
 });
