@@ -206,7 +206,9 @@ export class Harness {
       const others = controllers.map((id) => agentNames[id]).join(" or ");
       throw new ToolProblem(agentNames[agent] + " can’t use the computer from here. Offer to have " + others + " do it.");
     }
-    if (this.jobs.working.some((job) => job.access === "control")) throw new ToolProblem("An agent is already using the computer. Wait for it or stop it first.");
+    const busy = this.jobs.working.find((job) => job.access === "control");
+    if (busy && !this.visible.includes(busy)) throw new ToolProblem("An agent from another chat is already using the computer. Wait for it, or have the user stop it there.");
+    if (busy) throw new ToolProblem("An agent is already using the computer. Wait for it or stop it first.");
     const free = controllers.filter((id) => this.availability[id] === "ready");
     const lead = agent ?? free.find((id) => !this.jobs.on(id)) ?? free[0];
     if (!lead) throw new ToolProblem("That needs " + controllers.map((id) => agentNames[id]).join(" or ") + ", signed in on this computer.");
@@ -400,6 +402,7 @@ export class Harness {
       if (status === "missing") throw new ToolProblem(agentNames[id] + " isn’t installed on this computer.");
       if (status === "signIn") throw new ToolProblem(agentNames[id] + " needs you to sign in on the computer first.");
       const job = this.jobs.on(id);
+      if (job && !this.visible.includes(job)) throw new ToolProblem(agentNames[id] + " is busy with something from another chat. Wait for it, or have the user stop it there.");
       if (job) throw new ToolProblem(agentNames[id] + " is still working on something. Wait for it or stop it first.");
     }
     if (requests.some((item) => item.access === "read" || item.access === "edit") && !root)

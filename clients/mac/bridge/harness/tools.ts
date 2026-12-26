@@ -275,15 +275,15 @@ export const tools: Tool[] = [
     { needsUser: always },
   ),
   tool("check_agents", "See each agent's status, model, app version and last problem, what it is doing and what recently finished.", {}, (harness) => {
-    const working = harness.jobs.working;
+    // Nothing is said about work from a private chat anywhere else, not even that it is going on.
+    const working = harness.visible.filter((job) => job.state === "working");
     const parts = working.map((job) => {
-      const shown = visible(job.place, harness.context.place);
-      const step = shown && [...job.active.values()].find(Boolean);
+      const step = [...job.active.values()].find(Boolean);
       const seconds = Math.round((Date.now() - job.startedAt) / 1000);
       // What agents said is left out here, because this result isn't treated as a quote.
       const { discussion } = job;
-      const where = shown && discussion ? " " + statusOf(job, discussion) + "." + (discussion.round ? (agreed(job) ? " They agree." : " They don’t all agree yet.") : "") : "";
-      return `${list(job.agents)} ${job.agents.length > 1 ? "have" : "has"} been working for ${seconds} seconds${step ? ", now: " + step : ""}.${where}`;
+      const where = discussion ? " " + statusOf(job, discussion) + "." + (discussion.round ? (agreed(job) ? " They agree." : " They don’t all agree yet.") : "") : "";
+      return `${list(job.agents)} ${job.agents.length > 1 ? "have" : "has"} been working for ${seconds} seconds${step ? ", now: " + (doing[step.split(" ")[0] ?? ""] ?? "Working") : ""}.${where}`;
     });
     return {
       message: parts.join(" ") || "Nobody is working right now.",
@@ -298,7 +298,7 @@ export const tools: Tool[] = [
           problem: trouble && "last task failed: " + problems[trouble],
         };
       }),
-      working: harness.visible.filter((job) => job.state === "working").map((job) => ({ job: job.id, agents: job.agents })),
+      working: working.map((job) => ({ job: job.id, agents: job.agents })),
       recent: harness.visible
         .filter((job) => job.state !== "working")
         .slice(-6)
@@ -339,8 +339,8 @@ export const tools: Tool[] = [
     "Stop running work. An empty list stops everyone.",
     { agents: z.array(agent).max(5) },
     (harness, input) => {
-      const stopped = harness.jobs.stop((job) => !input.agents.length || job.agents.some((id) => input.agents.includes(id)));
-      return { message: stopped.length ? "Stopped " + list([...new Set(stopped.flatMap((job) => job.agents))]) + "." : "Nothing was running." };
+      const stopped = harness.jobs.stop((job) => visible(job.place, harness.context.place) && (!input.agents.length || job.agents.some((id) => input.agents.includes(id))));
+      return { message: stopped.length ? "Stopped " + list([...new Set(stopped.flatMap((job) => job.agents))]) + "." : "Nothing is running that can be stopped from here. Work from a private chat is stopped in that chat." };
     },
     { needsUser: always },
   ),
