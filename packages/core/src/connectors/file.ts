@@ -4,6 +4,7 @@ import ignore, { type Ignore } from "ignore";
 import { estimateTokens, truncateToTokens } from "../engine/tokens.js";
 import type { KeyFile } from "../engine/types.js";
 import { isDeniedPath, redactContent } from "../redact.js";
+import { isAiderHistory, toolChatsIn } from "./tool-chats.js";
 import type { Connector, SnapshotInput } from "./types.js";
 
 const ALWAYS_EXCLUDED_DIRS = new Set([
@@ -20,9 +21,6 @@ const ALWAYS_EXCLUDED_DIRS = new Set([
   ".venv",
   "venv",
 ]);
-
-/** Aider keeps its chats and settings in the project. They are not project files: the session connector reads the chats, once the user allows it. */
-const TOOL_FILES = /^\.aider/;
 
 const BINARY_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".tar",
@@ -66,6 +64,7 @@ function looksBinary(absPath: string, relPath: string): boolean {
 
 function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | null): Candidate[] {
   const results: Candidate[] = [];
+  const isChat = toolChatsIn(root);
   const walk = (dirRel: string): void => {
     const dirAbs = path.join(root, dirRel);
     let entries;
@@ -79,7 +78,7 @@ function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | nu
       // Never follow symlinks: they could point outside the declared root
       // (a symlink's Dirent already reports isFile()/isDirectory() false, so
       // this is an explicit guarantee, not a behavior change).
-      if (entry.isSymbolicLink() || TOOL_FILES.test(entry.name)) continue;
+      if (entry.isSymbolicLink() || isChat(rel)) continue;
       if (entry.isDirectory()) {
         if (ALWAYS_EXCLUDED_DIRS.has(entry.name)) continue;
         if (ig.ignores(`${rel}/`)) continue;
@@ -147,6 +146,7 @@ export const fileConnector: Connector = {
       } catch {
         continue;
       }
+      if (isAiderHistory(raw)) continue;
 
       const redacted = redactContent(raw);
       const capped = truncateToTokens(redacted.text, config.maxFileTokens);

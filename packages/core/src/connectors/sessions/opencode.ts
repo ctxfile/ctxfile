@@ -23,7 +23,7 @@ export interface OpenCodeConnectorOptions {
   maxTokensPerSession?: number;
 }
 
-function defaultDataDir(env: NodeJS.ProcessEnv): string {
+export function defaultDataDir(env: NodeJS.ProcessEnv): string {
   const xdg = env["XDG_DATA_HOME"]?.trim();
   const base = xdg ? xdg : path.join(os.homedir(), ".local", "share");
   return path.join(base, "opencode");

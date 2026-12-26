@@ -28,7 +28,7 @@ export interface OpenClawConnectorOptions {
   maxTokensPerSession?: number;
 }
 
-function defaultStateDir(env: NodeJS.ProcessEnv): string {
+export function defaultStateDir(env: NodeJS.ProcessEnv): string {
   const explicit = env["OPENCLAW_STATE_DIR"]?.trim();
   if (explicit) return explicit;
   const home = env["OPENCLAW_HOME"]?.trim() || os.homedir();

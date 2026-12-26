@@ -31,7 +31,7 @@ export function encodeCursorProjectPath(root: string): string {
     .replace(/[/\\]/g, "-");
 }
 
-function defaultCursorUserDir(): string {
+export function defaultCursorUserDir(): string {
   switch (process.platform) {
     case "darwin":
       return path.join(os.homedir(), "Library", "Application Support", "Cursor", "User");

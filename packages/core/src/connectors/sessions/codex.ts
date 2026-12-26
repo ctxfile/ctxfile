@@ -25,7 +25,7 @@ export interface CodexConnectorOptions {
   maxTailBytes?: number;
 }
 
-function defaultCodexHome(env: NodeJS.ProcessEnv): string {
+export function defaultCodexHome(env: NodeJS.ProcessEnv): string {
   const fromEnv = env["CODEX_HOME"]?.trim();
   return fromEnv ? fromEnv : path.join(os.homedir(), ".codex");
 }

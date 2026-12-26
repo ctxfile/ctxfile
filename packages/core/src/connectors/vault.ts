@@ -7,6 +7,7 @@ import type { VaultNote } from "../engine/types.js";
 import { outsideVault, settingsAllowed } from "../permissions.js";
 import { isDeniedPath, redactContent } from "../redact.js";
 import { UserError } from "../user-error.js";
+import { isAiderHistory, toolChatsIn } from "./tool-chats.js";
 import type { Connector, SnapshotHints, SnapshotInput } from "./types.js";
 import { parseFrontmatterHead, tokenizeTitle, type NoteFrontmatter } from "./vault-frontmatter.js";
 import { extractWikilinks, WikilinkResolver } from "./wikilinks.js";
@@ -33,6 +34,7 @@ function collectCandidateFiles(vault: VaultSpec): { relPath: string; mtimeMs: nu
   const includeMatcher: Ignore | null = vault.include.length > 0 ? ignore().add(vault.include) : null;
   const excludeMatcher: Ignore | null = vault.exclude.length > 0 ? ignore().add(vault.exclude) : null;
   const results: { relPath: string; mtimeMs: number }[] = [];
+  const isChat = toolChatsIn(vault.path);
   const walk = (dirRel: string): void => {
     let entries;
     try {
@@ -43,7 +45,7 @@ function collectCandidateFiles(vault: VaultSpec): { relPath: string; mtimeMs: nu
     for (const entry of entries) {
       const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
       // Never follow symlinks: they could point outside the configured vault.
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || isChat(rel)) continue;
       if (entry.isDirectory()) {
         if (SKIPPED_DIRS.has(entry.name.toLowerCase())) continue;
         if (excludeMatcher?.ignores(`${rel}/`)) continue;
@@ -150,7 +152,9 @@ function selectNotes(vault: VaultSpec, input: SnapshotInput): { selected: Select
   for (const file of files) {
     let front: NoteFrontmatter;
     try {
-      front = parseFrontmatterHead(readHead(path.join(vault.path, file.relPath)));
+      const head = readHead(path.join(vault.path, file.relPath));
+      if (isAiderHistory(head)) continue;
+      front = parseFrontmatterHead(head);
     } catch {
       front = { title: null, tags: [], pinned: false };
     }

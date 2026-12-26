@@ -21,7 +21,7 @@ export interface HermesConnectorOptions {
   maxTokensPerSession?: number;
 }
 
-function defaultHermesHome(env: NodeJS.ProcessEnv): string {
+export function defaultHermesHome(env: NodeJS.ProcessEnv): string {
   const fromEnv = env["HERMES_HOME"]?.trim();
   if (fromEnv) return fromEnv;
   if (process.platform === "win32") {
