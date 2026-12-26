@@ -482,9 +482,20 @@ describe("two hubs", () => {
     const statuses = [];
     for (let i = 0; i < 40; i += 1) statuses.push((await send({ gid: "g" })).status);
     expect(statuses.at(-1)).toBe(429);
+    const denials = () => home.ctx.db.auditRows(undefined, 1_000).filter((r) => r.action === "federation.redeem_denied");
+    expect(denials()).toHaveLength(30);
     // Partners share the address when the relay is behind a proxy; theirs still works.
     const partner = await openHub("org-partner");
     await saves(home, "a", "Launch", "Our plan.");
-    expect(await redeem(partner, await issue(home, partner, "Launch"))).toMatchObject({ imported: 2 });
+    const grant = await issue(home, partner, "Launch");
+    expect(await redeem(partner, grant)).toMatchObject({ imported: 2 });
+    // And whoever tries a grant that this hub did sign is always written down.
+    const stolen = await fetch(`${home.relay.publicUrl}/v1/federation/redeem`, {
+      method: "POST",
+      body: JSON.stringify({ grant_b64: grant, requester_org: "org-thief", redemption_sig_b64: "x" }),
+    });
+    expect(stolen.status).toBe(403);
+    expect(denials()).toHaveLength(31);
+    expect(denials()[0]).toMatchObject({ actor: "org:org-thief", vault_id: home.vault.vaultId });
   });
 });
