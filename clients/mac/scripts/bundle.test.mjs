@@ -3,12 +3,19 @@ import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { missingTools, strayModules, tools } from "./bundle.mjs";
+import { missingTools, packagesToAdd, strayModules, tools } from "./bundle.mjs";
 
 test("misses the tools that needed a license in the core published before", () => {
   const old = ["get_context", "save_session", "continue_thread", "list_threads", "ingest_memory", "ingest_context", "list_tasks", "post_task", "update_task"];
   assert.deepEqual(missingTools(old), ["remember", "recall", "forget", "consult", "distill_playbook", "list_playbooks", "get_playbook", "rm_playbook", "transcribe_voice"]);
   assert.deepEqual(missingTools([...tools, "something_new"]), []);
+});
+
+test("takes a core that needs fewer packages than the app brings, but none that needs another one or another version", () => {
+  const brought = { zod: "^4.0.0", ignore: "^7.0.0" };
+  assert.deepEqual(packagesToAdd(brought, brought), []);
+  assert.deepEqual(packagesToAdd({ zod: "^4.0.0" }, brought), []);
+  assert.deepEqual(packagesToAdd({ zod: "^5.0.0", ignore: "^7.0.0", ws: "^8.0.0" }, brought), ["zod", "ws"]);
 });
 
 // A real native module, so the system says where it was loaded from.

@@ -30,18 +30,19 @@ swift Icon.swift "$stage/Icon.iconset"
 iconutil --convert icns --output "$res/ctxfile.icns" "$stage/Icon.iconset"
 cp LICENSE bridge/agent.mjs bridge/dashboard.mjs defaults.json package.json package-lock.json "$res/"
 npm ci --omit=dev --prefix "$res" --prefer-offline --no-audit --no-fund
-# The lockfile only knows the published core. It gives way to the one chosen above, which needs the same packages.
+# The lockfile only knows the published core. It gives way to the one chosen above, which may need no other packages.
 if [[ -n "$core" ]]; then
     node --input-type=module - "$core" "$res" <<'JS'
 import { readFileSync, cpSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { deepStrictEqual, equal } from "node:assert/strict";
+import { packagesToAdd } from "./scripts/bundle.mjs";
 const [, , source, resources] = process.argv;
 const target = join(resources, "node_modules/ctxfile");
 const manifest = root => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 equal(manifest(source).name, "ctxfile");
 equal(manifest(source).license, "Apache-2.0");
-deepStrictEqual(manifest(source).dependencies, manifest(target).dependencies);
+deepStrictEqual(packagesToAdd(manifest(source).dependencies, manifest(target).dependencies), []);
 renameSync(target, join(resources, "../../../../published-core"));
 for (const file of ["package.json", "LICENSE", "behaviors", "dist", "ui-dist", "manifest.json"]) {
     cpSync(join(source, file), join(target, file), {recursive:true, filter: path => !path.endsWith(".map")});

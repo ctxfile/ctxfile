@@ -10,6 +10,9 @@ export const tools = [
 ];
 export const missingTools = (names) => tools.filter((name) => !names.includes(name));
 
+/** The packages a core needs that the app doesn't bring, or brings in another version. Both are "dependencies" of a package.json. */
+export const packagesToAdd = (needed, brought) => Object.keys(needed).filter((name) => needed[name] !== brought[name]);
+
 /**
  * Loads modules the way the app in "folder" would, and returns the native files that came from anywhere else.
  * Those exist on this computer only. Loading the keychain module asks the system for nothing; only using a key does.
