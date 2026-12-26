@@ -125,6 +125,17 @@ interface ThreadRow {
   last_harness: string | null;
 }
 
+/** What the merge of a thread goes by. */
+interface ThreadClocks {
+  id: number;
+  status: string;
+  tags: string;
+  last_active: number;
+  deleted: number;
+  private: number;
+  private_at: number;
+}
+
 function parseList(json: string): string[] {
   try {
     const parsed: unknown = JSON.parse(json);
@@ -377,6 +388,12 @@ export class IngestStore {
         version INTEGER NOT NULL,
         kind TEXT
       );
+      CREATE TABLE IF NOT EXISTS sync_agreed (
+        root TEXT NOT NULL,
+        blob_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (root, blob_id)
+      );
     `);
     this.db.exec("PRAGMA user_version = 5;");
   }
@@ -515,7 +532,7 @@ export class IngestStore {
       .get(root, cleanTitle) as { id: number; title: string; deleted: number } | undefined;
     if (existing) {
       this.db
-        .prepare("UPDATE threads SET last_active = MAX(last_active, ?), deleted = 0 WHERE id = ?")
+        .prepare("UPDATE threads SET last_active = MAX(last_active + deleted, ?), deleted = 0 WHERE id = ?")
         .run(now, existing.id);
       // A resurrected thread counts as "created": it is reappearing.
       return { id: existing.id, title: existing.title, created: existing.deleted === 1 };
@@ -769,9 +786,10 @@ export class IngestStore {
   }
 
   // -------------------------------------------------------------------------
-  // Sync (M2): this store as a LocalBlobSource. Export serializes sessions and
-  // threads (tombstones included) with their own updated-at clocks as the LWW
-  // version; import applies anything strictly newer, verbatim, so two stores
+  // Sync (M2): this store as a LocalBlobSource. Export serializes every record
+  // (tombstones included) with its own updated-at clock as the version. Import
+  // takes a session if it is newer, verbatim, and merges threads: activity by
+  // activity, and what the user decided by when they decided it. Two stores
   // that sync through the same vault converge regardless of order.
   // -------------------------------------------------------------------------
 
@@ -848,27 +866,37 @@ export class IngestStore {
     return entries;
   }
 
-  /** Applies decrypted sync entries with per-record LWW; returns how many
-      changed local state. Content was redacted before it was first stored,
-      and blobs are AEAD-authenticated, so imports apply verbatim. */
+  /** Applies decrypted sync entries; returns how many changed local state.
+      Content was redacted before it was first stored, and blobs are
+      AEAD-authenticated, so imports apply verbatim. One write transaction, or
+      a decision made meanwhile in another process would be overwritten by
+      what was read before it. */
   importSyncEntries(root: string, entries: SyncEntry[]): number {
-    const payloads = entries
-      .map((entry) => parseSyncPayload(entry.payload))
-      .filter((p): p is SyncPayload => p !== null);
-    let applied = 0;
-    // Threads first: a session's ensureThread would otherwise create a bare
-    // thread whose last_active ties the real thread payload out of applying,
-    // silently dropping its status and tags.
-    for (const payload of payloads) {
-      if (payload.kind === "thread") applied += this.applyThreadPayload(root, payload);
-    }
-    for (const payload of payloads) {
-      if (payload.kind === "session") applied += this.applySessionPayload(root, payload);
-      else if (payload.kind === "memory") applied += this.memory.applySyncPayload(root, payload);
-      else if (payload.kind === "task") applied += this.tasks.applySyncPayload(root, payload);
-      else if (payload.kind === "task_freeze") applied += this.tasks.applyFreezePayload(root, payload);
-    }
-    return applied;
+    const incoming = entries.flatMap(({ payload, blobId, version }) => {
+      const parsed = parseSyncPayload(payload);
+      return parsed ? [{ payload: parsed, blobId, version }] : [];
+    });
+    return this.db
+      .transaction(() => {
+        let applied = 0;
+        // Threads first: a session's ensureThread would otherwise create a bare
+        // thread, and its activity would count before what the thread itself says.
+        for (const { payload } of incoming) {
+          if (payload.kind === "thread") applied += this.applyThreadPayload(root, payload);
+        }
+        for (const { payload } of incoming) {
+          if (payload.kind === "session") applied += this.applySessionPayload(root, payload);
+          else if (payload.kind === "memory") applied += this.memory.applySyncPayload(root, payload);
+          else if (payload.kind === "task") applied += this.tasks.applySyncPayload(root, payload);
+          else if (payload.kind === "task_freeze") applied += this.tasks.applyFreezePayload(root, payload);
+        }
+        const agree = this.db.prepare("INSERT OR REPLACE INTO sync_agreed (root, blob_id, version) VALUES (?, ?, ?)");
+        for (const { payload, blobId, version } of incoming) {
+          if (blobId !== undefined && isMerged(payload)) agree.run(root, blobId, version);
+        }
+        return applied;
+      })
+      .immediate();
   }
 
   /** This store, adapted to the SyncClient contract for one root. */
@@ -883,9 +911,19 @@ export class IngestStore {
       skipped: async () => this.skippedBlobs(),
       recordSkipped: async (entries) => this.recordSkippedBlobs(entries),
       takeConflicts: () => this.tasks.takeConflicts(),
+      agreed: async () => {
+        const rows = this.db.prepare("SELECT blob_id, version FROM sync_agreed WHERE root = ?").all(root) as { blob_id: string; version: number }[];
+        return new Map(rows.map((row) => [row.blob_id, row.version]));
+      },
       markSynced: async (entries) => {
-        for (const entry of entries) {
-          if (entry.naturalId.startsWith("task:")) this.tasks.markSynced(root, entry.naturalId.slice("task:".length), entry.version);
+        // Another process may have gone further by now, so this only moves forward.
+        const agree = this.db.prepare(
+          `INSERT INTO sync_agreed (root, blob_id, version) VALUES (?, ?, ?)
+           ON CONFLICT (root, blob_id) DO UPDATE SET version = MAX(version, excluded.version)`
+        );
+        for (const { naturalId, version, blobId } of entries) {
+          if (naturalId.startsWith("task:")) this.tasks.markSynced(root, naturalId.slice("task:".length), version);
+          else if (blobId !== undefined) agree.run(root, blobId, version);
         }
       },
     };
@@ -920,32 +958,38 @@ export class IngestStore {
 
   /** The thread goes by its latest activity, the private mark by when it was
       last set. Otherwise a device that went on in the thread without knowing
-      about the mark would make it public again everywhere. */
+      about the mark would make it public again everywhere. Whatever the vault's
+      record lacks or has older goes out again: the thread's clock then moves
+      past that record, even if nobody was active in the thread. */
   private applyThreadPayload(root: string, payload: ThreadSyncPayload): number {
     const existing = this.db
-      .prepare(`SELECT id, last_active, private, private_at FROM threads ${BY_TITLE}`)
-      .get(root, payload.title) as { id: number; last_active: number; private: number; private_at: number } | undefined;
-    const isPrivate = payload.private ? 1 : 0;
-    const at = markedAt(payload);
+      .prepare(`SELECT id, status, tags, last_active, deleted, private, private_at FROM threads ${BY_TITLE}`)
+      .get(root, payload.title) as ThreadClocks | undefined;
+    const theirs = { private: payload.private ? 1 : 0, private_at: markedAt(payload) };
+    const own = existing ? { private: existing.private, private_at: markedAt(existing) } : { private: 0, private_at: 0 };
+    // An older build says only that a thread is private, not since when. That
+    // tells us nothing new about one that is private here as well.
+    const undated = !(payload.private_at ?? 0);
+    const later = theirs.private_at > own.private_at && !(undated && own.private === 1);
+    // Set at the very same time, private wins.
+    const adopts = later || (theirs.private_at === own.private_at && theirs.private > own.private);
+    const mark = adopts ? theirs : own;
+    const outdated = mark.private !== theirs.private || mark.private_at !== (payload.private_at ?? 0);
+    const lastActive = Math.max(existing?.last_active ?? 0, payload.last_active + (outdated ? 1 : 0));
+    const record = { status: payload.status, tags: JSON.stringify(payload.tags), deleted: payload.deleted ? 1 : 0 };
     if (!existing) {
       this.db
         .prepare("INSERT INTO threads (root, title, status, tags, created_at, last_active, deleted, private, private_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(root, payload.title, payload.status, JSON.stringify(payload.tags), payload.created_at, payload.last_active, payload.deleted ? 1 : 0, isPrivate, at);
+        .run(root, payload.title, record.status, record.tags, payload.created_at, lastActive, record.deleted, mark.private, mark.private_at);
       return 1;
     }
-    const own = markedAt(existing);
-    // Set at the very same time, private wins.
-    const adopts = at > own || (at === own && isPrivate > existing.private);
-    const newer = payload.last_active > existing.last_active;
-    if (adopts) this.db.prepare("UPDATE threads SET private = ?, private_at = ? WHERE id = ?").run(isPrivate, at, existing.id);
-    if (newer) {
-      // One tick past a record with an outdated mark, so this one replaces it on the relay.
-      const lastActive = payload.last_active + (!adopts && isPrivate !== existing.private ? 1 : 0);
-      this.db
-        .prepare("UPDATE threads SET status = ?, tags = ?, last_active = ?, deleted = ? WHERE id = ?")
-        .run(payload.status, JSON.stringify(payload.tags), lastActive, payload.deleted ? 1 : 0, existing.id);
-    }
-    return adopts || newer ? 1 : 0;
+    // Where both were active at the very same time, the vault decides.
+    const kept = payload.last_active >= existing.last_active ? record : existing;
+    this.db
+      .prepare("UPDATE threads SET status = ?, tags = ?, deleted = ?, last_active = ?, private = ?, private_at = ? WHERE id = ?")
+      .run(kept.status, kept.tags, kept.deleted, lastActive, mark.private, mark.private_at, existing.id);
+    const same = kept.status === existing.status && kept.tags === existing.tags && kept.deleted === existing.deleted;
+    return adopts || payload.last_active > existing.last_active || !same ? 1 : 0;
   }
 
   private applySessionPayload(root: string, payload: SessionSyncPayload): number {
@@ -1061,6 +1105,11 @@ function markedAt(thread: { private?: boolean | number; private_at?: number; las
   const at = thread.private_at;
   if (typeof at === "number" && Number.isFinite(at) && at > 0) return at;
   return thread.private ? thread.last_active : 0;
+}
+
+/** Records that are merged field by field, so each version of them counts. */
+function isMerged({ kind }: SyncPayload): boolean {
+  return kind === "thread" || kind === "task_freeze";
 }
 
 function parseHistory(json: string): { summary: string; updatedAt: string }[] {

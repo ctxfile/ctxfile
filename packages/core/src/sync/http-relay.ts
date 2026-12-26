@@ -78,7 +78,7 @@ export class HttpRelayStore implements RelayStore {
     if (options.ifVersion !== undefined && response.headers.get("x-ctxfile-cas") !== "1" && !this.warnedNoCas) {
       this.warnedNoCas = true;
       console.error(
-        "ctxfile sync: this relay ignores compare-and-set (upgrade it to @ctxfile/relay 0.5.0+); task claims across devices fall back to last-write-wins"
+        "ctxfile sync: this relay ignores compare-and-set (upgrade it to @ctxfile/relay 0.5.0+); changes made on two devices at the same time can replace each other"
       );
     }
     const body = (await response.json().catch(() => ({}))) as { stored?: boolean };

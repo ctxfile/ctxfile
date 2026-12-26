@@ -1,0 +1,285 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ingestInputSchema } from "../src/ingest.js";
+import { IngestStore } from "../src/storage/ingest-store.js";
+import { SyncClient } from "../src/sync/client.js";
+import { decryptBlob, deriveBlobId, encryptBlob } from "../src/sync/crypto.js";
+import { TestRelay } from "./support/relay.js";
+
+// What the user decided (private or not, frozen or not) has to reach every
+// computer in the vault, in whatever order the computers sync and wherever a
+// sync is cut off.
+
+const root = "/projects/shop";
+let dir: string;
+let key: Uint8Array;
+let relay: TestRelay;
+let opened: IngestStore[];
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(os.tmpdir(), "cb-decisions-"));
+  key = new Uint8Array(randomBytes(32));
+  relay = new TestRelay();
+  opened = [];
+});
+
+afterEach(() => {
+  for (const store of opened) store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function computer(name: string) {
+  const store = new IngestStore(path.join(dir, `${name}.db`));
+  opened.push(store);
+  const client = new SyncClient(store.syncSource(root), relay, key);
+  const thread = (title: string) => {
+    const found = store.listThreads(root).find((t) => t.title === title);
+    if (!found) throw new Error(`${name} has no thread ${title}`);
+    return found;
+  };
+  return {
+    store,
+    client,
+    sync: () => client.sync(),
+    save: (title: string, id: string, at: number) =>
+      store.ingest(
+        root,
+        ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude" }, session: { session_id: id, summary: `About ${id}`, thread: title } }),
+        at,
+        "save_session"
+      ),
+    mark: (title: string, isPrivate: boolean, at: number) => expect(store.setThreadPrivate(root, thread(title).id, isPrivate, at)).toBe(true),
+    isPrivate: (title: string) => thread(title).private,
+    active: (title: string) => Date.parse(thread(title).lastActiveAt),
+    sessions: () => store.list(root).map(({ sessionId }) => sessionId).sort(),
+  };
+}
+
+type Computer = ReturnType<typeof computer>;
+
+async function rounds(computers: Computer[], count = 2): Promise<void> {
+  for (let i = 0; i < count; i += 1) for (const { sync } of computers) await sync();
+}
+
+/** Nothing is left to send or fetch, for anybody. */
+async function settled(computers: Computer[]): Promise<void> {
+  for (const { sync } of computers) expect(await sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+}
+
+async function onRelay(naturalId: string): Promise<Record<string, unknown> | null> {
+  const id = await deriveBlobId(key, naturalId);
+  const blob = relay.blobs.get(id);
+  return blob ? (JSON.parse(new TextDecoder().decode(await decryptBlob(key, blob.data, id))) as Record<string, unknown>) : null;
+}
+
+/** What a computer with an older ctxfile leaves on the relay. */
+async function olderBuildWrites(naturalId: string, version: number, payload: Record<string, unknown>): Promise<void> {
+  const id = await deriveBlobId(key, naturalId);
+  await relay.put(id, { id, version, deleted: payload.deleted === true }, await encryptBlob(key, new TextEncoder().encode(JSON.stringify(payload)), id));
+}
+
+describe("the private mark of a thread", () => {
+  async function sharedBy(...names: string[]): Promise<Computer[]> {
+    const computers = names.map(computer);
+    computers[0]?.save("Plan", "first", 1_000);
+    await rounds(computers);
+    return computers;
+  }
+
+  it("follows the newest decision, whatever the activity in the thread", async () => {
+    const [a, b, c] = (await sharedBy("a", "b", "c")) as [Computer, Computer, Computer];
+    c.mark("Plan", true, 1_500);
+    await rounds([c, a, b]);
+    a.mark("Plan", false, 1_700);
+    a.mark("Plan", true, 3_000);
+    b.mark("Plan", false, 2_000);
+    c.store.ensureThread(root, "Plan", 4_000);
+    await c.sync();
+    await rounds([a, b, c], 1);
+    expect([a, b, c].map(({ isPrivate }) => isPrivate("Plan"))).toEqual([true, true, true]);
+    expect(await onRelay("thread:plan")).toMatchObject({ private: true, private_at: 3_000 });
+    await settled([a, b, c]);
+  });
+
+  it("arrives later when the upload was cut off before it", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    a.mark("Plan", true, 2_000);
+    a.save("Plan", "second", 3_000);
+    // One more record gets through, then the connection is gone.
+    relay.beforePut = (_id, stored) => {
+      if (stored >= 3) throw new Error("connection lost");
+    };
+    await expect(a.sync()).rejects.toThrow("connection lost");
+    relay.beforePut = () => undefined;
+    await b.sync();
+    await rounds([a, b]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    await settled([a, b]);
+  });
+
+  it("is not missed when an entry of an older build came without its thread", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    const session = await onRelay("session:claude:first");
+    a.mark("Plan", true, 3_000);
+    // Older builds send the entries first, and the thread when all else is done.
+    await olderBuildWrites("session:claude:second", 3_000, { ...session, session_id: "second", updated_at: 3_000 });
+    await b.sync();
+    expect(b.active("Plan")).toBe(3_000);
+    await rounds([a, b]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+  });
+
+  it("wins when both decided or went on in the very same millisecond", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    a.mark("Plan", true, 5_000);
+    b.save("Plan", "second", 5_000);
+    await rounds([b, a]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    a.mark("Plan", false, 6_000);
+    await rounds([a, b]);
+    a.mark("Plan", true, 7_000);
+    b.mark("Plan", false, 7_000);
+    await rounds([b, a]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    await settled([a, b]);
+  });
+
+  it("is not overwritten by a computer that read the relay before it arrived", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    a.mark("Plan", true, 2_000);
+    b.save("Plan", "second", 3_000);
+    let done = false;
+    relay.beforePut = async () => {
+      if (done) return;
+      done = true;
+      await a.sync();
+    };
+    await b.sync();
+    expect(b.isPrivate("Plan")).toBe(true);
+    expect(await onRelay("thread:plan")).toMatchObject({ private: true, private_at: 2_000 });
+    await rounds([a, b]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    await settled([a, b]);
+  });
+
+  it("is not undone by an older build that knows nothing of its time", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    a.mark("Plan", true, 2_000);
+    await rounds([a, b]);
+    const { private_at: _, ...old } = (await onRelay("thread:plan")) as Record<string, unknown>;
+    await olderBuildWrites("thread:plan", 9_000, { ...old, private: false, last_active: 9_000 });
+    await rounds([b, a]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    // The older build takes the mark from here, as this is newer than its own.
+    const back = await onRelay("thread:plan");
+    expect(back).toMatchObject({ private: true, private_at: 2_000 });
+    expect(back?.last_active).toBeGreaterThan(9_000);
+    await settled([a, b]);
+  });
+
+  it("can still be set by an older build, and lifted again here", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    const { private_at: _, ...old } = (await onRelay("thread:plan")) as Record<string, unknown>;
+    await olderBuildWrites("thread:plan", 2_000, { ...old, private: true, last_active: 2_000 });
+    await rounds([a, b]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+    b.mark("Plan", false, 3_000);
+    await rounds([b, a]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([false, false]);
+    await settled([a, b]);
+  });
+
+  it("doesn't get a newer time from an older build that merely went on in the thread", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    a.mark("Plan", true, 2_000);
+    await rounds([a, b]);
+    const { private_at: _, ...old } = (await onRelay("thread:plan")) as Record<string, unknown>;
+    await olderBuildWrites("thread:plan", 9_000, { ...old, last_active: 9_000 });
+    await a.sync();
+    b.mark("Plan", false, 5_000);
+    await rounds([b, a]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([false, false]);
+    await settled([a, b]);
+  });
+
+  it("settles computers that already disagreed before this version", async () => {
+    const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
+    // Left behind by the version before: the same clock, but not the same mark.
+    for (const [name, isPrivate] of [["a", 1], ["b", 0]] as const) {
+      const db = new Database(path.join(dir, `${name}.db`));
+      db.prepare("UPDATE threads SET private = ?, private_at = ?, last_active = 4000").run(isPrivate, isPrivate ? 4_000 : 0);
+      db.exec("DELETE FROM sync_agreed");
+      db.close();
+    }
+    await rounds([a, b]);
+    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
+  });
+
+  it("is not lost to a sync that read the thread just before the user set it", async () => {
+    const [a] = (await sharedBy("a", "b")) as [Computer, Computer];
+    const old = await onRelay("thread:plan");
+    const payload = new TextEncoder().encode(JSON.stringify({ ...old, private: false, private_at: 2_000, last_active: 2_000 }));
+    // Another process of the same computer sets the mark while the sync looks at the thread.
+    const other = new Database(path.join(dir, "a.db"), { timeout: 0 });
+    const mark = other.prepare("UPDATE threads SET private = 1, private_at = 3000, last_active = 3000");
+    let blocked = false;
+    const { db } = a.store as unknown as { db: Database.Database };
+    db.function("folded", { deterministic: true }, (text: unknown) => {
+      try {
+        mark.run();
+      } catch {
+        blocked = true;
+      }
+      return String(text).toLowerCase();
+    });
+    a.store.importSyncEntries(root, [{ naturalId: "", version: 2_000, deleted: false, payload }]);
+    if (blocked) mark.run();
+    other.close();
+    expect(a.isPrivate("Plan")).toBe(true);
+  });
+});
+
+describe("a freeze", () => {
+  it("wins over an unfreeze of the very same time, and nobody disagrees for long", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "first", 1_000);
+    await rounds([a, b]);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 1_500, via: "cli" });
+    await rounds([a, b]);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 2_000, via: "cli" });
+    b.store.tasks.freezeThread(root, "Plan", false, { now: 2_000, via: "cli" });
+    await rounds([a, b]);
+    expect([a, b].map(({ store }) => store.tasks.isFrozen(root, "Plan"))).toEqual([true, true]);
+    b.store.tasks.freezeThread(root, "Plan", false, { now: 3_000, via: "cli" });
+    await rounds([b, a]);
+    expect([a, b].map(({ store }) => store.tasks.isFrozen(root, "Plan"))).toEqual([false, false]);
+    await settled([a, b]);
+  });
+});
+
+describe("another vault", () => {
+  it("gets everything, whatever the vault before had", async () => {
+    const a = computer("a");
+    a.save("Plan", "first", 1_000);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 1_500, via: "cli" });
+    a.store.tasks.freezeThread(root, "Plan", false, { now: 1_600, via: "cli" });
+    const posted = a.store.tasks.post(
+      root,
+      { thread: "Plan", title: "Call them", instructions: "", input_artifacts: [], assignee: "any", capabilities: ["read:thread"] },
+      { kind: "agent", harness: "claude", door: "stdio", client: null, token: null },
+      { now: 2_000 }
+    );
+    expect(posted.ok).toBe(true);
+    await a.sync();
+    const all = relay.blobs.size;
+    relay = new TestRelay();
+    const next = new SyncClient(a.store.syncSource(root), relay, new Uint8Array(randomBytes(32)));
+    await next.sync();
+    expect(relay.blobs.size).toBe(all);
+    expect(await next.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+  });
+});

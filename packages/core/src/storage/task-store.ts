@@ -410,13 +410,16 @@ export class TaskStore {
         naturalId: `task-freeze:${row.title.toLowerCase()}`,
         version: Math.max(row.tasks_frozen_at, row.tasks_unfrozen_at),
         deleted: false,
+        merges: true,
         payload: textEncoder.encode(JSON.stringify(payload)),
       };
     });
   }
 
   /** Merges a freeze record: each clock takes the max, so neither device's
-      latest decision is lost. Returns 1 when local state changed. */
+      latest decision is lost. A freeze and an unfreeze of the very same time
+      leave the thread frozen, one tick later, so that every device says so.
+      Returns 1 when local state changed. */
   applyFreezePayload(root: string, payload: TaskFreezeSyncPayload): number {
     let row = this.db
       .prepare("SELECT id, tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND folded(title) = folded(?)")
@@ -425,8 +428,9 @@ export class TaskStore {
       const created = this.ensureThread(root, payload.thread, Math.max(payload.frozen_at, payload.unfrozen_at));
       row = { id: created.id, tasks_frozen_at: 0, tasks_unfrozen_at: 0 };
     }
-    const frozenAt = Math.max(row.tasks_frozen_at, payload.frozen_at);
     const unfrozenAt = Math.max(row.tasks_unfrozen_at, payload.unfrozen_at);
+    let frozenAt = Math.max(row.tasks_frozen_at, payload.frozen_at);
+    if (frozenAt === unfrozenAt && frozenAt > 0) frozenAt += 1;
     if (frozenAt === row.tasks_frozen_at && unfrozenAt === row.tasks_unfrozen_at) return 0;
     this.db
       .prepare("UPDATE threads SET tasks_frozen_at = ?, tasks_unfrozen_at = ?, tasks_frozen = ? WHERE id = ?")
