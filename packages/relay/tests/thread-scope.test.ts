@@ -9,6 +9,8 @@ import {
   encryptBlob,
   ingestInputSchema,
   IngestStore,
+  MEMORY_SCHEMA_VERSION,
+  memoryInputSchema,
   openVaultSync,
   type SessionSyncPayload,
   type SyncPayload,
@@ -17,7 +19,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadRelayConfig } from "../src/config.js";
 import { createRelayContext, startRelay, type RelayContext, type RunningRelay } from "../src/http.js";
-import { loadVaultPayloads, unwrapDataKey, writeSession, type WriteSessionInput } from "../src/vault-view.js";
+import { loadVaultPayloads, unwrapDataKey, writeMemories, writeSession, type WriteSessionInput } from "../src/vault-view.js";
 
 /**
  * A save names its session by an id the caller picks. These tests hold the
@@ -352,38 +354,77 @@ const digest: WriteSessionInput = {
   artifacts: [],
 };
 
+/** Lets a device's push land right after the relay has read a record it is about to write. */
+function landsAfterReading(blobId: string, push: () => void): void {
+  const getBlob = ctx.db.getBlob.bind(ctx.db);
+  ctx.db.getBlob = (vaultId, id) => {
+    const found = getBlob(vaultId, id);
+    if (id === blobId) {
+      ctx.db.getBlob = getBlob;
+      push();
+    }
+    return found;
+  };
+}
+
+/** What a device's push does with a record, ready to run at once. */
+async function pushOf(naturalId: string, version: number, payload: SyncPayload & { deleted?: boolean }): Promise<{ id: string; push: () => void }> {
+  const id = await deriveBlobId(dataKey(), naturalId);
+  const data = await encryptBlob(dataKey(), new TextEncoder().encode(JSON.stringify(payload)), id);
+  return { id, push: () => void ctx.db.putBlob(vault.vaultId, id, { id, version, deleted: payload.deleted === true }, data) };
+}
+
 describe("a save that meets a device's push", () => {
-  /** A session of thread Acquisition, called race-1, ready to be stored the way a device's push does. */
-  async function pushOf(version: number): Promise<() => void> {
-    const id = await deriveBlobId(dataKey(), "session:cursor:race-1");
-    const payload: SessionSyncPayload = {
+  /** A session of thread Acquisition, called race-1. */
+  const race = (version: number) =>
+    pushOf("session:cursor:race-1", version, {
       kind: "session", harness: "cursor", harness_version: null, session_id: "race-1", door: "save_session", started_at: null, ended_at: null,
       summary: "The secret plan.", key_decisions: [], files_touched: [], open_items: [], thread_title: "Acquisition", continues_from: null,
       handoff: false, state: null, gotchas: [], artifacts: [], suggested_first_prompt: null, transcript: SECRET, trigger: "manual",
       ingested_at: version, updated_at: version, revision: 1, deleted: false,
-    };
-    const data = await encryptBlob(dataKey(), new TextEncoder().encode(JSON.stringify(payload)), id);
-    return () => void ctx.db.putBlob(vault.vaultId, id, { id, version, deleted: false }, data);
-  }
+    });
 
   it("does not replace what arrived while it was being prepared", async () => {
-    // The push lands right after the save has looked whether the id is free.
-    const push = await pushOf(Date.now() - 1_000);
-    const getBlob = ctx.db.getBlob.bind(ctx.db);
-    ctx.db.getBlob = (vaultId, id) => {
-      const found = getBlob(vaultId, id);
-      ctx.db.getBlob = getBlob;
-      push();
-      return found;
-    };
+    const { id, push } = await race(Date.now() - 1_000);
+    landsAfterReading(id, push);
     const saved = await writeSession(ctx.db, ctx.keyring, row(), digest);
 
     expect(await sessionNamed("race-1")).toMatchObject({ thread_title: "Acquisition", summary: "The secret plan." });
     expect(await sessionNamed(saved.sessionId)).toMatchObject({ thread_title: "Website", summary: "From the relay.", transcript: null });
   });
 
+  it("keeps the private mark that the thread got meanwhile", async () => {
+    await writeSession(ctx.db, ctx.keyring, row(), { ...digest, session_id: "first" });
+    const at = Date.now() - 1;
+    const { id, push } = await pushOf("thread:website", at + 1, {
+      kind: "thread", title: "Website", status: "active", tags: ["web"], created_at: 1, last_active: at + 1, deleted: false, private: true, private_at: at,
+    });
+    landsAfterReading(id, push);
+    await writeSession(ctx.db, ctx.keyring, row(), { ...digest, session_id: "second" }, at + 60_000);
+
+    expect((await stored()).find((p) => p.kind === "thread")).toMatchObject({ private: true, private_at: at, tags: ["web"], last_active: at + 60_000 });
+  });
+
+  it("does not bring back a memory that was rejected meanwhile", async () => {
+    const fact = memoryInputSchema.parse({
+      ctxfile_memory_schema: MEMORY_SCHEMA_VERSION,
+      source: { harness: "cursor" },
+      scope: "project",
+      complete: true,
+      entries: [{ category: "fact", text: "The budget is 40k" }],
+    });
+    await writeMemories(ctx.db, ctx.keyring, row(), fact);
+    const known = (await stored()).find((p) => p.kind === "memory")!;
+    const { id, push } = await pushOf(`memory:project:${known.memory_id}`, known.updated_at + 1, { ...known, updated_at: known.updated_at + 1, deleted: true });
+    landsAfterReading(id, push);
+    const result = await writeMemories(ctx.db, ctx.keyring, row(), fact, Date.now() + 60_000);
+
+    expect(result).toMatchObject({ merged: 0, skippedRejected: 1 });
+    expect((await stored()).find((p) => p.kind === "memory")).toMatchObject({ deleted: true });
+  });
+
   it("is not lost when that device's clock is ahead", async () => {
-    (await pushOf(Date.now() + 3_600_000))();
+    (await race(Date.now() + 3_600_000)).push();
     const saved = await writeSession(ctx.db, ctx.keyring, row(), { ...digest, thread_title: "Acquisition", summary: "The plan, signed." });
     expect(saved.revision).toBe(2);
     expect(await sessionNamed("race-1")).toMatchObject({ summary: "The plan, signed." });

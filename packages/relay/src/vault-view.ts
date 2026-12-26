@@ -161,7 +161,7 @@ export function writeSession(
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
       const written = await tryWriteSession(open, input, now);
       if (!written) continue;
-      if (written.threadTitle) await upsertThreadBlob(db, open.dataKey, vault, written.threadTitle, now);
+      if (written.threadTitle) await upsertThreadBlob(open, written.threadTitle, now);
       return written;
     }
     throw new Error("the session kept changing on another device; nothing was saved, try again");
@@ -284,68 +284,92 @@ async function tryWriteSession(open: OpenVault, input: WriteSessionInput, now: n
   return result === "stored" ? { sessionId, revision: payload.revision, threadTitle, idTakenBy } : null;
 }
 
-async function upsertThreadBlob(db: RelayDb, dataKey: Uint8Array, vault: VaultRow, title: string, now: number): Promise<void> {
-  const naturalId = `thread:${title.toLowerCase()}`;
-  const blobId = await deriveBlobId(dataKey, naturalId);
-  let payload: ThreadSyncPayload = {
-    kind: "thread",
-    title,
-    status: "active",
-    tags: [],
-    created_at: now,
-    last_active: now,
-    deleted: false,
-  };
-  const existing = db.getBlob(vault.id, blobId);
-  if (existing) {
-    try {
-      const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-      if (prior?.kind === "thread") {
-        payload = { ...prior, last_active: Math.max(prior.last_active, now), deleted: false };
+/** Creates a thread's record or notes that it was used. Should devices keep
+    changing it meanwhile, theirs stands: the thread is also known by its sessions. */
+async function upsertThreadBlob({ db, vault, dataKey }: OpenVault, title: string, now: number): Promise<void> {
+  const blobId = await deriveBlobId(dataKey, `thread:${title.toLowerCase()}`);
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    let payload: ThreadSyncPayload = {
+      kind: "thread",
+      title,
+      status: "active",
+      tags: [],
+      created_at: now,
+      last_active: now,
+      deleted: false,
+    };
+    const existing = db.getBlob(vault.id, blobId);
+    if (existing) {
+      try {
+        const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
+        if (prior?.kind === "thread") {
+          payload = { ...prior, last_active: Math.max(prior.last_active, now), deleted: false };
+        }
+      } catch {
+        /* unreadable prior blob: replace */
       }
-    } catch {
-      /* unreadable prior blob: replace */
     }
+    const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
+    const meta = { id: blobId, version: payload.last_active, deleted: false };
+    if (db.putBlobIf(vault.id, blobId, meta, data, existing?.meta.version ?? null) !== "conflict") return;
   }
-  const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-  db.putBlob(vault.id, blobId, { id: blobId, version: payload.last_active, deleted: false }, data);
 }
 
 /** The relay-side memory write path (chat surfaces importing through /mcp):
     same semantics as the local MemoryStore — merge duplicates, keep status,
     never resurrect a rejected (tombstoned) memory, stage instructions and
     identity as pending. Approval happens on the user's own device and syncs. */
-export async function writeMemories(
+export function writeMemories(
   db: RelayDb,
   keyring: KeyProvider,
   vault: VaultRow,
   input: MemoryInput,
   now = Date.now()
 ): Promise<MemoryImportResult> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  const result: MemoryImportResult = { created: 0, merged: 0, pending: 0, skippedRejected: 0 };
+  return withVaultLock(vault.id, async () => {
+    const open: OpenVault = { db, vault, dataKey: unwrapDataKey(keyring, vault) };
+    const result: MemoryImportResult = { created: 0, merged: 0, pending: 0, skippedRejected: 0 };
+    for (const entry of input.entries) {
+      let outcome: MemoryOutcome | null = null;
+      for (let attempt = 0; attempt < WRITE_ATTEMPTS && !outcome; attempt += 1) outcome = await tryWriteMemory(open, input, entry, now);
+      if (!outcome) throw new Error("the memory kept changing on another device; send this batch again");
+      if (outcome === "rejected") result.skippedRejected += 1;
+      else if (outcome === "merged") result.merged += 1;
+      else result.created += 1;
+      if (outcome === "pending") result.pending += 1;
+    }
+    return result;
+  });
+}
+
+/** "pending" is a new memory that waits for the user's approval. */
+type MemoryOutcome = "created" | "pending" | "merged" | "rejected";
+
+/** One attempt at one memory; null when a device changed it meanwhile. */
+async function tryWriteMemory(
+  { db, vault, dataKey }: OpenVault,
+  input: MemoryInput,
+  entry: MemoryInput["entries"][number],
+  now: number
+): Promise<MemoryOutcome | null> {
   const harness = input.source.harness;
-  for (const entry of input.entries) {
-    const text = redact(entry.text);
-    const id = memoryId(input.scope, entry.category, text);
-    const blobId = await deriveBlobId(dataKey, `memory:${input.scope}:${id}`);
-    let prior: MemorySyncPayload | null = null;
-    const existing = db.getBlob(vault.id, blobId);
-    if (existing) {
-      try {
-        const parsed = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-        if (parsed?.kind === "memory") prior = parsed;
-      } catch {
-        /* unreadable prior blob: replace it */
-      }
+  const text = redact(entry.text);
+  const id = memoryId(input.scope, entry.category, text);
+  const blobId = await deriveBlobId(dataKey, `memory:${input.scope}:${id}`);
+  let prior: MemorySyncPayload | null = null;
+  const existing = db.getBlob(vault.id, blobId);
+  if (existing) {
+    try {
+      const parsed = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
+      if (parsed?.kind === "memory") prior = parsed;
+    } catch {
+      /* unreadable prior blob: replace it */
     }
-    if (prior?.deleted) {
-      result.skippedRejected += 1;
-      continue;
-    }
-    let payload: MemorySyncPayload;
-    if (prior) {
-      payload = {
+  }
+  if (prior?.deleted) return "rejected";
+  const status = initialMemoryStatus(entry.category);
+  const payload: MemorySyncPayload = prior
+    ? {
         ...prior,
         verbatim: prior.verbatim || entry.verbatim,
         origin: prior.origin === "stored" || entry.origin === "stored" ? "stored" : "inferred",
@@ -353,11 +377,8 @@ export async function writeMemories(
         sources: prior.sources.includes(harness) ? prior.sources : [...prior.sources, harness],
         seen_count: prior.seen_count + 1,
         updated_at: Math.max(prior.updated_at + 1, now),
-      };
-      result.merged += 1;
-    } else {
-      const status = initialMemoryStatus(entry.category);
-      payload = {
+      }
+    : {
         kind: "memory",
         scope: input.scope,
         memory_id: id,
@@ -374,15 +395,12 @@ export async function writeMemories(
         updated_at: now,
         deleted: false,
       };
-      result.created += 1;
-      if (status === "pending") result.pending += 1;
-    }
-    const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-    db.putBlob(vault.id, blobId, { id: blobId, version: payload.updated_at, deleted: false }, data);
-  }
-  return result;
+  const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
+  const meta = { id: blobId, version: payload.updated_at, deleted: false };
+  if (db.putBlobIf(vault.id, blobId, meta, data, existing?.meta.version ?? null) === "conflict") return null;
+  if (prior) return "merged";
+  return status === "pending" ? "pending" : "created";
 }
-
 
 // ---------------------------------------------------------------------------
 // Tasks. Relay-side writes serialize per vault (one async queue per vault, so
@@ -452,6 +470,5 @@ export async function writeTask(
 
 /** Creates (or touches) the thread a relay-posted task belongs to. */
 export async function touchThread(db: RelayDb, keyring: KeyProvider, vault: VaultRow, title: string, now: number): Promise<void> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  await upsertThreadBlob(db, dataKey, vault, title, now);
+  await upsertThreadBlob({ db, vault, dataKey: unwrapDataKey(keyring, vault) }, title, now);
 }
