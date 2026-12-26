@@ -3,6 +3,7 @@ import type { MemoryMap } from "../lib/types";
 import { flatPainter } from "./flat";
 import { gpuPainter, openStudio } from "./gpu";
 import type { Painter } from "./look";
+import { onLoss } from "./loss";
 import { count, createPace, sharpness } from "./pace";
 import { advanceMap, choose, createMapStage, daylight, mapCamera, nameMap, orbit, pick, show, zoom, type MapStage } from "./stage";
 
@@ -43,11 +44,11 @@ interface Opening {
   /** False once the map was closed again. The canvas may already belong to a newer one by then. */
   wanted: () => boolean;
 }
-async function openPainter(canvas: HTMLCanvasElement, { plain, wanted }: Opening): Promise<{ painter?: Painter; lost?: Promise<unknown> }> {
+async function openPainter(canvas: HTMLCanvasElement, { plain, wanted }: Opening): Promise<{ painter?: Painter; device?: GPUDevice }> {
   const studio = plain ? undefined : await openStudio();
   if (!wanted()) return {};
   const painter = studio && gpuPainter(studio, canvas);
-  return painter ? { painter, lost: studio.device.lost } : { painter: await flatPainter(canvas) };
+  return painter ? { painter, device: studio.device } : { painter: await flatPainter(canvas) };
 }
 
 /** Memory in 3D. Drag to walk around it, scroll to come closer, click to choose. */
@@ -101,6 +102,7 @@ export function MapScene(props: MapSceneProps) {
     let closed = false;
     let request = 0;
     let painter: Painter | undefined;
+    let forget = () => {};
     let level = 0;
     let density = 1;
     const fit = () => {
@@ -139,7 +141,7 @@ export function MapScene(props: MapSceneProps) {
     const watcher = new ResizeObserver(fit);
     watcher.observe(room);
     fit();
-    void openPainter(view, { plain: losses > 2, wanted: () => !closed }).then(({ painter: opened, lost }) => {
+    void openPainter(view, { plain: losses > 2, wanted: () => !closed }).then(({ painter: opened, device }) => {
       if (closed) {
         opened?.close();
         return;
@@ -153,12 +155,11 @@ export function MapScene(props: MapSceneProps) {
       };
       fit();
       wake.current();
-      void lost?.then(() => {
-        if (!closed) setLosses((times) => times + 1);
-      });
+      if (device) forget = onLoss(device, () => setLosses((times) => times + 1));
     });
     return () => {
       closed = true;
+      forget();
       wake.current = () => {};
       cancelAnimationFrame(request);
       watcher.disconnect();

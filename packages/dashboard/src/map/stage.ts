@@ -136,9 +136,10 @@ export function choose(stage: MapStage, index?: number) {
   stage.wanted.pitch = clamp(stage.wanted.pitch, 0.2, 0.5);
 }
 
-/** Puts new memory on the map. What was there glides to its new place, and what is new grows out of whatever it belongs to. */
+/** Puts new memory on the map. What was there glides to its new place, and what is new grows out of whatever it belongs to.
+    It comes by itself while someone looks around, so the view stays as they left it. */
 export function show(stage: MapStage, next: MemoryMap) {
-  const old = new Map(stage.map.points.map((point, index) => [point.id, { at: stage.places[index], light: stage.lights[index] ?? 0 }]));
+  const old = new Map(stage.map.points.map((point, index) => [point.id, { at: stage.places[index], light: stage.lights[index] ?? 0, name: stage.names[index] }]));
   const kept = stage.chosen === undefined ? undefined : stage.map.points[stage.chosen]?.id;
   const { points } = next;
   stage.map = next;
@@ -158,7 +159,7 @@ export function show(stage: MapStage, next: MemoryMap) {
     return [at[0], at[1], at[2]];
   });
   stage.lights = points.map((point) => old.get(point.id)?.light ?? 0);
-  stage.names = points.map(() => ({ light: 0, side: 0 }));
+  stage.names = points.map((point) => old.get(point.id)?.name ?? { light: 0, side: 0 });
   const all = (match: (point: MapPoint) => boolean) => points.flatMap((point, index) => (match(point) ? [index] : []));
   stage.groups = {
     projects: all(({ kind }) => kind === "project"),
@@ -167,9 +168,12 @@ export function show(stage: MapStage, next: MemoryMap) {
     signs: all(small),
     marks: all(({ agent }) => !!agent),
   };
-  stage.hovered = stage.matches = stage.hidden = stage.chosen = undefined;
+  stage.hovered = stage.matches = stage.hidden = undefined;
   const again = kept === undefined ? -1 : points.findIndex(({ id }) => id === kept);
-  choose(stage, again < 0 ? undefined : again);
+  if (again >= 0) {
+    stage.chosen = again;
+    stage.related = family(stage, again);
+  } else if (kept !== undefined || !stage.started) choose(stage, undefined);
 }
 
 export function orbit(stage: MapStage, across: number, up: number) {
