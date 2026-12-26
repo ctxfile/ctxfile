@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { IngestStore } from "ctxfile";
 import { perform } from "../service.js";
@@ -62,6 +63,36 @@ it("skips private threads and never revives deleted events on retry", async () =
   } finally {
     store.close();
   }
+});
+
+it("goes on in a thread that an update of ctxfile merged with its twin, unless that one is private", async () => {
+  const store = <T>(work: (open: IngestStore) => T): T => {
+    const open = new IngestStore(join(cacheDir, "ingest.db"));
+    try {
+      return work(open);
+    } finally {
+      open.close();
+    }
+  };
+  await call({ action: "share", root, title: "Über", text: "From the twin" });
+  const { thread } = await exchange({ entries: [entry] });
+  // Older versions could keep two titles apart that differ only in the case of a letter.
+  const db = new Database(join(cacheDir, "ingest.db"));
+  db.prepare("UPDATE threads SET title = 'über' WHERE id = ?").run(thread!.id);
+  db.close();
+  const link = { id: thread!.id, title: "über" };
+  const next = { id: randomUUID(), speaker: "You", text: "And now green" };
+  const gone = await exchange({ thread: link, entries: [next] });
+  expect(gone.error).toBeUndefined();
+  // The app takes no other link than the one it asked with.
+  expect(gone.thread).toEqual(link);
+  expect(gone.events?.map((e) => e.text)).toEqual(expect.arrayContaining([entry.text, next.text]));
+  const event = gone.events?.find((e) => e.localID === next.id);
+  const left = await call({ action: "forgetTurn", root, thread: link, eventKey: event?.key, text: next.text });
+  expect(left.error).toBeUndefined();
+  expect(left.events?.map((e) => e.text)).not.toContain(next.text);
+  store((open) => open.listThreads(root).forEach(({ id }) => open.setThreadPrivate(root, id, true)));
+  expect((await exchange({ thread: link, entries: [next] })).error).toBe("sync");
 });
 
 it("keeps projectless conversations separate, redacts secrets and limits auto discovery to projects", async () => {

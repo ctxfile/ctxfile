@@ -193,13 +193,21 @@ function collect(rows: IngestedSession[]): NonNullable<UnifiedResult["events"]> 
   return events;
 }
 
+/** The thread behind the link that a conversation keeps. An update of ctxfile makes one thread of two whose titles
+    differ only in the case of a letter. The link stays as it is, and leads to that one. */
+function linkedThread(store: IngestStore, path: string, link: z.infer<typeof linkSchema>) {
+  const all = store.listThreads(path);
+  const own = all.find((t) => t.id === link.id && t.title === link.title);
+  if (own || !("mergedThread" in store) || typeof store.mergedThread !== "function") return own;
+  const id = z.number().nullable().parse(store.mergedThread(path, link.id, link.title));
+  return all.find((t) => t.id === id);
+}
+
 function exchange(store: IngestStore, path: string, input: Exchange): UnifiedResult {
   const title = "ctxfile-" + input.threadID;
   const all = store.listThreads(path);
   const linked = input.thread;
-  let found = linked
-    ? all.find((t) => t.id === linked.id && t.title === linked.title)
-    : all.find((t) => t.title.toLowerCase() === title);
+  let found = linked ? linkedThread(store, path, linked) : all.find((t) => t.title.toLowerCase() === title);
   if ((linked && !found) || found?.private) throw new Error("Unavailable thread");
   if (!found && input.discover && input.root) {
     found = all.find((t) => !t.private && t.sessionCount > 0 && clean(t.title) === t.title);
@@ -209,13 +217,16 @@ function exchange(store: IngestStore, path: string, input: Exchange): UnifiedRes
   publish(store, path, found?.title ?? title, input.entries);
   const thread = found ?? store.listThreads(path).find((t) => t.title === title);
   if (!thread || store.threadIsPrivate(path, thread.title)) throw new Error("Missing thread");
-  return { thread: { id: thread.id, title: thread.title }, events: collect(store.threadSessions(path, thread.id)) };
+  return {
+    thread: linked ?? { id: thread.id, title: thread.title },
+    events: collect(store.threadSessions(path, thread.id)),
+  };
 }
 
 type ForgetTurn = z.infer<(typeof unifiedRequests)[2]>;
 
 function forgetTurn(store: IngestStore, path: string, input: ForgetTurn): UnifiedResult {
-  const thread = store.listThreads(path).find((t) => t.id === input.thread.id && t.title === input.thread.title);
+  const thread = linkedThread(store, path, input.thread);
   if (!thread || thread.private) throw new Error("Unavailable thread");
   const rows = store.threadSessions(path, thread.id);
   const event = collect(rows).find((e) => e.key === input.eventKey && e.text === input.text);
