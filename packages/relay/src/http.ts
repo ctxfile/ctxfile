@@ -241,6 +241,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         kdf?: { ops_limit?: number; mem_limit?: number };
         wrapped_passphrase_b64?: string;
         wrapped_recovery_b64?: string;
+        request_id?: unknown;
       };
       if (
         !body.name ||
@@ -261,7 +262,9 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         wrapped_passphrase_b64: body.wrapped_passphrase_b64,
         wrapped_recovery_b64: body.wrapped_recovery_b64,
       };
-      const created = config.registration === "open" ? db.createVault(input) : db.createInvitedVault(invite, input);
+      // Short words could be guessed, so they count as none.
+      const requestId = typeof body.request_id === "string" && /^[\w-]{32,128}$/.test(body.request_id) ? body.request_id : undefined;
+      const created = config.registration === "open" ? db.createVault(input) : db.createInvitedVault(invite, input, requestId);
       if (!created) return refuse();
       const { vault, token } = created;
       db.audit({ vaultId: vault.id, actor: config.registration === "open" ? "registration" : "invite", action: "vault.create", detail: { mode: vault.mode } });

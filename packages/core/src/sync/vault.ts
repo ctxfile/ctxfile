@@ -84,13 +84,79 @@ export function saveVaultConfig(config: VaultConfig, configPath = DEFAULT_VAULT_
   mkdirSync(path.dirname(configPath), { recursive: true });
   // The token opens the vault: nobody else may read it, not even before the
   // file is in place. A link stays, and what it points to is replaced.
-  const target = existsSync(configPath) ? realpathSync(configPath) : configPath;
+  writePrivately(existsSync(configPath) ? realpathSync(configPath) : configPath, config);
+}
+
+function writePrivately(target: string, content: object): void {
   const draft = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    writeFileSync(draft, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    writeFileSync(draft, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     renameSync(draft, target);
   } finally {
     rmSync(draft, { force: true });
+  }
+}
+
+/** What is kept of a vault that is not finished: the word by which the relay
+    knows that the next run is the same one, so that a broken connection does not
+    cost the invite. It holds no key, token or invite. */
+interface PendingVault {
+  requestId: string;
+  relayUrl: string;
+  /** The run that is at work, if one is. */
+  pid?: number;
+  since?: number;
+}
+
+/** After this long a run is over, whatever program has its number by then. */
+const LONGEST_RUN_MS = 10 * 60_000;
+
+function readPending(file: string): PendingVault | null {
+  try {
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Partial<PendingVault> | null;
+    const { requestId, relayUrl, pid, since } = kept ?? {};
+    return typeof requestId === "string" && typeof relayUrl === "string" ? { requestId, relayUrl, pid, since } : null;
+  } catch {
+    return null; // Missing or damaged: this run is the first.
+  }
+}
+
+function isAtWork({ pid, since }: PendingVault): boolean {
+  if (typeof pid !== "number" || typeof since !== "number" || Math.abs(Date.now() - since) > LONGEST_RUN_MS) return false;
+  try {
+    process.kill(pid, 0); // Signal 0 only asks whether it is there.
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Does the work of one run, under the same word as the run before when that one did not get to its end. */
+async function asOneRequest<T>(configPath: string, relayUrl: string, work: (requestId: string) => Promise<T>): Promise<T> {
+  const file = `${configPath}.pending`;
+  const before = readPending(file);
+  if (before && isAtWork(before)) throw new Error("another 'ctxfile vault create' is running; wait until it is done");
+  const requestId = before?.relayUrl === relayUrl ? before.requestId : randomBytes(24).toString("hex");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writePrivately(file, { requestId, relayUrl, pid: process.pid, since: Date.now() } satisfies PendingVault);
+  let done = false;
+  try {
+    const result = await work(requestId);
+    done = true;
+    return result;
+  } finally {
+    if (done) rmSync(file, { force: true });
+    else writePrivately(file, { requestId, relayUrl } satisfies PendingVault);
+  }
+}
+
+/** Waits for the relay. That the connection failed is said in words a person can act on. */
+async function reach<T>(relayUrl: string, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`the relay at ${relayUrl} could not be reached, or the connection broke; check the address and run the same command again`, { cause: error });
   }
 }
 
@@ -102,7 +168,7 @@ async function relayRequest(
 ): Promise<Response> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (init.token) headers.authorization = `Bearer ${init.token}`;
-  const response = await fetchImpl(`${relayUrl.replace(/\/+$/, "")}${route}`, { ...init, headers });
+  const response = await reach(relayUrl, fetchImpl(`${relayUrl.replace(/\/+$/, "")}${route}`, { ...init, headers }));
   if (!response.ok) throw await refusalOf(response, route);
   return response;
 }
@@ -119,8 +185,15 @@ export interface CreateVaultOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** Creates a vault. With an invite, a run that broke off is finished by the
+    next one: the relay then puts a new vault in place of the one nobody used. */
 export async function createVault(options: CreateVaultOptions): Promise<{ config: VaultConfig; recoveryCode: string }> {
   assertPassphraseStrength(options.passphrase);
+  if (!options.invite) return requestVault(options);
+  return asOneRequest(options.configPath ?? DEFAULT_VAULT_CONFIG_PATH, options.relayUrl, (requestId) => requestVault(options, requestId));
+}
+
+async function requestVault(options: CreateVaultOptions, requestId?: string): Promise<{ config: VaultConfig; recoveryCode: string }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const salt = await generateSalt();
   // Buffer is a Uint8Array; copy into a plain one for libsodium friendliness.
@@ -141,9 +214,10 @@ export async function createVault(options: CreateVaultOptions): Promise<{ config
       kdf: options.kdf ? { ops_limit: options.kdf.opsLimit, mem_limit: options.kdf.memLimit } : undefined,
       wrapped_passphrase_b64: await toBase64(wrappedPassphrase),
       wrapped_recovery_b64: await toBase64(wrappedRecovery),
+      request_id: requestId,
     }),
   });
-  const created = (await createResponse.json()) as { vault_id: string; token: string };
+  const created = await reach(options.relayUrl, createResponse.json() as Promise<{ vault_id: string; token: string }>);
 
   if (options.mode === "standard") {
     // The one moment the data key transits (over TLS in production): the
@@ -255,7 +329,7 @@ export async function recoverVault(options: RecoverVaultOptions): Promise<{ conf
 
 export async function fetchVaultMeta(fetchImpl: typeof fetch, relayUrl: string, token: string): Promise<VaultMeta> {
   const response = await relayRequest(fetchImpl, relayUrl, "/v1/vaults/me", { token });
-  return (await response.json()) as VaultMeta;
+  return reach(relayUrl, response.json() as Promise<VaultMeta>);
 }
 
 async function unlockWithMeta(meta: VaultMeta, passphrase: string): Promise<Uint8Array> {

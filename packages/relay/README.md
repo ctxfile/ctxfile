@@ -46,7 +46,7 @@ fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Docker
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Liveness + org id |
-| `POST /v1/vaults` | bearer (an invite; none when registration is open) | Create a vault: salt, KDF params, passphrase/recovery key wraps; returns vault id + device token |
+| `POST /v1/vaults` | bearer (an invite; none when registration is open) | Create a vault: salt, KDF params, passphrase/recovery key wraps; returns vault id + device token. With an invite, a `request_id` (32 to 128 random letters or digits) lets the same client ask again when the answer never arrived: a new vault then takes the place of the unused one |
 | `GET /v1/vaults/me` | bearer | Vault name, mode and salt; for a full device token (read + write) also the key wraps a new device needs to unlock |
 | `POST /v1/vaults/enroll-key` | bearer (read + write) | Standard mode only: the data key, immediately wrapped by the keyring; another key than the enrolled one gets `409`, unless the relay can no longer open that one |
 | `DELETE /v1/vaults/me` | bearer (read + write) and header `x-ctxfile-confirm-delete: <vault id>` | Deletes the vault and everything stored for it (blobs, key wraps, tokens, grants, approver keys, push targets), overwritten in place; `ctxfile vault delete` calls it. Operators: `ctxfile-relay vaults delete --vault <id> --confirm <id>` |
