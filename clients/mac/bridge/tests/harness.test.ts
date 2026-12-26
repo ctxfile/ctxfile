@@ -370,6 +370,11 @@ it("chooses only known projects and never treats a spoken name as a path", async
   expect((await call("choose_project", { name: "tideline" })).message).toBe("Switched to tideline.");
   expect((await call("choose_project", { name: "tide" })).message).toContain("More than one project");
   for (const name of ["/etc", "../..", "~", "…"]) expect((await call("choose_project", { name })).problem).toBe(true);
+  for (const name of ["C#", "C++"]) mkdirSync(join(home, name));
+  harness.settings = { ...harness.settings, folders: [...harness.settings.folders, join(home, "C#"), join(home, "C++")] };
+  for (const name of ["C#", "c++"]) expect((await call("choose_project", { name })).message).toBe("Switched to " + name.toUpperCase() + ".");
+  expect((await call("choose_project", { name: "C" })).message).toContain("More than one project matches: C#, C++");
+  await call("choose_project", { name: "tideline" });
   expect(harness.project).toBe("tideline");
 });
 
@@ -382,6 +387,37 @@ it("saves and reads shared threads in the chosen project", async () => {
   expect(thread).toContain("Ship Friday");
   expect(thread).not.toContain(secret);
   expect((await call("read_thread", { title: "unknown" })).problem).toBe(true);
+});
+
+it("reads the thread with exactly that title, and asks when several could be meant", async () => {
+  await call("choose_project", { name: "tideline" });
+  for (const [thread, text] of [["C#", "Sharp"], ["C++", "Plus"], ["Launch plan", "Friday"], ["Launch plan for the shop", "Monday"]]) await call("save_note", { thread, text });
+  for (const [title, text] of [["C#", "Sharp"], ["c++", "Plus"], ["launch-plan", "Friday"], ["for the shop", "Monday"]]) expect((await call("read_thread", { title })).message, title).toContain(text);
+  expect(await call("read_thread", { title: "C" })).toMatchObject({ problem: true, message: expect.stringMatching(/^More than one thread matches: .*“C#”.*Ask which one\.$/) });
+  expect(await call("read_thread", { title: "launch" })).toMatchObject({ problem: true, message: expect.stringContaining("“Launch plan for the shop”") });
+  expect(await call("read_thread", { title: "?!" })).toMatchObject({ problem: true, message: "There’s no thread with that title." });
+});
+
+it("says when a thread or a record is longer than what it reads out", async () => {
+  await call("choose_project", { name: "tideline" });
+  for (const text of ["first " + "a".repeat(7000), "b".repeat(7000) + " last"]) await call("save_note", { thread: "Long", text });
+  const thread = (await call("read_thread", { title: "Long" })).message;
+  expect(thread).toMatch(/^\(Earlier parts of this thread were left out\.\)\n/);
+  expect(thread).toContain("last");
+  vi.spyOn(harness, "look").mockResolvedValueOnce("x".repeat(8001)).mockResolvedValueOnce("x".repeat(8000));
+  expect((await call("look_at_project", { what: "overview" })).message).toMatch(/x\n\(The rest was left out\.\)$/);
+  expect((await call("look_at_project", { what: "overview" })).message).toBe("x".repeat(8000));
+});
+
+it("reads a long reply to the end, part by part", async () => {
+  const { jobs } = await call("ask_agents", { agents: ["claude"], task: "Review", access: "answer" });
+  const text = "a".repeat(6000) + "b".repeat(6000) + "the conclusion";
+  runs[0]?.finish({ text });
+  await settle();
+  const read = (part?: number) => call("read_result", { job: jobs?.[0], ...(part ? { part } : {}) });
+  expect(await read()).toMatchObject({ message: "a".repeat(1200) + "… (Cut short here. All of it is in the replies.)", replies: [{ agent: "Claude", reply: "a".repeat(6000), part: 1, parts: 3 }] });
+  expect(await read(3)).toMatchObject({ replies: [{ reply: "the conclusion", part: 3, parts: 3 }] });
+  expect(await read(4)).toMatchObject({ problem: true, message: "That was the last part." });
 });
 
 it("keeps a private chat out of shared threads, even when asked to save a note", async () => {

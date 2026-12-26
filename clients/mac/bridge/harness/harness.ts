@@ -67,6 +67,17 @@ export interface HarnessEvents {
 }
 
 const simple = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const literal = (name: string) => name.trim().toLowerCase();
+/** Who is meant by a spoken name: what is written the same, or else what sounds the same, or else what contains it. */
+function meant<Item>(items: Item[], nameOf: (item: Item) => string, wanted: string): Item[] {
+  const sound = simple(wanted);
+  const ways = [
+    (name: string) => literal(name) === literal(wanted),
+    // Without letters or digits it would be part of every name.
+    ...(sound ? [(name: string) => simple(name) === sound, (name: string) => simple(name).includes(sound)] : []),
+  ];
+  return ways.map((fits) => items.filter((item) => fits(nameOf(item)))).find((found) => found.length) ?? [];
+}
 function sameFolder(folder: string, root: string | undefined): boolean {
   try {
     return projectRoot(folder) === root;
@@ -473,9 +484,7 @@ export class Harness {
   /** A spoken name only ever selects from known projects. It never becomes a path. */
   async choose(name: string): Promise<string> {
     const known = await this.projects();
-    const wanted = simple(name);
-    const exact = known.filter((item) => simple(item.name) === wanted);
-    const matches = exact.length ? exact : known.filter((item) => wanted && simple(item.name).includes(wanted));
+    const matches = meant(known, (item) => item.name, name);
     const [match, ...others] = matches;
     if (!match) throw new ToolProblem("There’s no project called " + name + ". Known projects: " + known.map((p) => p.name).join(", "));
     if (others.length)
@@ -515,9 +524,12 @@ export class Harness {
   async thread(title: string): Promise<string> {
     const { root } = this;
     const { threads = [] } = await perform({ action: "threads", root }, this.services);
-    const wanted = simple(title);
-    const match = threads.find((item) => simple(item.title) === wanted) ?? threads.find((item) => simple(item.title).includes(wanted));
+    const matches = meant(threads, (item) => item.title, title);
+    const [match] = matches;
     if (!match) throw new ToolProblem("There’s no thread with that title.");
+    // Of several with the very same title, the latest one comes first.
+    if (matches.some((item) => literal(item.title) !== literal(match.title)))
+      throw new ToolProblem("More than one thread matches: " + matches.slice(0, 5).map((item) => "“" + item.title.slice(0, 100) + "”").join(", ") + ". Ask which one.");
     const reply = await perform({ action: "resume", root, id: match.id }, this.services);
     if (!reply.text) throw new ToolProblem("That thread isn’t available.");
     return reply.text;
