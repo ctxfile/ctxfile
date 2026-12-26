@@ -234,8 +234,9 @@ function createVaultConnector(vault: VaultSpec, homedir?: string): Connector {
       if (outsideVault(vault, input.config.root) !== null && !settingsAllowed(input.config, homedir)) {
         throw new UserError("Notes from outside this project need your OK. Run `ctxfile allow` in this project.");
       }
-      const stat = statSync(vault.path); // throws → connector status "error"
-      if (!stat.isDirectory()) throw new Error(`vault path is not a directory: ${vault.path}`);
+      if (!statSync(vault.path, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new UserError("This folder of notes isn't there. Check its path in this project's settings.");
+      }
       const { selected, allRelPaths } = selectNotes(vault, input);
       // Stubs resolve against the POST-FILTER candidate set and are attached
       // after selection completes, so already-selected notes are never
