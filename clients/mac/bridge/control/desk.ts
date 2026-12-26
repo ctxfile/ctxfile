@@ -77,6 +77,7 @@ function along(contents: Content[]): string {
 /** What one agent may do on this computer for one task. Every rule is kept here, whatever the agent was told on screen. */
 export class Desk {
   private driver?: Driver;
+  private starting?: Promise<Driver>;
   private readonly views = new Map<number, { window: Place; view: View }>();
   /** By window: every field that was typed in, until something was sent and the field is seen to be empty, or left with its page. */
   private readonly fields = new Map<number, Field[]>();
@@ -99,9 +100,21 @@ export class Desk {
 
   private async hands(): Promise<Driver> {
     if (this.closed) throw new Refused("The user stopped this.");
-    if (!this.options.driver) throw new Refused("Nothing on this computer can click or type yet. You can only open apps and websites.");
-    this.driver ??= await this.options.driver();
-    return this.driver;
+    if (this.driver) return this.driver;
+    const { driver } = this.options;
+    if (!driver) throw new Refused("Nothing on this computer can click or type yet. You can only open apps and websites.");
+    this.starting ??= this.begin(driver).finally(() => (this.starting = undefined));
+    return this.starting;
+  }
+  /** Starting takes a while, and the user may stop everything before it is done. Nobody else would close it then. */
+  private async begin(open: () => Promise<Driver>): Promise<Driver> {
+    const driver = await open();
+    if (this.closed) {
+      driver.close();
+      throw new Refused("The user stopped this.");
+    }
+    this.driver = driver;
+    return driver;
   }
 
   private async ask(what: string) {

@@ -579,6 +579,27 @@ describe("working in a window", () => {
     expect(driver.click).not.toHaveBeenCalled();
     expect(driver.close).toHaveBeenCalled();
   });
+
+  it("closes a driver that is only ready after the user has stopped it, and reads nothing with it", async () => {
+    let ready: (hands: Driver) => void = () => undefined;
+    const open = vi.fn(() => new Promise<Driver>((resolve) => (ready = resolve)));
+    desk = start("Look at my mail", { driver: open });
+    const looks = [desk.windows(), desk.look(7)].map((look) => expect(look).rejects.toThrow("stopped"));
+    desk.close();
+    ready(driver);
+    await Promise.all(looks);
+    // However many ask for it at once, it is only started once.
+    expect(open).toHaveBeenCalledOnce();
+    expect(driver.close).toHaveBeenCalledOnce();
+    expect(driver.windows).not.toHaveBeenCalled();
+  });
+
+  it("tries again after the driver couldn't start", async () => {
+    const open = vi.fn<() => Promise<Driver>>().mockRejectedValueOnce(new Error("no")).mockResolvedValue(driver);
+    desk = start("Look at my mail", { driver: open });
+    await expect(desk.windows()).rejects.toThrow("no");
+    expect(await desk.windows()).toContain("window 7");
+  });
 });
 
 describe("the rules", () => {
