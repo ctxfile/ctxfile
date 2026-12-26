@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   buildVaultView,
   decryptBlob,
@@ -99,10 +100,22 @@ function redact(text: string): string {
   return redactContent(text).text;
 }
 
+/** The title a thread is stored under: trimmed and redacted, as devices store it. */
+export function storedThreadTitle(title: string): string {
+  return redact(title.trim());
+}
+
+/** Whether a record is filed under a thread. Case does not count, as in the
+    thread's place in the vault. */
+export function inThread(title: string | null | undefined, thread: string): boolean {
+  return typeof title === "string" && title.toLowerCase() === thread.toLowerCase();
+}
+
 export interface WriteSessionInput {
   harness: string;
   harness_version?: string | null;
-  session_id: string;
+  /** The id the caller chose; null to have one made. */
+  session_id: string | null;
   door: "save_session" | "ingest_context";
   started_at?: string | null;
   ended_at?: string | null;
@@ -120,45 +133,131 @@ export interface WriteSessionInput {
   trigger?: "auto" | "manual";
   /** Opt-in full conversation text; never rendered into digests. */
   transcript?: string | null;
+  /** Set for a handoff grant, which may touch only what is in `thread_title`. */
+  threadOnly?: boolean;
+}
+
+export interface WrittenSession {
+  sessionId: string;
+  revision: number;
+  threadTitle: string | null;
+  /** The thread of another session that has the id the caller chose; it was left
+      alone. Never set for a grant, which must not learn of it. */
+  idTakenBy: string | null;
 }
 
 /** The relay-side write path (chat surfaces saving through /mcp): redact,
     build payloads, encrypt under the vault key, store with LWW versions —
     exactly what a device's own sync push would have produced. */
-export async function writeSession(
+export function writeSession(
   db: RelayDb,
   keyring: KeyProvider,
   vault: VaultRow,
   input: WriteSessionInput,
   now = Date.now()
-): Promise<{ sessionId: string; revision: number; threadTitle: string | null }> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  const naturalId = `session:${input.harness}:${input.session_id}`;
-  const blobId = await deriveBlobId(dataKey, naturalId);
-
-  let revision = 1;
-  // A revision that omits the transcript (e.g. a retro-threading re-save)
-  // must not destroy a previously stored one: carry it forward.
-  let priorTranscript: string | null = null;
-  const existing = db.getBlob(vault.id, blobId);
-  if (existing) {
-    try {
-      const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-      if (prior?.kind === "session") {
-        revision = prior.revision + 1;
-        priorTranscript = prior.transcript ?? null;
-      }
-    } catch {
-      /* unreadable prior blob: overwrite with revision 1 */
+): Promise<WrittenSession> {
+  return withVaultLock(vault.id, async () => {
+    const open: OpenVault = { db, vault, dataKey: unwrapDataKey(keyring, vault) };
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const written = await tryWriteSession(open, input, now);
+      if (!written) continue;
+      if (written.threadTitle) await upsertThreadBlob(db, open.dataKey, vault, written.threadTitle, now);
+      return written;
     }
-  }
+    throw new Error("the session kept changing on another device; nothing was saved, try again");
+  });
+}
 
-  const threadTitle = input.thread_title ? redact(input.thread_title.trim()) : null;
+/** A device's push can land between reading a record and writing it. The write
+    is then refused, and the next attempt sees what the device stored. */
+const WRITE_ATTEMPTS = 3;
+/** The longest session id the ingest schema takes. */
+const MAX_SESSION_ID = 128;
+
+interface OpenVault {
+  db: RelayDb;
+  vault: VaultRow;
+  dataKey: Uint8Array;
+}
+
+interface StoredSession {
+  version: number;
+  /** Null when the blob cannot be read. */
+  payload: SessionSyncPayload | null;
+}
+
+interface SessionPlace {
+  sessionId: string;
+  blobId: string;
+  stored: StoredSession | null;
+  idTakenBy: string | null;
+}
+
+async function readSession({ db, vault, dataKey }: OpenVault, blobId: string): Promise<StoredSession | null> {
+  const blob = db.getBlob(vault.id, blobId);
+  if (!blob) return null;
+  try {
+    const parsed = parseSyncPayload(await decryptBlob(dataKey, blob.data, blobId));
+    return { version: blob.meta.version, payload: parsed?.kind === "session" ? parsed : null };
+  } catch {
+    return { version: blob.meta.version, payload: null };
+  }
+}
+
+/** Whether a save may become the next revision of a stored session: only within
+    one thread. A save that names no thread stays in the session's own, and a
+    session without a thread can be given one. */
+function mayRevise({ payload }: StoredSession, thread: string | null, threadOnly: boolean): boolean {
+  if (threadOnly) return thread !== null && payload !== null && !payload.deleted && inThread(payload.thread_title, thread);
+  // Nothing can be lost of a blob that nobody can read.
+  if (payload === null) return true;
+  return payload.thread_title === null || thread === null || inThread(payload.thread_title, thread);
+}
+
+/** The id a save gets when it cannot have the one it asked for. Always the same
+    within one thread, so the next save under the chosen id finds this session. */
+async function idWithinThread(dataKey: Uint8Array, sessionId: string, thread: string | null): Promise<string> {
+  const mark = (await deriveBlobId(dataKey, `session-in-thread:${(thread ?? "").toLowerCase()}:${sessionId}`)).slice(0, 12);
+  return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
+}
+
+/** Where a save goes. An id that names a session of another thread is not
+    reused: the save becomes a session of its own. A grant is treated like that
+    for an id nobody uses as well, or the answer would tell it which ids exist
+    elsewhere in the vault. */
+async function placeSession(open: OpenVault, input: WriteSessionInput, thread: string | null, now: number): Promise<SessionPlace> {
+  const threadOnly = input.threadOnly === true;
+  let sessionId = input.session_id ?? `relay-${now.toString(36)}-${randomBytes(4).toString("hex")}`;
+  let idTakenBy: string | null = null;
+  // Ends at the first free id: every round tries one that was not tried before.
+  for (;;) {
+    const asChosen = sessionId === input.session_id;
+    const blobId = await deriveBlobId(open.dataKey, `session:${input.harness}:${sessionId}`);
+    const stored = await readSession(open, blobId);
+    if (stored ? mayRevise(stored, thread, threadOnly) : !(threadOnly && asChosen)) return { sessionId, blobId, stored, idTakenBy };
+    if (asChosen && !threadOnly && !stored?.payload?.deleted) idTakenBy = stored?.payload?.thread_title ?? null;
+    sessionId = await idWithinThread(open.dataKey, sessionId, thread);
+  }
+}
+
+/** One attempt at a save; null when a device changed the record meanwhile. */
+async function tryWriteSession(open: OpenVault, input: WriteSessionInput, now: number): Promise<WrittenSession | null> {
+  const { db, vault, dataKey } = open;
+  const namedThread = storedThreadTitle(input.thread_title ?? "") || null;
+  const { sessionId, blobId, stored, idTakenBy } = await placeSession(open, input, namedThread, now);
+  const prior = stored?.payload ?? null;
+  const threadTitle = namedThread ?? prior?.thread_title ?? null;
+  // A revision that omits the transcript (e.g. a retro-threading re-save)
+  // must not destroy a previously stored one: carry it forward, unless the
+  // user deleted the session it belongs to.
+  const priorTranscript = prior && !prior.deleted ? (prior.transcript ?? null) : null;
+  // Later than what is stored even if the device that stored it has its clock ahead.
+  const updatedAt = Math.max(now, (stored?.version ?? 0) + 1);
   const payload: SessionSyncPayload = {
     kind: "session",
     harness: input.harness,
     harness_version: input.harness_version ?? null,
-    session_id: input.session_id,
+    session_id: sessionId,
     door: input.door,
     started_at: input.started_at ?? null,
     ended_at: input.ended_at ?? null,
@@ -176,17 +275,13 @@ export async function writeSession(
     transcript: input.transcript ? redact(input.transcript) : priorTranscript,
     trigger: input.trigger === "auto" ? "auto" : "manual",
     ingested_at: now,
-    updated_at: now,
-    revision,
+    updated_at: updatedAt,
+    revision: (prior?.revision ?? 0) + 1,
     deleted: false,
   };
   const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-  db.putBlob(vault.id, blobId, { id: blobId, version: now, deleted: false }, data);
-
-  if (threadTitle) {
-    await upsertThreadBlob(db, dataKey, vault, threadTitle, now);
-  }
-  return { sessionId: input.session_id, revision, threadTitle };
+  const result = db.putBlobIf(vault.id, blobId, { id: blobId, version: updatedAt, deleted: false }, data, stored?.version ?? null);
+  return result === "stored" ? { sessionId, revision: payload.revision, threadTitle, idTakenBy } : null;
 }
 
 async function upsertThreadBlob(db: RelayDb, dataKey: Uint8Array, vault: VaultRow, title: string, now: number): Promise<void> {

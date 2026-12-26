@@ -22,7 +22,7 @@ import {
 } from "./org.js";
 import { PushService, type AddTargetInput } from "./push.js";
 import { RelayDb, type TokenRow, type VaultRow } from "./store.js";
-import { clearViewCache, loadVaultPayloads, unwrapDataKey } from "./vault-view.js";
+import { clearViewCache, loadVaultPayloads, storedThreadTitle, unwrapDataKey } from "./vault-view.js";
 import { VERSION } from "./version.js";
 
 /**
@@ -172,9 +172,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     if (!token) return null;
     const vault = db.getVault(token.vault_id);
     if (!vault) return null;
+    // Whatever else its row says, a grant token is never a device token.
     const grant: GrantScope | undefined =
-      token.kind === "grant" && token.grant_thread
-        ? { thread: token.grant_thread, permission: token.grant_permission ?? "read", grantName: token.name }
+      token.kind === "grant"
+        ? { thread: token.grant_thread ?? "", permission: token.grant_permission ?? "read", grantName: token.name }
         : undefined;
     return { token, vault, scopes: JSON.parse(token.scopes) as string[], grant };
   };
@@ -485,22 +486,23 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 400, { error: "handoff grants need a standard vault; a strict vault cannot be served by the relay" });
         return;
       }
-      const body = (await readBody(req)) as { thread?: string; days?: number; permission?: string };
-      if (!body.thread) {
+      const body = (await readBody(req)) as { thread?: unknown; days?: number; permission?: string };
+      const thread = typeof body.thread === "string" ? storedThreadTitle(body.thread) : "";
+      if (!thread) {
         json(res, 400, { error: "grant requires thread (the thread title to share)" });
         return;
       }
       const permission = body.permission === "read+ingest" ? "read+ingest" : "read";
       const days = Math.min(Math.max(body.days ?? 7, 1), 90);
       const expiresAt = Date.now() + days * 86_400_000;
-      const grantToken = db.createToken(vault.id, `grant:${body.thread}`, [], {
+      const grantToken = db.createToken(vault.id, `grant:${thread}`, [], {
         kind: "grant",
-        grantThread: body.thread,
+        grantThread: thread,
         grantPermission: permission,
         expiresAt,
       });
-      db.audit({ vaultId: vault.id, actor: token.name, action: "grant.issue", detail: { thread: body.thread, permission, days } });
-      json(res, 200, { grant_token: grantToken, thread: body.thread, permission, expires_at: expiresAt, mcp_url: `${ctx.publicUrl}/mcp` });
+      db.audit({ vaultId: vault.id, actor: token.name, action: "grant.issue", detail: { thread, permission, days } });
+      json(res, 200, { grant_token: grantToken, thread, permission, expires_at: expiresAt, mcp_url: `${ctx.publicUrl}/mcp` });
       return;
     }
 

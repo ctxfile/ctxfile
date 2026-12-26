@@ -53,7 +53,18 @@ import {
 import { z } from "zod";
 import type { KeyProvider } from "./keyring.js";
 import type { RelayDb, VaultRow } from "./store.js";
-import { loadView, readTask, touchThread, withVaultLock, writeMemories, writeSession, writeTask } from "./vault-view.js";
+import {
+  inThread,
+  loadView,
+  readTask,
+  storedThreadTitle,
+  touchThread,
+  withVaultLock,
+  writeMemories,
+  writeSession,
+  writeTask,
+  type WrittenSession,
+} from "./vault-view.js";
 
 /**
  * The remote surface (§5), served from a vault instead of a local project:
@@ -100,22 +111,24 @@ export const TASK_POSTS_PER_MINUTE_PER_TOKEN = 3;
 
 function scopeThreads(view: VaultView, grant: GrantScope | undefined): ThreadSummary[] {
   if (!grant) return view.threads;
-  return view.threads.filter((t) => t.title.toLowerCase() === grant.thread.toLowerCase());
+  return view.threads.filter((t) => inThread(t.title, grant.thread));
 }
 
 function scopeSessions(sessions: IngestedSession[], grant: GrantScope | undefined): IngestedSession[] {
   if (!grant) return sessions;
-  return sessions.filter((s) => s.threadTitle?.toLowerCase() === grant.thread.toLowerCase());
+  return sessions.filter((s) => inThread(s.threadTitle, grant.thread));
 }
 
 export function createVaultMcpServer(options: VaultServerOptions): McpServer {
-  const { db, keyring, vault, actor, grant } = options;
+  const { db, keyring, vault, actor } = options;
+  // A grant names its thread as somebody typed it; the vault holds the stored title.
+  const grant = options.grant && { ...options.grant, thread: storedThreadTitle(options.grant.thread) };
   // Device tokens minted before tasks existed hold only read:context and
   // write:sessions; for them those imply the task scopes. Grants never get
   // tasks: there are no thread-scoped task grants.
   const allowed = (scope: string): boolean => {
     if (grant) {
-      if (scope === "read:tasks" || scope === "write:tasks") return false;
+      if (!grant.thread || scope === "read:tasks" || scope === "write:tasks") return false;
       return scope === "read:context" ? true : grant.permission === "read+ingest";
     }
     // Only a full legacy device token (both old scopes) is read as holding the
@@ -139,6 +152,18 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
     db.audit({ vaultId: vault.id, actor, action, detail, orgId: vault.org_id });
   };
   const view = () => loadView(db, keyring, vault);
+  // A token that may only write is not told which threads there are.
+  const threadShown = (saved: WrittenSession, named: string | undefined): string | null =>
+    named || allowed("read:context") ? saved.threadTitle : null;
+  /** What to say when a save could not have the id it asked for. */
+  const newIdNote = (saved: WrittenSession, asked: string | undefined): string | null => {
+    if (asked === undefined || saved.sessionId === asked) return null;
+    const why =
+      saved.idTakenBy !== null && allowed("read:context")
+        ? `Session "${asked}" belongs to thread "${saved.idTakenBy}" and stays as it is, so this save has an id of its own. `
+        : "";
+    return `${why}To update this session, save again with session_id "${saved.sessionId}".`;
+  };
 
   // ---- tasks ------------------------------------------------------------------
   // An approval or effect decision only counts on the relay when it matches
@@ -263,7 +288,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       const threadTitle = grant ? grant.thread : (session.thread ?? null);
       const result = await writeSession(db, keyring, vault, {
         harness,
-        session_id: session.session_id ?? `relay-${now.toString(36)}`,
+        session_id: session.session_id ?? null,
         door: "save_session",
         started_at: session.started_at ?? null,
         ended_at: session.ended_at ?? null,
@@ -280,7 +305,9 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         suggested_first_prompt: session.suggested_first_prompt ?? null,
         transcript: session.transcript ?? null,
         trigger: session.trigger,
+        threadOnly: grant !== undefined,
       }, now);
+      const thread = threadShown(result, session.thread ?? grant?.thread);
       record("mcp.save_session", {
         session: result.sessionId,
         thread: result.threadTitle,
@@ -303,20 +330,21 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         // B4 parity with the local server: auto saves lead with the
         // announcement line, ready for the agent to echo verbatim.
         session.trigger === "auto"
-          ? result.threadTitle
-            ? `✓ Checkpointed to ctxfile (thread: ${result.threadTitle})`
+          ? thread
+            ? `✓ Checkpointed to ctxfile (thread: ${thread})`
             : "✓ Checkpointed to ctxfile"
           : null,
         session.handoff === true ? "Handoff package stored." : null,
         directives ? describeDirectives(directives) : null,
-        result.threadTitle
-          ? `Saved session ${result.sessionId} (rev ${result.revision}) to thread "${result.threadTitle}" in the vault.`
+        thread
+          ? `Saved session ${result.sessionId} (rev ${result.revision}) to thread "${thread}" in the vault.`
           : `Saved session ${result.sessionId} (rev ${result.revision}) to the vault.`,
+        newIdNote(result, session.session_id),
         session.transcript
           ? `Full transcript stored (${session.transcript.length.toLocaleString()} chars); retrieve it with fetch("transcript:${result.sessionId}").`
           : null,
-        result.threadTitle
-          ? `Any client surface can resume it: continue_thread("${result.threadTitle}").`
+        thread
+          ? `Any client surface can resume it: continue_thread("${thread}").`
           : `No thread was named, so this session is not resumable by name. Tell the user: give me a thread name and I will file it (save again with session_id "${result.sessionId}" and thread: "<name>").`,
       ]
         .filter(Boolean)
@@ -327,7 +355,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
           stored: true,
           session_id: result.sessionId,
           revision: result.revision,
-          thread: result.threadTitle,
+          thread,
           handoff: session.handoff === true,
         },
       };
@@ -580,7 +608,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       const result = await writeSession(db, keyring, vault, {
         harness: parsed.data.source.harness,
         harness_version: parsed.data.source.harness_version ?? null,
-        session_id: session.session_id ?? `relay-${now.toString(36)}`,
+        session_id: session.session_id ?? null,
         door: "ingest_context",
         started_at: session.started_at ?? null,
         ended_at: session.ended_at ?? null,
@@ -596,13 +624,16 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         artifacts: session.artifacts ?? [],
         suggested_first_prompt: session.suggested_first_prompt ?? null,
         transcript: session.transcript ?? null,
+        threadOnly: grant !== undefined,
       }, now);
       record("mcp.ingest_context", { session: result.sessionId, thread: result.threadTitle });
+      const thread = threadShown(result, session.thread ?? grant?.thread);
+      const note = newIdNote(result, session.session_id);
       return {
         content: [
           {
             type: "text",
-            text: JSON.stringify({ stored: true, session_id: result.sessionId, revision: result.revision, thread: result.threadTitle }),
+            text: JSON.stringify({ stored: true, session_id: result.sessionId, revision: result.revision, thread, ...(note ? { note } : {}) }),
           },
         ],
       };
