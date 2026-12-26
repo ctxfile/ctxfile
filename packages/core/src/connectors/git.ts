@@ -24,11 +24,11 @@ export const gitConnector: Connector = {
   async snapshot({ config }: SnapshotInput) {
     const git = simpleGit({ baseDir: config.root });
 
-    const [status, log, diffSummary] = await Promise.all([
-      git.status(),
-      git.log({ maxCount: COMMIT_LIMIT }),
-      git.diff(["--stat"]),
-    ]);
+    const reads = [git.status(), git.log({ maxCount: COMMIT_LIMIT }), git.diff(["--stat"])] as const;
+    // One can fail early, as the log does before the first commit. Windows keeps the folder
+    // locked for as long as another still runs in it, so all of them end first.
+    await Promise.allSettled(reads);
+    const [status, log, diffSummary] = await Promise.all(reads);
 
     const gitState: GitState = {
       branch: status.current ?? "(detached)",

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { gitConnector } from "../src/connectors/git.js";
 import { TokenBudget } from "../src/engine/tokens.js";
@@ -77,5 +77,24 @@ describe("gitConnector", () => {
     const messages = result.gitState!.commits.map((c) => c.message).join("\n");
     expect(messages).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(messages).toContain("[REDACTED:");
+  });
+
+  // Windows can't delete or rename a folder that a program is still running in.
+  it.skipIf(process.platform === "win32")("has no git left running in the folder when it gives up", async () => {
+    const empty = mkdtempSync(path.join(os.tmpdir(), "cb-git-empty-"));
+    const bin = mkdtempSync(path.join(os.tmpdir(), "cb-git-bin-"));
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const slowStatus = `#!/bin/sh\ncase "$*" in *status*) sleep 0.4; touch "${bin}/ended";; esac\nexec "${real}" "$@"\n`;
+    writeFileSync(path.join(bin, "git"), slowStatus, { mode: 0o755 });
+    git(empty, "init", "-b", "main");
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env["PATH"]}`);
+    try {
+      await expect(gitConnector.snapshot({ config: loadConfig({ root: empty, env: {} }), budget: new TokenBudget(50_000) })).rejects.toThrow("does not have any commits");
+      expect(existsSync(path.join(bin, "ended"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(empty, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });
