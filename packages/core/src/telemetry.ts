@@ -92,6 +92,8 @@ export async function sendPingIfDue(
   try {
     const response = await fetchImpl(config.telemetry.endpoint, {
       method: "POST",
+      // The user said yes to this address, not to wherever it may lead.
+      redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ installId, version: VERSION, os: process.platform, ...(usage ? { usage } : {}) }),
       signal: AbortSignal.timeout(5_000),

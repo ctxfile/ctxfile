@@ -15,6 +15,7 @@ import {
   type KdfParams,
 } from "./crypto.js";
 import { HttpRelayStore } from "./http-relay.js";
+import { refusalOf } from "./refusal.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 
 /**
@@ -97,10 +98,7 @@ async function relayRequest(
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (init.token) headers.authorization = `Bearer ${init.token}`;
   const response = await fetchImpl(`${relayUrl.replace(/\/+$/, "")}${route}`, { ...init, headers });
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay ${route} failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await refusalOf(response, route);
   return response;
 }
 
@@ -288,10 +286,7 @@ export async function enrollApprovalKey(
     body: JSON.stringify({ key_id: key.keyId, public_key_b64: key.publicKey }),
   });
   if (response.status === 404) return false;
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay /v1/vaults/approver-keys failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/approver-keys");
   return true;
 }
 
@@ -303,7 +298,7 @@ export async function fetchApproverKeyIds(config: VaultConfig, fetchImpl: typeof
     headers: { authorization: `Bearer ${config.token}` },
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`relay /v1/vaults/approver-keys failed: ${response.status}`);
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/approver-keys");
   const body = (await response.json()) as { keys?: { key_id?: unknown }[] };
   return (body.keys ?? []).map((k) => k.key_id).filter((id): id is string => typeof id === "string");
 }
@@ -318,10 +313,7 @@ export async function deleteVault(config: VaultConfig, fetchImpl: typeof fetch =
     headers: { authorization: `Bearer ${config.token}`, "x-ctxfile-confirm-delete": config.vaultId },
   });
   if (response.status === 404 || response.status === 405) return false;
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay /v1/vaults/me DELETE failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/me");
   return true;
 }
 

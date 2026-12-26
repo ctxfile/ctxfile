@@ -152,7 +152,7 @@ describe("what a project may do beyond reading itself", () => {
     });
 
     it("can't be turned on by a file in the project", () => {
-      expect(() => project({ sessions: { enabled: true } })).toThrow("invalid .ctxfile.json");
+      expect(() => project({ sessions: { enabled: true } })).toThrow(".ctxfile.json are invalid");
     });
 
     it("switches each connector while ctxfile runs", () => {

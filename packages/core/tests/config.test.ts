@@ -115,6 +115,21 @@ describe("loadConfig", () => {
     expect((tryLoad() as Error).message).toContain("line 3");
   });
 
+  it("names the settings it can't use, but not what is in them", () => {
+    const settings = { tokenBudget: "velvet", tasks: { proposals: "velvet" }, vaults: [{ path: "notes" }, { path: 7 }], sessions: true };
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify(settings));
+    const refused = tryLoad();
+    expect(refused).toBeInstanceOf(UserError);
+    const { message } = refused as Error;
+    for (const name of [".ctxfile.json", "tokenBudget", "tasks.proposals", "vaults.1.path", "sessions"]) expect(message).toContain(name);
+    expect(message).not.toMatch(/velvet|[{}]|"code"|\n/);
+  });
+
+  it("names a few of many settings it can't use", () => {
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ include: Array.from({ length: 200 }, () => 7) }));
+    expect((tryLoad() as Error).message.length).toBeLessThan(600);
+  });
+
   describe.skipIf(process.platform === "win32")("with a link where the settings are expected", () => {
     let outside: string;
     beforeEach(() => void (outside = mkdtempSync(path.join(os.tmpdir(), "cb-config-outside-"))));

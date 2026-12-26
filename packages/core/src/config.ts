@@ -281,6 +281,14 @@ function settingsFile(root: string, given: string | undefined): string | null {
   );
 }
 
+const nameOf = (file: string) => (path.basename(file) === ".ctxfile.json" ? ".ctxfile.json" : file);
+
+/** The first few settings that can't be used, by name. Of what they hold nothing is said. */
+function unusable({ issues }: z.ZodError): string {
+  const named = issues.slice(0, 5).map(({ path: place, message }) => [place.join("."), message].filter(Boolean).join(": "));
+  return [...named, ...(issues.length > 5 ? [`${issues.length - 5} more`] : [])].join("; ");
+}
+
 function readSettings(file: string): unknown {
   const text = readFileSync(file, "utf8");
   try {
@@ -288,8 +296,7 @@ function readSettings(file: string): unknown {
   } catch (error) {
     // The message of the parser quotes the file, and this can end up in the log of another program.
     const place = /\(line \d+ column \d+\)$/.exec(error instanceof Error ? error.message : "")?.[0];
-    const name = path.basename(file) === ".ctxfile.json" ? ".ctxfile.json" : file;
-    throw new UserError(`The settings in ${name} are not valid JSON${place === undefined ? "" : ` ${place}`}. Correct the file and try again.`);
+    throw new UserError(`The settings in ${nameOf(file)} are not valid JSON${place === undefined ? "" : ` ${place}`}. Correct the file and try again.`);
   }
 }
 
@@ -312,7 +319,7 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
   if (settings !== null) {
     const parsed = fileConfigSchema.safeParse(readSettings(settings));
     if (!parsed.success) {
-      throw new Error(`invalid .ctxfile.json: ${parsed.error.message}`);
+      throw new UserError(`Some settings in ${nameOf(settings)} are invalid (${unusable(parsed.error)}). Correct the file and try again.`);
     }
     fileConfig = parsed.data;
   }

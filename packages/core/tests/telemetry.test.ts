@@ -1,4 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -39,6 +41,24 @@ describe("telemetry ping", () => {
     const sent = await sendPingIfDue(configWith(), { fetchImpl, homedir: dir, stateFilePath });
     expect(sent).toBe(false);
     expect(called).toBe(false);
+  });
+
+  it("goes to the address the user agreed to and nowhere else", async () => {
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      asked.push(request.url ?? "");
+      response.writeHead(307, { location: "/elsewhere" }).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const config = configWith({ enabled: true, endpoint: `http://127.0.0.1:${port}/v1/ping` });
+      expect(await sendPingIfDue(config, { homedir: dir, stateFilePath })).toBe(false);
+      expect(asked).toEqual(["/v1/ping"]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("sends only the anonymous payload when enabled", async () => {

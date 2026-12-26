@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { RelayConflictError, type RelayPutOptions, type RelayStore, type SyncBlobMeta } from "./client.js";
+import { refusalOf } from "./refusal.js";
 
 /**
  * RelayStore over HTTP: the client half of the relay's blob API. The wire
@@ -30,10 +31,7 @@ export class HttpRelayStore implements RelayStore {
         ...(init.headers ?? {}),
       },
     });
-    if (!response.ok && response.status !== 404 && response.status !== 409) {
-      const body = await response.text().catch(() => "");
-      throw new Error(`relay ${init.method ?? "GET"} ${path} failed: ${response.status} ${body.slice(0, 200)}`);
-    }
+    if (!response.ok && response.status !== 404 && response.status !== 409) throw await refusalOf(response, path);
     return response;
   }
 
