@@ -8,7 +8,6 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import type { ResolvedConfig, ServeScope } from "./config.js";
 import type { ContextScope } from "./engine/types.js";
-import { autoCaptureBlocked } from "./behavior.js";
 import {
   checkpointContentHash,
   formatIngestErrors,
@@ -32,7 +31,7 @@ import {
 import { localTools, playbookPrompts, type LocalToolsDeps } from "./local-tools.js";
 import { createRuntime, type Runtime, type RuntimeOptions } from "./runtime.js";
 import { presentTask, trustedApproverKeys } from "./approval-keys.js";
-import { readTasksSwitch } from "./storage/task-store.js";
+import { captureStop, tasksOff } from "./switches.js";
 import {
   handleListTasks,
   handlePostTask,
@@ -128,7 +127,7 @@ export function createServerForRuntime(
   /** The one-line inbox hint other tools append, or null when nothing waits. */
   const inboxLine = (): string | null => {
     if (ingest === null || !allowed("read:tasks")) return null;
-    if (readTasksSwitch(config.cacheDir).off) return null;
+    if (tasksOff(config)) return null;
     const now = Date.now();
     return renderInboxLine(ingest.tasks.list(config.root, now).map(present()), clientHarness(), now);
   };
@@ -272,8 +271,8 @@ export function createServerForRuntime(
           content: [{ type: "text" as const, text: `Skipped: ${reason}. Nothing was saved.` }],
           structuredContent: { stored: false, reason },
         });
-        const blocked = autoCaptureBlocked(config.cacheDir);
-        if (blocked.blocked) return skipped(blocked.reason as string);
+        const stop = captureStop(config);
+        if (stop !== null) return skipped(stop);
         if (session.thread && ingest.threadIsPrivate(config.root, session.thread)) {
           return skipped(`thread "${session.thread}" is private and excluded from auto-capture (save manually if intended)`);
         }
@@ -614,7 +613,7 @@ export function createServerForRuntime(
     clientName: clientName(),
     tokenName: options.tokenName ?? null,
     proposals: config.tasks.proposals,
-    off: readTasksSwitch(config.cacheDir).off,
+    off: tasksOff(config),
     overWriteLimit,
     recordWrite: (now) => void writeTimestamps.push(now),
     overPostLimit: (now) => {
@@ -855,7 +854,8 @@ export async function startHttpServer(
   interface SessionEntry {
     transport: StreamableHTTPServerTransport;
     server: McpServer;
-    tokenName: string | null;
+    /** Who opened it. The token itself, because two can have the same name. */
+    token: ResolvedServeToken | null;
     lastSeen: number;
   }
   const sessions = new Map<string, SessionEntry>();
@@ -916,7 +916,7 @@ export async function startHttpServer(
         return;
       }
       // A session stays bound to the token that opened it.
-      if (entry.tokenName !== (auth.ok ? (auth.token?.name ?? null) : null)) {
+      if (entry.token !== auth.token) {
         jsonError(res, 401, "session was opened with a different token");
         return;
       }
@@ -961,7 +961,7 @@ export async function startHttpServer(
         surface: "http",
         tokenName: auth.token?.name ?? null,
       }),
-      tokenName: auth.token?.name ?? null,
+      token: auth.token,
       lastSeen: Date.now(),
     };
     entry.transport.onclose = () => {

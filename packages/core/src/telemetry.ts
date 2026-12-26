@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ResolvedConfig } from "./config.js";
+import { withLock } from "./lock.js";
 import { settingsAllowed } from "./permissions.js";
+import { replaceFile } from "./project-files.js";
 import { IngestStore, type GateCounts } from "./storage/ingest-store.js";
 import { VERSION } from "./version.js";
 
@@ -28,6 +30,24 @@ function loadState(filePath: string): TelemetryState {
     // first run or corrupt state: start fresh
   }
   return { installId: randomUUID(), lastPingAt: null };
+}
+
+/**
+ * Takes this week's ping before anything is sent, so timeouts and rejected
+ * requests don't cause another one on every restart. AI tools start ctxfile
+ * several times at once, so one at a time. Null when there is none to send.
+ */
+function reserveWeek(filePath: string, now: Date): string | null {
+  try {
+    return withLock(path.join(path.dirname(filePath), "telemetry.lock"), 0, () => {
+      const state = loadState(filePath);
+      if (state.lastPingAt && now.getTime() - new Date(state.lastPingAt).getTime() < WEEK_MS) return null;
+      replaceFile(filePath, JSON.stringify({ ...state, lastPingAt: now.toISOString() }), 0o600);
+      return state.installId;
+    });
+  } catch {
+    return null; // it couldn't be kept, or another ctxfile is at it
+  }
 }
 
 /** Reads the four gate counters from the local store, or null when there is
@@ -60,21 +80,8 @@ export async function sendPingIfDue(
 ): Promise<boolean> {
   if (!config.telemetry.enabled || !settingsAllowed(config, opts.homedir)) return false;
   const now = opts.now ?? new Date();
-  const filePath = opts.stateFilePath ?? statePath();
-  const state = loadState(filePath);
-
-  if (state.lastPingAt && now.getTime() - new Date(state.lastPingAt).getTime() < WEEK_MS) {
-    return false;
-  }
-
-  // Reserve the week before starting I/O. Concurrent starts, timeouts and
-  // rejected requests must not cause a fresh ping on every restart.
-  try {
-    mkdirSync(path.dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify({ ...state, lastPingAt: now.toISOString() }), { mode: 0o600 });
-  } catch {
-    return false;
-  }
+  const installId = reserveWeek(opts.stateFilePath ?? statePath(), now);
+  if (installId === null) return false;
   const fetchImpl = opts.fetchImpl ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
   let usage: GateCounts | null = null;
   try {
@@ -86,7 +93,7 @@ export async function sendPingIfDue(
     const response = await fetchImpl(config.telemetry.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ installId: state.installId, version: VERSION, os: process.platform, ...(usage ? { usage } : {}) }),
+      body: JSON.stringify({ installId, version: VERSION, os: process.platform, ...(usage ? { usage } : {}) }),
       signal: AbortSignal.timeout(5_000),
     });
     return response.ok;

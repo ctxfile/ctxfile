@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { placeInProject, replaceFile } from "./project-files.js";
 
 /**
  * The Behavior Layer (design doc 11): one canonical behavior spec, rendered
@@ -175,35 +176,33 @@ export interface InstallResult {
   action: "created" | "updated" | "printed";
 }
 
+/** The files that are ctxfile's from the first to the last line, from the project's root. */
+const OWN_FILES: Partial<Record<BehaviorHarness, string>> = {
+  "claude-code": ".claude/skills/ctxfile/SKILL.md",
+  cursor: ".cursor/rules/ctxfile.mdc",
+  opencode: ".opencode/skills/ctxfile/SKILL.md",
+};
+
+/** The files of the project that get a managed block, from its root. */
+const SHARED_FILES: Partial<Record<BehaviorHarness, string>> = { "agents-md": "AGENTS.md", gemini: "GEMINI.md" };
+
 /** Writes the behavior file where the harness looks for it. Append-style
     targets get the managed block (idempotent re-install); file-style targets
     are whole files we own. */
 export function installBehavior(harness: BehaviorHarness, root: string, canonical?: string): InstallResult {
   const rendered = renderBehavior(harness, canonical);
-  if (harness === "claude-code") {
-    const target = path.join(root, ".claude", "skills", "ctxfile", "SKILL.md");
-    const action = existsSync(target) ? "updated" : "created";
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, rendered.content, "utf8");
-    return { harness, target, action };
+  const own = OWN_FILES[harness];
+  if (own !== undefined) {
+    // Projects share folders like .claude/skills between tools through links.
+    const place = placeInProject(root, own, { links: "folders" });
+    const action = existsSync(place) ? "updated" : "created";
+    replaceFile(place, rendered.content);
+    return { harness, target: path.join(root, own), action };
   }
-  if (harness === "cursor") {
-    const target = path.join(root, ".cursor", "rules", "ctxfile.mdc");
-    const action = existsSync(target) ? "updated" : "created";
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, rendered.content, "utf8");
-    return { harness, target, action };
-  }
-  if (harness === "opencode") {
-    const target = path.join(root, ".opencode", "skills", "ctxfile", "SKILL.md");
-    const action = existsSync(target) ? "updated" : "created";
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, rendered.content, "utf8");
-    return { harness, target, action };
-  }
-  if (harness === "agents-md" || harness === "gemini") {
-    const target = path.join(root, harness === "gemini" ? "GEMINI.md" : "AGENTS.md");
-    const existing = existsSync(target) ? readFileSync(target, "utf8") : "";
+  const shared = SHARED_FILES[harness];
+  if (shared !== undefined) {
+    const place = placeInProject(root, shared, { links: "markdown" });
+    const existing = existsSync(place) ? readFileSync(place, "utf8") : "";
     const begin = existing.indexOf(BEHAVIOR_BLOCK_BEGIN);
     const end = existing.indexOf(BEHAVIOR_BLOCK_END);
     let next: string;
@@ -215,8 +214,8 @@ export function installBehavior(harness: BehaviorHarness, root: string, canonica
       next = existing.length > 0 ? `${existing.replace(/\n+$/, "")}\n\n${rendered.content}` : rendered.content;
       action = existing.length > 0 ? "updated" : "created";
     }
-    writeFileSync(target, next, "utf8");
-    return { harness, target, action };
+    replaceFile(place, next);
+    return { harness, target: path.join(root, shared), action };
   }
   // codex + generic are paste-targets: the caller prints them.
   return { harness, target: rendered.relativePath, action: "printed" };
@@ -234,43 +233,35 @@ export interface UninstallResult {
     file removed only if our block was all it held). codex/generic were never
     written, so there is nothing to remove. Never touches unrelated content. */
 export function uninstallBehavior(harness: BehaviorHarness, root: string): UninstallResult {
-  if (harness === "claude-code") {
-    const dir = path.join(root, ".claude", "skills", "ctxfile");
-    const target = path.join(dir, "SKILL.md");
+  const own = OWN_FILES[harness];
+  if (own !== undefined) {
+    const target = path.join(root, own);
     if (!existsSync(target)) return { harness, target, action: "absent" };
-    // Remove only our own skill directory, never .claude/skills or .claude.
-    rmSync(dir, { recursive: true, force: true });
+    // The cursor rule is one file; a skill is a folder of ours, and nothing above it is.
+    const ours = harness === "cursor" ? own : path.posix.dirname(own);
+    const folder = placeInProject(root, path.posix.dirname(ours), { links: "folders", kind: "folder" });
+    // Where a link stands for it, only the link goes.
+    rmSync(path.join(folder, path.posix.basename(ours)), { recursive: true, force: true });
     return { harness, target, action: "removed" };
   }
-  if (harness === "cursor") {
-    const target = path.join(root, ".cursor", "rules", "ctxfile.mdc");
-    if (!existsSync(target)) return { harness, target, action: "absent" };
-    rmSync(target, { force: true });
-    return { harness, target, action: "removed" };
-  }
-  if (harness === "opencode") {
-    const dir = path.join(root, ".opencode", "skills", "ctxfile");
-    const target = path.join(dir, "SKILL.md");
-    if (!existsSync(target)) return { harness, target, action: "absent" };
-    rmSync(dir, { recursive: true, force: true });
-    return { harness, target, action: "removed" };
-  }
-  if (harness === "agents-md" || harness === "gemini") {
-    const target = path.join(root, harness === "gemini" ? "GEMINI.md" : "AGENTS.md");
+  const shared = SHARED_FILES[harness];
+  if (shared !== undefined) {
+    const target = path.join(root, shared);
     if (!existsSync(target)) return { harness, target, action: "absent" };
     const existing = readFileSync(target, "utf8");
     const begin = existing.indexOf(BEHAVIOR_BLOCK_BEGIN);
     const end = existing.indexOf(BEHAVIOR_BLOCK_END);
     if (begin === -1 || end === -1) return { harness, target, action: "absent" };
+    const place = placeInProject(root, shared, { links: "markdown" });
     const before = existing.slice(0, begin).replace(/\n+$/, "");
     const after = existing.slice(end + BEHAVIOR_BLOCK_END.length).replace(/^\n+/, "");
     const next = before && after ? `${before}\n\n${after}` : before || after;
     if (next.trim().length === 0) {
       // Our block was the whole file: remove it rather than leave an empty one.
-      rmSync(target, { force: true });
+      for (const file of [place, target]) rmSync(file, { force: true });
       return { harness, target, action: "removed" };
     }
-    writeFileSync(target, next.endsWith("\n") ? next : `${next}\n`, "utf8");
+    replaceFile(place, next.endsWith("\n") ? next : `${next}\n`);
     return { harness, target, action: "stripped" };
   }
   // codex + generic were never written.
@@ -308,8 +299,7 @@ export function readBehaviorState(cacheDir: string): BehaviorState {
 }
 
 export function writeBehaviorState(cacheDir: string, state: BehaviorState): void {
-  mkdirSync(cacheDir, { recursive: true });
-  writeFileSync(behaviorStatePath(cacheDir), `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  replaceFile(behaviorStatePath(cacheDir), `${JSON.stringify(state, null, 2)}\n`);
 }
 
 /** Removes the consent/pause record, returning the install to a pre-`init`

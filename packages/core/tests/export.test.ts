@@ -95,6 +95,24 @@ describe("buildExportEnvelope", () => {
     expect(envelope.sections).toContain("keyFileContent");
   });
 
+  it("leaves out private sessions, and a summary that could be made from them", () => {
+    const open = { source: "codex", sessionId: "open-1", startedAt: null, lastActiveAt: null, turnCount: 1, digest: "open" };
+    const ctx = makeCtx({ sessions: [...makeCtx().sessions!, open] });
+    const { context } = buildExportEnvelope(ctx, { profile: "full", privateSessions: new Set(["abc12345"]), now: NOW });
+    expect(context.sessions).toEqual([open]);
+    expect(context.sessionSummary).toBeNull();
+    const unrelated = buildExportEnvelope(ctx, { profile: "full", privateSessions: new Set(["other"]), now: NOW });
+    expect(unrelated.context.sessions).toHaveLength(2);
+    expect(unrelated.context.sessionSummary).toBe("Did things.");
+  });
+
+  it("doesn't tell why a source failed: that can name places on this computer", () => {
+    const connectors = [{ name: "vault:Notes", status: "error" as const, durationMs: 1, error: "ENOENT: /Users/someone/Notes" }];
+    const ctx = makeCtx();
+    const envelope = buildExportEnvelope({ ...ctx, meta: { ...ctx.meta, connectors } }, { profile: "repo-safe", now: NOW });
+    expect(envelope.context.meta.connectors).toEqual([{ name: "vault:Notes", status: "error", durationMs: 1 }]);
+  });
+
   it("re-runs redaction on every exported text field (belt and braces)", () => {
     const envelope = buildExportEnvelope(
       makeCtx({ plan: 'plan with token = "abcdefgh12345678"' }),

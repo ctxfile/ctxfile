@@ -55,7 +55,8 @@ git add .ctxfile && git commit -m "chore: ship agent context"`}</code>
             <tr>
               <td>full</td>
               <td>
-                Everything: file bodies, Notion content, session digests, session summary. The CLI warns loudly
+                Everything: file bodies, notes, Notion content, session digests, session summary. Only private
+                threads stay out. The CLI warns loudly
                 and suggests gitignoring <code>.ctxfile/</code>; committing this shares private working notes
                 with everyone who can clone.
               </td>
@@ -66,7 +67,9 @@ git add .ctxfile && git commit -m "chore: ship agent context"`}</code>
                 Your allowlist from config, e.g.{" "}
                 <code>{`"export": { "profile": "custom", "include": ["plan", "gitState"] }`}</code>. Sections:{" "}
                 <code>plan</code>, <code>gitState</code>, <code>keyFiles</code>, <code>keyFileContent</code>,{" "}
-                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>.
+                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>, <code>notes</code>,{" "}
+                <code>noteContent</code>. With your chats, notes or Notion pages in it, run{" "}
+                <code>ctxfile export --profile custom</code>: the config alone isn&apos;t enough.
               </td>
             </tr>
           </tbody>

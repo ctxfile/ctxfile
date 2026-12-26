@@ -9,6 +9,7 @@ import { buildContext } from "./engine/build.js";
 import type { ContextScope } from "./engine/types.js";
 import { resolveThread } from "./ingest.js";
 import type { EncryptedStores } from "./memory/stores.js";
+import { futurePath } from "./paths.js";
 import { settingsAllowed } from "./permissions.js";
 import { distillPlaybook } from "./prompts/distill.js";
 import { redactContent } from "./redact.js";
@@ -273,9 +274,13 @@ export function localTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalT
       outputSchema: { text: z.string() },
       failed: "The voice note could not be turned into text. Check that whisper.cpp and its model work.",
       async run({ audioPath }) {
-        assertAllowed(config, deps.homedir);
+        // The very places the user said yes to: a link in the project can lead elsewhere a moment later.
+        const { modelPath, audioDir } = config.voice;
+        const fixed = { ...config, voice: { ...config.voice, modelPath: modelPath && futurePath(modelPath), audioDir: audioDir && futurePath(audioDir) } };
+        assertAllowed(fixed, deps.homedir);
         const { keyFiles } = await buildContext(config, [fileConnector], null, "files");
-        const text = await transcribeAudio(audioPath, config, keyFiles.flatMap((file) => file.path.split(/[/._-]/)));
+        assertAllowed(fixed, deps.homedir);
+        const text = await transcribeAudio(audioPath, fixed, keyFiles.flatMap((file) => file.path.split(/[/._-]/)));
         return say(text, { text });
       },
     }),

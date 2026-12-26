@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { allowSettings, settingsRequest } from "../src/permissions.js";
@@ -137,6 +138,22 @@ describe("telemetry ping", () => {
     expect(await ping(8)).toBe(true);
     expect(ids).toHaveLength(2);
     expect(ids[0]).toEqual(ids[1]);
+  });
+
+  it("leaves the ping to another ctxfile that is just starting too", async () => {
+    let calls = 0;
+    const ping = (config = configWith({ enabled: true })) =>
+      sendPingIfDue(config, { stateFilePath, homedir: dir, fetchImpl: () => ((calls += 1), Promise.resolve(new Response("{}"))) });
+    const other = new Database(path.join(dir, "telemetry.lock"));
+    other.exec("BEGIN EXCLUSIVE");
+    try {
+      expect(await ping()).toBe(false);
+      expect(calls).toBe(0);
+    } finally {
+      other.close();
+    }
+    expect(await ping()).toBe(true);
+    expect(calls).toBe(1);
   });
 
   it("skips sending if the weekly limit cannot be recorded", async () => {

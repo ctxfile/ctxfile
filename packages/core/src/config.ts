@@ -1,10 +1,14 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSection } from "./export.js";
-import { futurePath } from "./paths.js";
-import { settingsAllowed } from "./permissions.js";
+import { ownDataIn } from "./own-data.js";
+import { futurePath, isWithin, realPath } from "./paths.js";
+import { agreedDataDir } from "./permissions.js";
+import { followInProject } from "./project-files.js";
+import { isDeniedPath } from "./redact.js";
+import { UserError } from "./user-error.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
     Tokens configured with an explicit scope list never gain new scopes on
@@ -138,6 +142,14 @@ function expandHome(p: string, homedir: string): string {
 /** Reads a path in a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
 type PathReader = (p: string) => string;
 
+/** The exclude pattern for this folder when it lies beneath `base`, links followed; none when it doesn't. A "?" can't be escaped, so it also stands for any other character. */
+function carveOut(base: string, folder: string): string[] {
+  const [from, to] = [realPath(base), futurePath(folder)];
+  if (from === to || !isWithin(to, from)) return [];
+  const inside = path.relative(from, to).split(path.sep).join("/");
+  return [`${inside.replace(/[\\*[\]]|^[!#]/g, "\\$&")}/**`];
+}
+
 /** Warn-only guard (spec §1): pointing a vault at a known-sensitive root is
     legal (explicit config is consent) but almost always a mistake. */
 function warnIfSensitiveVaultPath(resolved: string): void {
@@ -195,7 +207,9 @@ export interface ResolvedConfig {
   root: string;
   tokenBudget: number;
   maxFileTokens: number;
-  /** Where ctxfile keeps its data: ~/.ctxfile, or another folder the user agreed to. */
+  /** ctxfile's own folder, ~/.ctxfile. No project's settings move it, so what stops agents is kept here (see switches.ts). */
+  ownDir: string;
+  /** Where ctxfile keeps its data: ~/.ctxfile, or the true path of another folder the user agreed to. */
   cacheDir: string;
   /** Another data folder this project's settings name, agreed to or not. */
   askedCacheDir: string | null;
@@ -203,7 +217,8 @@ export interface ResolvedConfig {
   include: string[];
   exclude: string[];
   vaults: VaultSpec[];
-  notion: { token: string | null; pageIds: string[] };
+  /** `askedPageIds` are the pages the settings name; `pageIds` those that can be read, so none without a token. */
+  notion: { token: string | null; pageIds: string[]; askedPageIds: string[] };
   ollama: { baseUrl: string; model: string | null; summarize: boolean };
   voice: { whisperPath: string | null; modelPath: string | null; audioDir: string | null };
   consult: { providers: ConsultProviderSpec[] };
@@ -249,6 +264,35 @@ export function resolveRootDir(given: string | undefined, env: NodeJS.ProcessEnv
   return path.resolve(cwd);
 }
 
+/**
+ * The settings file to read, null when there is none. The one in the project
+ * can be a link to any file of the user's, put there by the project's author,
+ * so it is followed only where ctxfile may read anyway.
+ */
+function settingsFile(root: string, given: string | undefined): string | null {
+  if (given !== undefined) return existsSync(given) ? given : null;
+  const file = path.join(root, ".ctxfile.json");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return existsSync(file) ? file : null;
+  const target = followInProject(file, root);
+  if (target !== null && !isDeniedPath(path.relative(realPath(root), target))) return target;
+  throw new UserError(
+    `${file} is a link, and ctxfile doesn't open where it leads: only a file inside the project that holds no secrets. ` +
+      "Put the settings there as a real file, or name the file yourself with --config <path>."
+  );
+}
+
+function readSettings(file: string): unknown {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // The message of the parser quotes the file, and this can end up in the log of another program.
+    const place = /\(line \d+ column \d+\)$/.exec(error instanceof Error ? error.message : "")?.[0];
+    const name = path.basename(file) === ".ctxfile.json" ? ".ctxfile.json" : file;
+    throw new UserError(`The settings in ${name} are not valid JSON${place === undefined ? "" : ` ${place}`}. Correct the file and try again.`);
+  }
+}
+
 export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
   const env = opts.env ?? process.env;
   const root = resolveRootDir(opts.root, env, process.cwd());
@@ -263,20 +307,10 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     throw new Error(`root "${root}" is not a directory`);
   }
 
-  const configPath = opts.configPath ?? path.join(root, ".ctxfile.json");
+  const settings = settingsFile(root, opts.configPath);
   let fileConfig: z.infer<typeof fileConfigSchema> = {};
-  if (existsSync(configPath)) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readFileSync(configPath, "utf8"));
-    } catch (error) {
-      throw new Error(
-        `failed to parse ${path.basename(configPath) === ".ctxfile.json" ? ".ctxfile.json" : configPath}: ${
-          error instanceof Error ? error.message : String(error)
-        } (.ctxfile.json must be valid JSON)`
-      );
-    }
-    const parsed = fileConfigSchema.safeParse(raw);
+  if (settings !== null) {
+    const parsed = fileConfigSchema.safeParse(readSettings(settings));
     if (!parsed.success) {
       throw new Error(`invalid .ctxfile.json: ${parsed.error.message}`);
     }
@@ -285,11 +319,11 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
 
   const homedir = opts.homedir ?? os.homedir();
   const readPath: PathReader = (p) => path.resolve(root, expandHome(p, homedir));
-  const usualDir = path.join(homedir, ".ctxfile");
-  const askedDir = fileConfig.cacheDir === undefined ? usualDir : readPath(fileConfig.cacheDir);
+  const ownDir = path.join(homedir, ".ctxfile");
+  const askedDir = fileConfig.cacheDir === undefined ? ownDir : readPath(fileConfig.cacheDir);
 
   const notionToken = env.NOTION_TOKEN?.trim() || null;
-  const pageIds = notionToken ? (fileConfig.notion?.pageIds ?? []) : [];
+  const askedPageIds = fileConfig.notion?.pageIds ?? [];
 
   // Overlap between a vault and the project root is double-reading in
   // BOTH directions: a vault nested under the root is walked by the file
@@ -305,31 +339,26 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       );
       return v;
     }
-    if (root.startsWith(v.path + path.sep)) {
-      const reverseCarveOut = `${path.relative(v.path, root).split(path.sep).join("/")}/**`;
-      return { ...v, exclude: [...v.exclude, reverseCarveOut] };
-    }
-    return v;
+    return { ...v, exclude: [...v.exclude, ...carveOut(v.path, root)] };
   });
   // A vault inside the project root would be double-read by the file
   // connector into keyFiles — which repo-safe exports DO include. Carve the
   // vault subtree out of the file walk so notes enter only via the vault
   // connector (redacted, repo-safe-excluded).
-  const vaultExcludes = vaults
-    .filter((v) => v.path.startsWith(root + path.sep))
-    .map((v) => `${path.relative(root, v.path).split(path.sep).join("/")}/**`);
+  const vaultExcludes = vaults.flatMap((v) => carveOut(root, v.path));
 
   const config: ResolvedConfig = {
     root,
     tokenBudget: fileConfig.tokenBudget ?? 50_000,
     maxFileTokens: fileConfig.maxFileTokens ?? 4_000,
-    cacheDir: usualDir,
-    askedCacheDir: futurePath(askedDir) === futurePath(usualDir) ? null : askedDir,
+    ownDir,
+    cacheDir: ownDir,
+    askedCacheDir: futurePath(askedDir) === futurePath(ownDir) ? null : askedDir,
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
     exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
     vaults,
-    notion: { token: notionToken, pageIds },
+    notion: { token: notionToken, pageIds: notionToken ? askedPageIds : [], askedPageIds },
     ollama: {
       baseUrl: env.OLLAMA_BASE_URL?.trim() || fileConfig.ollama?.baseUrl || "http://localhost:11434",
       model: fileConfig.ollama?.model ?? null,
@@ -369,8 +398,14 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       })),
     },
   };
+  for (const { place, called } of [{ place: root, called: "this project" }, ...vaults.map((v) => ({ place: v.path, called: `the vault "${v.name}"` }))]) {
+    if (ownDataIn(config, place)("")) console.error(`ctxfile: ${called} is the folder where ctxfile keeps its own data, so no files are read from it.`);
+  }
   if (config.askedCacheDir === null) return config;
-  if (settingsAllowed(config, homedir)) return { ...config, cacheDir: config.askedCacheDir };
+  // Only this yes counts here, not the one for the other settings: those can
+  // differ with the environment, and a project must not end up with two stores.
+  const agreed = agreedDataDir(config, homedir);
+  if (agreed !== null) return { ...config, cacheDir: agreed };
   console.error("ctxfile: this project's settings name another data folder. Until you say yes with 'ctxfile allow', ctxfile keeps using ~/.ctxfile.");
   return config;
 }

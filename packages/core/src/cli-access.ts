@@ -1,17 +1,17 @@
-import { existsSync, lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "./config.js";
 import { confirmOnTerminal } from "./cli-tasks.js";
 import {
   allowSettings,
+  changeSessionSources,
   everywhereSources,
   SESSION_SOURCES,
   sessionSources,
-  setSessionSources,
-  settingsAllowed,
-  settingsRequest,
   type SessionSource,
+  wholeAllowed,
+  wholeRequest,
 } from "./permissions.js";
 
 /**
@@ -72,13 +72,13 @@ const say = (text: string): void => console.error(text);
 export async function runAllow(argv: string[], { homedir, confirm = confirmOnTerminal, out = say }: AccessDeps = {}): Promise<void> {
   const args = parse(argv, []);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const request = settingsRequest(config);
+  const request = wholeRequest(config);
   if (request === null) {
     out("ctxfile: this project asks for nothing that needs your OK.");
     return;
   }
   out(`This project wants to:\n${request.asks.map((ask) => `  - ${ask}`).join("\n")}`);
-  if (settingsAllowed(config, homedir)) {
+  if (wholeAllowed(config, homedir)) {
     out("ctxfile: you already said yes to this. If these settings change, ctxfile asks again.");
     return;
   }
@@ -97,21 +97,21 @@ export async function runSessions(argv: string[], { homedir, confirm = confirmOn
   const everywhere = args.flags.has("--everywhere");
   const { root } = loadConfig({ root: args.root, configPath: args.configPath });
   const where = everywhere ? "every project" : root;
-  const before = everywhere ? everywhereSources(homedir) : sessionSources(root, homedir);
   if (command === "list") {
+    const before = everywhere ? everywhereSources(homedir) : sessionSources(root, homedir);
     out(`Chats ctxfile may read about ${where}:\n${SESSION_SOURCES.map((tool) => `  ${tool.padEnd(12)} ${before.includes(tool) ? "on" : "off"}`).join("\n")}`);
     return;
   }
   if (command !== "on" && command !== "off") throw new Error(`unknown command "${command}"; use on, off or no command (see 'ctxfile --help')`);
 
   const chosen = named.length === 0 ? [...SESSION_SOURCES] : named.map(toSource);
-  const next = command === "on" ? [...before, ...chosen] : before.filter((tool) => !chosen.includes(tool));
   if (command === "on" && !(await confirm(`Let ctxfile read your chats from ${chosen.join(", ")} about ${where}? Excerpts then go to the AI tools that use ctxfile here, with the secrets it recognizes taken out.`))) {
     out("ctxfile: nothing changed.");
     return;
   }
-  setSessionSources(everywhere ? "everywhere" : root, next, homedir);
-  out(`ctxfile: ${command === "on" ? "reading" : "no longer reading"} chats from ${chosen.join(", ")} for ${where}.`);
+  // The question can stay open for long, so the change is made to the choice as it is now.
+  const now = changeSessionSources(everywhere ? "everywhere" : root, { [command]: chosen }, homedir);
+  out(`ctxfile: ${command === "on" ? "reading" : "no longer reading"} chats from ${chosen.join(", ")} for ${where}. On now: ${now.join(", ") || "none"}.`);
 }
 
 function toSource(name: string): SessionSource {
@@ -120,20 +120,63 @@ function toSource(name: string): SessionSource {
   return source;
 }
 
-/** What the former paid version left behind, and nothing that holds the user's own data. */
-const OBSOLETE = ["license.key", "license-cache.key", "pro"];
+/** What the former add-on's installer wrote into its folder. */
+const ADD_ON_NAME = "ctxfile-pro-install";
+const ADD_ON_ARCHIVE = "ctxfile-pro.tgz";
+/** Where it prepared an update, or put the version before that; left behind when it was stopped. */
+const ADD_ON_FOLDER = /^pro(-staging-[A-Za-z0-9]{6}(-previous)?)?$/;
+
+const isAddOnManifest = (file: string): boolean => {
+  try {
+    return (JSON.parse(readFileSync(file, "utf8")) as { name?: unknown } | null)?.name === ADD_ON_NAME;
+  } catch {
+    return false;
+  }
+};
+
+function isAddOnFile(folder: string, name: string): boolean {
+  const file = path.join(folder, name);
+  if (name === ADD_ON_ARCHIVE) return true;
+  if (name === "node_modules") return existsSync(path.join(file, "@ctxfile"));
+  return (name === "package.json" || name === "package-lock.json") && isAddOnManifest(file);
+}
+
+/** What the former paid version left behind, its folders that hold nothing else, and what in them isn't from it. */
+function findLeftovers(homedir: string): { ours: string[]; folders: string[]; theirs: string[] } {
+  const base = path.join(homedir, ".ctxfile");
+  const names = existsSync(base) ? readdirSync(base) : [];
+  const ours = ["license.key", "license-cache.key"].filter((name) => names.includes(name)).map((name) => path.join(base, name));
+  const [folders, theirs]: [string[], string[]] = [[], []];
+  for (const folder of names.filter((name) => ADD_ON_FOLDER.test(name)).map((name) => path.join(base, name))) {
+    if (isLink(folder)) ours.push(folder);
+    else if (statSync(folder).isDirectory()) {
+      const inside = readdirSync(folder);
+      const known = inside.filter((name) => isAddOnFile(folder, name));
+      ours.push(...known.map((name) => path.join(folder, name)));
+      const others = inside.filter((name) => !known.includes(name));
+      if (others.length === 0) folders.push(folder);
+      else if (known.length > 0) theirs.push(...others.map((name) => path.join(folder, name)));
+    }
+  }
+  return { ours, folders, theirs };
+}
+
+const list = (files: string[]): string => files.map((file) => `  ${file}`).join("\n");
 
 export async function runCleanup(argv: string[], { homedir = os.homedir(), out = say }: AccessDeps = {}): Promise<void> {
   const args = parse(argv, ["--yes"]);
   if (args.words.length > 0) throw new Error("cleanup takes no arguments (see 'ctxfile --help')");
-  const found = OBSOLETE.map((name) => path.join(homedir, ".ctxfile", name)).filter((file) => existsSync(file) || isLink(file));
-  if (found.length === 0) out("ctxfile: Nothing left from the former paid version.");
+  const { ours, folders, theirs } = findLeftovers(homedir);
+  const found = list([...ours, ...folders]);
+  const kept = theirs.length === 0 ? "" : `\nThese are not from ctxfile, so they stay:\n${list(theirs)}`;
+  if (found === "") out("ctxfile: Nothing left from the former paid version.");
   else if (args.flags.has("--yes")) {
     // Never follows links: an add-on linked to a folder elsewhere loses the link, not the folder.
-    for (const file of found) rmSync(file, { recursive: true, force: true });
-    out(`ctxfile: removed\n${found.map((file) => `  ${file}`).join("\n")}`);
+    for (const file of ours) rmSync(file, { recursive: true, force: true });
+    for (const folder of folders) rmdirSync(folder); // goes only when it is empty
+    out(`ctxfile: removed\n${found}${kept}`);
   } else {
-    out(`Left from the former paid version, no longer used:\n${found.map((file) => `  ${file}`).join("\n")}\nRemove them with: ctxfile cleanup --yes`);
+    out(`Left from the former paid version, no longer used:\n${found}${kept}\nRemove them with: ctxfile cleanup --yes`);
   }
 }
 

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
+import { BusyError, withLock } from "../lock.js";
 import { UserError } from "../user-error.js";
 
 const SERVICE = "ctxfile";
@@ -157,23 +157,13 @@ function createKey({ keychain, homedir }: Search): Buffer {
   return getOrCreateFileKey(path.join(homedir, ".ctxfile", "memory.key"));
 }
 
-/**
- * Runs `work` while no other ctxfile on this computer does. SQLite holds the
- * lock, so the system lets go of it when a program dies. `work` has to be
- * done when it returns.
- */
+/** Runs `work` while no other ctxfile on this computer does. */
 function alone<T>(homedir: string, patience: number, work: () => T): T {
-  const dir = path.join(homedir, ".ctxfile");
-  mkdirSync(dir, { recursive: true });
-  const lock = new Database(path.join(dir, "memory.lock"), { timeout: patience });
   try {
-    return lock.transaction(work).exclusive();
+    return withLock(path.join(homedir, ".ctxfile", "memory.lock"), patience, work);
   } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code !== "string" || !code.startsWith("SQLITE_BUSY")) throw error;
+    if (!(error instanceof BusyError)) throw error;
     throw new KeyUnavailableError("Another ctxfile is setting up encrypted memory right now. Try again in a moment.");
-  } finally {
-    lock.close();
   }
 }
 

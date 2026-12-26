@@ -3,7 +3,7 @@ import path from "node:path";
 import { loadOrCreateApprovalKey, presentTask, trustedApproverKeys } from "./approval-keys.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
 import { IngestStore } from "./storage/ingest-store.js";
-import { readTasksSwitch, writeTasksSwitch } from "./storage/task-store.js";
+import { remainingTasksStop, switchTasks, tasksOff } from "./switches.js";
 import { addPushTarget, listPushTargets, removePushTarget, testPushTarget, type PushTargetKind } from "./sync/push-targets.js";
 import { loadVaultConfig, type VaultConfig } from "./sync/vault.js";
 import {
@@ -252,8 +252,9 @@ export async function runTasks(argv: string[], deps: TasksCliDeps = {}): Promise
       console.error("ctxfile: tasks stay off");
       return;
     }
-    writeTasksSwitch(config.cacheDir, { off: sub === "off", at: iso(now) });
-    console.error(sub === "off" ? "ctxfile: tasks are OFF everywhere ('ctxfile tasks on' turns them back on)" : "ctxfile: tasks are on");
+    switchTasks(config, { off: sub === "off", at: iso(now) });
+    if (sub === "off") console.error("ctxfile: tasks are OFF everywhere ('ctxfile tasks on' turns them back on)");
+    else console.error(`ctxfile: ${remainingTasksStop(config) ?? "tasks are on"}`);
     return;
   }
 
@@ -281,8 +282,7 @@ export async function runTasks(argv: string[], deps: TasksCliDeps = {}): Promise
 
     switch (sub) {
       case "list": {
-        const switchState = readTasksSwitch(config.cacheDir);
-        if (switchState.off) console.error("ctxfile: tasks are OFF ('ctxfile tasks on' to re-enable)");
+        if (tasksOff(config)) console.error("ctxfile: tasks are OFF ('ctxfile tasks on' to re-enable)");
         const tasks = store.tasks
           .list(config.root, now)
           .map((t) => presentTask(t, trusted))
@@ -400,7 +400,7 @@ export async function runTasks(argv: string[], deps: TasksCliDeps = {}): Promise
       }
       case "status": {
         const counts = store.tasks.counts(config.root, now);
-        out(`tasks: ${readTasksSwitch(config.cacheDir).off ? "OFF" : "on"}  ·  proposals: ${config.tasks.proposals}`);
+        out(`tasks: ${tasksOff(config) ? "OFF" : "on"}  ·  proposals: ${config.tasks.proposals}`);
         out(`open: ${counts.open}  ·  unapproved proposals: ${counts.proposals}  ·  waiting on your yes: ${counts.awaitingApproval}`);
         return;
       }

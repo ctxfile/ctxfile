@@ -75,6 +75,16 @@ describe("the dashboard's local features", () => {
     expect(sessionSources(root, home)).toEqual([]);
   });
 
+  it("shows the Notion pages a project names, also when the dashboard has no token", async () => {
+    await start({ notion: { pageIds: ["page-1"] } });
+    const settings = async () => ((await json(await api("state"))) as { permissions: { settings: { hash: string; asks: string[]; allowed: boolean } } }).permissions.settings;
+    const before = await settings();
+    expect(before).toMatchObject({ asks: ["read the Notion pages page-1 with your NOTION_TOKEN"], allowed: false });
+    await post("permissions/settings", { hash: before.hash });
+    expect(await settings()).toMatchObject({ allowed: true });
+    expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home }), home)).toBe(true);
+  });
+
   it("takes the user's OK for the settings they saw, and only for those", async () => {
     await start(asking);
     const stale = await post("permissions/settings", { hash: "0".repeat(64) });
@@ -109,10 +119,12 @@ describe("the dashboard's local features", () => {
     expect(await json(await api("memory"))).toEqual({ entries: [] });
     expect(await json(await api("playbooks"))).toEqual({ entries: [] });
     expect(getKey).not.toHaveBeenCalled();
-    expect(existsSync(path.join(home, "data", "memory.db"))).toBe(false);
+    const kept = path.join(config.cacheDir, "memory.db");
+    expect(existsSync(kept)).toBe(false);
 
     const memory = await stores.memory();
     memory.remember({ agentId: "claude", kind: "fact", content: "one", provenance: "test" });
+    expect(existsSync(kept)).toBe(true);
     const { id } = memory.remember({ agentId: "codex", kind: "fact", content: "two", provenance: "test" });
     const { entries } = (await json(await api("memory"))) as { entries: { id: string; agentId: string; content: string }[] };
     expect(entries.map(({ agentId, content }) => [agentId, content]).sort()).toEqual([["claude", "one"], ["codex", "two"]]);

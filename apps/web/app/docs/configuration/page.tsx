@@ -153,7 +153,7 @@ export default function Configuration() {
               <td>[]</td>
               <td>
                 Providers for <code>consult</code> and playbooks. They wait for <code>ctxfile allow</code> unless they run on
-                this computer without a key. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
+                this computer without a key, at a plain address such as <code>http://localhost:1234/v1</code>. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
                 <code>openai-compatible</code> | <code>openrouter</code> | <code>ollama</code>), <code>model</code>,{" "}
                 <code>baseUrl</code>, <code>apiKeyEnv</code>: the <em>name</em> of the env var holding the key,
                 never the key itself. The <code>openrouter</code> type defaults <code>baseUrl</code> to
@@ -164,12 +164,12 @@ export default function Configuration() {
             <tr>
               <td>voice.whisperPath</td>
               <td>None</td>
-              <td>Name or path of your whisper.cpp program for voice notes. A program inside the project is never run.</td>
+              <td>Name or path of your whisper.cpp program for voice notes. A program inside the project, or reached through a link in it, is never run.</td>
             </tr>
             <tr>
               <td>voice.modelPath</td>
               <td>None</td>
-              <td>Path to the whisper model file.</td>
+              <td>Path to the whisper model file. Voice notes need it.</td>
             </tr>
             <tr>
               <td>voice.audioDir</td>
@@ -186,7 +186,8 @@ export default function Configuration() {
               <td>repo-safe</td>
               <td>
                 Default profile for <code>ctxfile export</code>: <code>repo-safe</code> | <code>full</code> |{" "}
-                <code>custom</code>. See <Link href="/docs/export">Cloud agents</Link>.
+                <code>custom</code>. One with your chats, notes or Notion pages has to be named with{" "}
+                <code>--profile</code> as well. See <Link href="/docs/export">Cloud agents</Link>.
               </td>
             </tr>
             <tr>
@@ -195,7 +196,8 @@ export default function Configuration() {
               <td>
                 Section allowlist used by the <code>custom</code> profile: <code>plan</code>,{" "}
                 <code>gitState</code>, <code>keyFiles</code>, <code>keyFileContent</code>,{" "}
-                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>.
+                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>, <code>notes</code>,{" "}
+                <code>noteContent</code>.
               </td>
             </tr>
             <tr>

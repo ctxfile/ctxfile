@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -93,8 +93,24 @@ describe("EncryptedMemoryStore", () => {
 
   it("stores no plaintext on disk", () => {
     store.remember({ agentId: "a", kind: "decision", content: "SUPERSECRETPLAINTEXT", provenance: "agent:a" });
-    const raw = readFileSync(path.join(dir, "memory.db"));
-    expect(raw.includes(Buffer.from("SUPERSECRETPLAINTEXT"))).toBe(false);
+    const onDisk = () =>
+      readdirSync(dir)
+        .filter((name) => name.startsWith("memory.db"))
+        .map((name) => ({ name, raw: readFileSync(path.join(dir, name)) }));
+    const reader = new Database(path.join(dir, "memory.db"), { readonly: true });
+    const row = reader.prepare("SELECT * FROM memories").get() as Record<string, unknown>;
+    reader.close();
+    expect(row.agent_id).toBe("a");
+    expect(JSON.stringify(row)).not.toContain("SUPERSECRETPLAINTEXT");
+
+    // While the store is open, what was just written lies in the write-ahead log.
+    const open = onDisk();
+    expect(open.find(({ name }) => name === "memory.db-wal")!.raw.includes(Buffer.from("agent:a"))).toBe(true);
+    store.close();
+    const closed = onDisk();
+    expect(closed.find(({ name }) => name === "memory.db")!.raw.includes(Buffer.from("agent:a"))).toBe(true);
+    for (const { raw } of [...open, ...closed]) expect(raw.includes(Buffer.from("SUPERSECRETPLAINTEXT"))).toBe(false);
+    store = new EncryptedMemoryStore(path.join(dir, "memory.db"), key);
   });
 
   it("recall with wrong-key store exposes nothing", () => {

@@ -36,6 +36,8 @@ describe("ctxfile serve (the HTTP door)", () => {
       tokens: [
         { name: "full", value: "tok-full-secret", scopes: ["read:context", "write:sessions"] },
         { name: "readonly", value: "tok-ro-secret", scopes: ["read:context"] },
+        // The settings don't stop anybody from using a name twice.
+        { name: "full", value: "tok-namesake-secret", scopes: ["read:context"] },
       ],
     });
     url = new URL(`http://127.0.0.1:${running.port}/mcp`);
@@ -93,7 +95,7 @@ describe("ctxfile serve (the HTTP door)", () => {
     await expect(client.connect(transport)).rejects.toThrow();
   });
 
-  it("binds an MCP session to the token that opened it", async () => {
+  it.each(["tok-ro-secret", "tok-namesake-secret"])("binds an MCP session to the token that opened it, not to its name: %s is refused", async (other) => {
     const a = await connect("tok-full-secret", "session-owner");
     const sessionId = a.transport.sessionId;
     expect(sessionId).toBeTruthy();
@@ -102,12 +104,13 @@ describe("ctxfile serve (the HTTP door)", () => {
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
-        authorization: "Bearer tok-ro-secret",
+        authorization: `Bearer ${other}`,
         "mcp-session-id": sessionId as string,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list" }),
     });
     expect(response.status).toBe(401);
+    expect((await a.client.listTools()).tools.length).toBeGreaterThan(0);
     await a.client.close();
   });
 

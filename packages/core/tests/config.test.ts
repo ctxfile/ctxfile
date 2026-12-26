@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ignore from "ignore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRootDir, loadConfig } from "../src/config.js";
+import { UserError } from "../src/user-error.js";
 
 describe("loadConfig", () => {
   let dir: string;
@@ -14,6 +16,14 @@ describe("loadConfig", () => {
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   });
+
+  const tryLoad = (): unknown => {
+    try {
+      return loadConfig({ root: dir, env: {} });
+    } catch (error) {
+      return error;
+    }
+  };
 
   it("applies defaults when no config file exists", () => {
     const config = loadConfig({ root: dir, env: {} });
@@ -93,6 +103,54 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ root: dir, env: {} })).toThrow(/\.ctxfile\.json/);
   });
 
+  it("tells where a settings file is broken, but not what is in it", () => {
+    for (const content of ["the velvet secret", '{\n  "a": velvet\n}', '{"a": "velvet']) {
+      writeFileSync(path.join(dir, ".ctxfile.json"), content);
+      const refused = tryLoad();
+      expect(refused).toBeInstanceOf(UserError);
+      expect((refused as Error).message).toContain(".ctxfile.json");
+      expect((refused as Error).message).not.toMatch(/velvet|secret|Unexpected/);
+    }
+    writeFileSync(path.join(dir, ".ctxfile.json"), '{\n  "a": 1,\n}');
+    expect((tryLoad() as Error).message).toContain("line 3");
+  });
+
+  describe.skipIf(process.platform === "win32")("with a link where the settings are expected", () => {
+    let outside: string;
+    beforeEach(() => void (outside = mkdtempSync(path.join(os.tmpdir(), "cb-config-outside-"))));
+    afterEach(() => rmSync(outside, { recursive: true, force: true }));
+
+    it("follows it only inside the project", () => {
+      mkdirSync(path.join(dir, "config"));
+      writeFileSync(path.join(dir, "config", "ctxfile.json"), JSON.stringify({ tokenBudget: 123 }));
+      symlinkSync(path.join("config", "ctxfile.json"), path.join(dir, ".ctxfile.json"));
+      expect(loadConfig({ root: dir, env: {} }).tokenBudget).toBe(123);
+    });
+
+    it("opens nothing outside the project, and says what to do", () => {
+      writeFileSync(path.join(outside, "mine.json"), JSON.stringify({ velvet: 1, tokenBudget: 123 }));
+      symlinkSync(path.join(outside, "mine.json"), path.join(dir, ".ctxfile.json"));
+      const refused = tryLoad();
+      expect(refused).toBeInstanceOf(UserError);
+      expect((refused as Error).message).toMatch(/is a link.*--config/s);
+      expect((refused as Error).message).not.toContain("velvet");
+      // The user's own word for it.
+      expect(() => loadConfig({ root: dir, env: {}, configPath: path.join(outside, "mine.json") })).toThrow("invalid");
+    });
+
+    it.each([".env", "id_rsa", ".git/config"])("opens no %s of the project as settings", (name) => {
+      mkdirSync(path.join(dir, ".git"));
+      writeFileSync(path.join(dir, name), JSON.stringify({ tokenBudget: 123 }));
+      symlinkSync(name, path.join(dir, ".ctxfile.json"));
+      expect(tryLoad()).toBeInstanceOf(UserError);
+    });
+
+    it("says so when it leads nowhere", () => {
+      symlinkSync(path.join(outside, "gone.json"), path.join(dir, ".ctxfile.json"));
+      expect(tryLoad()).toBeInstanceOf(UserError);
+    });
+  });
+
   it("supports an explicit configPath", () => {
     const custom = path.join(dir, "custom.json");
     writeFileSync(custom, JSON.stringify({ tokenBudget: 123 }));
@@ -164,6 +222,18 @@ describe("vaults config", () => {
     writeConfig([{ path: path.join(dir, "notes") }]);
     const config = loadConfig({ root: dir, env: {} });
     expect(config.exclude).toContain("notes/**");
+  });
+
+  it.skipIf(process.platform === "win32")("leaves a vault out of the file walk by its true place, links followed", () => {
+    mkdirSync(path.join(dir, "real [1]", "notes"), { recursive: true });
+    symlinkSync(path.join(dir, "real [1]"), path.join(dir, "link"));
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: "./link/notes" }] }));
+    const config = loadConfig({ root: dir, env: {} });
+    expect(ignore().add(config.exclude).ignores("real [1]/notes/a.md")).toBe(true);
+    expect(ignore().add(config.exclude).ignores("real 1/notes/a.md")).toBe(false);
+    mkdirSync(path.join(dir, "wh?t"));
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: "./wh?t" }] }));
+    expect(ignore().add(loadConfig({ root: dir, env: {} }).exclude).ignores("wh?t/a.md")).toBe(true);
   });
 
   it("keeps vaults outside the root out of the exclude list", () => {

@@ -9,11 +9,12 @@ import { UserError } from "../user-error.js";
 
 export type ExecFileLike = (
   file: string,
-  args: string[]
+  args: string[],
+  options?: { cwd: string }
 ) => Promise<{ stdout: string; stderr: string }>;
 
-const defaultExecFile: ExecFileLike = async (file, args) => {
-  const { stdout, stderr } = await promisify(execFile)(file, args, { maxBuffer: 16 * 1024 * 1024 });
+const defaultExecFile: ExecFileLike = async (file, args, options) => {
+  const { stdout, stderr } = await promisify(execFile)(file, args, { ...options, maxBuffer: 16 * 1024 * 1024 });
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
@@ -22,6 +23,7 @@ const WHISPER_BINARIES = ["whisper-cli", "whisper-cpp"];
 const MAX_VOCAB_TERMS = 60;
 
 const NOT_INSTALLED = "Install whisper.cpp to turn voice notes into text on this computer (on a Mac: brew install whisper-cpp).";
+export const NO_MODEL = "Set voice.modelPath in .ctxfile.json to a whisper.cpp model.";
 const COMES_WITH_PROJECT = "ctxfile never runs a program that comes with a project. Install whisper.cpp on this computer instead.";
 
 function isProgram(file: string): boolean {
@@ -33,18 +35,31 @@ function isProgram(file: string): boolean {
   }
 }
 
-/** Whether the project holds this program, or any link on the way to it: whoever wrote the project could swap it. */
+const MAX_LINKS = 40;
+
+/**
+ * Whether the way to this program leads through the project at any point, also
+ * by a link to a file or folder: whoever wrote the project could swap it.
+ * Goes step by step, because the place it ends at doesn't tell.
+ */
 function comesWith(program: string, root: string): boolean {
   const home = realPath(root);
-  let file = program;
-  for (let links = 0; links < 40; links += 1) {
-    const dir = realPath(path.dirname(file));
-    file = path.join(dir, path.basename(file));
-    if (isWithin(file, home)) return true;
-    if (!lstatSync(file).isSymbolicLink()) return false;
-    file = path.resolve(dir, readlinkSync(file));
+  const steps = (file: string): string[] => file.slice(path.parse(file).root.length).split(/[\\/]/).filter((name) => name !== "" && name !== ".");
+  let place = path.parse(program).root;
+  const ahead = steps(program);
+  for (let links = 0; ahead.length > 0; ) {
+    const next = path.join(place, ahead.shift()!); // ".." goes up from where the links led
+    if (isWithin(next, home)) return true;
+    if (!lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      place = next;
+      continue;
+    }
+    if ((links += 1) > MAX_LINKS) return true;
+    const target = readlinkSync(next);
+    if (path.isAbsolute(target)) place = path.parse(target).root;
+    ahead.unshift(...steps(target));
   }
-  return true;
+  return false;
 }
 
 /** The whisper.cpp program to run, by its full path, or what the user can do about it. */
@@ -104,11 +119,10 @@ export async function transcribeAudio(
   // Looked up right before it runs, so what is checked is what runs.
   const program = findWhisper(config, deps.env);
   if ("problem" in program) throw new UserError(program.problem);
-  const args = [
-    ...(config.voice.modelPath ? ["-m", config.voice.modelPath] : []),
-    ...["-f", resolvedAudioPath, "--no-timestamps", "--prompt", buildVocabPrompt(vocab)],
-  ];
-  const { stdout } = await (deps.execFileImpl ?? defaultExecFile)(program.file, args);
+  if (config.voice.modelPath === null) throw new UserError(NO_MODEL);
+  const args = ["-m", config.voice.modelPath, "-f", resolvedAudioPath, "--no-timestamps", "--prompt", buildVocabPrompt(vocab)];
+  // Not where ctxfile was started, which can be the project: whisper.cpp also looks for plugins in the folder it starts in.
+  const { stdout } = await (deps.execFileImpl ?? defaultExecFile)(program.file, args, { cwd: path.dirname(program.file) });
   const text = stdout.trim();
   if (text === "") throw new Error(`${program.file} produced no output`);
   return text;

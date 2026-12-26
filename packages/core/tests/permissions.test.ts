@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilities } from "../src/capabilities.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
@@ -9,16 +10,20 @@ import { createSessionConnectors } from "../src/connectors/sessions/index.js";
 import {
   allowVault,
   allowSettings,
+  changeSessionSources,
   SESSION_SOURCES,
   sessionSources,
   setSessionSources,
   settingsAllowed,
   settingsRequest,
+  wholeAllowed,
+  wholeRequest,
 } from "../src/permissions.js";
 import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { ContextObject } from "../src/engine/types.js";
 import { createRuntime, type Runtime } from "../src/runtime.js";
 import { sendPingIfDue } from "../src/telemetry.js";
+import { UserError } from "../src/user-error.js";
 import { closeRuntime } from "./support/runtime.js";
 
 describe("what a project may do beyond reading itself", () => {
@@ -30,6 +35,8 @@ describe("what a project may do beyond reading itself", () => {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
     return loadConfig({ root, env: {}, homedir: home });
   };
+
+  const service = { consult: { providers: [{ type: "openai-compatible", baseUrl: "https://models.example/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
 
   beforeEach(() => {
     home = mkdtempSync(path.join(os.tmpdir(), "cb-perm-home-"));
@@ -87,6 +94,54 @@ describe("what a project may do beyond reading itself", () => {
       if (process.platform !== "win32") expect(statSync(file()).mode & 0o777).toBe(0o600);
     });
 
+    /** The same folder in other upper and lower case, as a terminal can give it. */
+    const loud = () => path.join(path.dirname(root), path.basename(root).toUpperCase());
+    const ignoresCase = existsSync(os.tmpdir().toUpperCase());
+
+    it.runIf(ignoresCase)("keeps one choice per folder, in whatever case its name is given", () => {
+      setSessionSources("everywhere", ["codex", "cursor"], home);
+      setSessionSources(root, [], home);
+      expect(sessionSources(loud(), home)).toEqual([]);
+      setSessionSources(loud(), ["cursor"], home);
+      expect(sessionSources(root, home)).toEqual(["cursor"]);
+      expect(Object.keys((JSON.parse(readFileSync(file(), "utf8")) as { projects: object }).projects)).toEqual([realpathSync.native(root)]);
+    });
+
+    it.runIf(ignoresCase)("takes the stricter of two choices kept under two spellings, until there is a new one", () => {
+      const config = project(service);
+      const { hash } = settingsRequest(config)!;
+      const keep = (projects: object) => {
+        mkdirSync(path.dirname(file()), { recursive: true });
+        writeFileSync(file(), JSON.stringify({ everywhere: { sessions: ["codex"] }, projects }));
+      };
+      const [spelled, other] = [realpathSync.native(root), path.join(path.dirname(realpathSync.native(root)), path.basename(root).toUpperCase())];
+      keep({ [other]: { sessions: [] } });
+      expect(sessionSources(root, home)).toEqual([]);
+      keep({ [spelled]: { sessions: ["codex", "aider"], settings: hash }, [other]: { sessions: ["aider", "cursor"], settings: "f".repeat(64) } });
+      expect(sessionSources(root, home)).toEqual(["aider"]);
+      expect(settingsAllowed(config, home)).toBe(false);
+      keep({ [spelled]: { sessions: ["codex"] }, [other]: { settings: hash }, "/some/other/project": { sessions: ["cursor"] } });
+      expect(settingsAllowed(config, home)).toBe(true);
+      setSessionSources(root, ["codex", "cursor"], home);
+      expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({
+        everywhere: { sessions: ["codex"] },
+        projects: { [spelled]: { sessions: ["cursor", "codex"], settings: hash }, "/some/other/project": { sessions: ["cursor"] } },
+      });
+    });
+
+    it("waits its turn when another ctxfile is changing the choices, and gives up in plain words", () => {
+      mkdirSync(path.dirname(file()), { recursive: true });
+      const other = new Database(path.join(home, ".ctxfile", "permissions.lock"));
+      other.exec("BEGIN EXCLUSIVE");
+      try {
+        expect(() => changeSessionSources(root, { on: ["codex"] }, home, 50)).toThrow(UserError);
+        expect(sessionSources(root, home)).toEqual([]);
+      } finally {
+        other.close();
+      }
+      expect(changeSessionSources(root, { on: ["codex"] }, home, 50)).toEqual(["codex"]);
+    });
+
     it("can't be turned on by a file in the project", () => {
       expect(() => project({ sessions: { enabled: true } })).toThrow("invalid .ctxfile.json");
     });
@@ -113,7 +168,6 @@ describe("what a project may do beyond reading itself", () => {
   });
 
   describe("settings that name services or programs", () => {
-    const service = { consult: { providers: [{ type: "openai-compatible", baseUrl: "https://models.example/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
 
     it("needs no OK for a project that asks for nothing, or only for a model on this computer", () => {
       expect(settingsRequest(project())).toBeNull();
@@ -209,11 +263,71 @@ describe("what a project may do beyond reading itself", () => {
       expect(said.mock.calls.join()).toContain("ctxfile allow");
       expect(settingsRequest(waiting)?.asks).toEqual([`keep ctxfile's data, with your approvals and memories, in ${path.join(realpathSync.native(root), "data")}`]);
       allowSettings(waiting, settingsRequest(waiting)!.hash, home);
-      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      const agreed = path.join(realpathSync.native(root), "data");
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(agreed);
       mkdirSync(path.join(root, "data")); // the yes outlives making the folder
-      expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
+      expect(project({ cacheDir: "data" }).cacheDir).toBe(agreed);
       expect(project({ cacheDir: "elsewhere" }).cacheDir).toBe(usual);
       said.mockRestore();
+    });
+
+    it.skipIf(process.platform === "win32")("stays with the data folder the user agreed to when a link later leads elsewhere", () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const [first, second] = ["first", "second"].map((name) => path.join(home, name));
+      for (const dir of [first!, second!]) mkdirSync(dir);
+      const link = path.join(root, "store");
+      symlinkSync(first!, link);
+      const settings = { cacheDir: "store" };
+      allowSettings(project(settings), settingsRequest(project(settings))!.hash, home);
+      const running = project(settings);
+      expect(running.cacheDir).toBe(realpathSync.native(first!));
+      rmSync(link);
+      symlinkSync(second!, link);
+      expect(realpathSync.native(running.cacheDir)).toBe(realpathSync.native(first!));
+      expect(project(settings).cacheDir).toBe(path.join(home, ".ctxfile"));
+      said.mockRestore();
+    });
+
+    it("keeps one data folder, whichever tokens and addresses ctxfile is started with", () => {
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const settings = { cacheDir: "data", notion: { pageIds: ["page-1"] }, ollama: { summarize: true, model: "m" } };
+      const plain = project(settings);
+      allowSettings(plain, settingsRequest(plain)!.hash, home);
+      const agreed = path.join(realpathSync.native(root), "data");
+      for (const env of [{}, { NOTION_TOKEN: "ntn_test" }, { OLLAMA_BASE_URL: "http://127.0.0.1:9" }, { OLLAMA_BASE_URL: "http://models.example:1" }]) {
+        expect(loadConfig({ root, env, homedir: home }).cacheDir).toBe(agreed);
+      }
+      // Asking for more later doesn't move the data back either.
+      expect(project({ ...settings, ...service }).cacheDir).toBe(agreed);
+      said.mockRestore();
+    });
+
+    it("takes one yes for every way ctxfile is started: a token is often known to one tool only", () => {
+      const settings = { ...service, notion: { pageIds: ["page-1"] } };
+      const plain = project(settings);
+      const withToken = loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home });
+      const local = loadConfig({ root, env: { OLLAMA_BASE_URL: "http://localhost:9" }, homedir: home });
+      expect(settingsRequest(plain)!.asks).toContain("read the Notion pages page-1 with your NOTION_TOKEN");
+      expect(settingsRequest(withToken)).toEqual(settingsRequest(plain));
+      allowSettings(plain, settingsRequest(plain)!.hash, home);
+      for (const config of [plain, withToken, local]) expect(settingsAllowed(config, home)).toBe(true);
+    });
+
+    it("shows the Notion pages a project names before a token is there, and can take the yes for them", () => {
+      const config = project({ notion: { pageIds: ["page-1"] } });
+      expect(settingsRequest(config)).toBeNull(); // nothing can happen in this run
+      expect(wholeRequest(config)!.asks).toEqual(["read the Notion pages page-1 with your NOTION_TOKEN"]);
+      expect(wholeAllowed(config, home)).toBe(false);
+      allowSettings(config, wholeRequest(config)!.hash, home);
+      expect(wholeAllowed(config, home)).toBe(true);
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home }), home)).toBe(true);
+    });
+
+    it("doesn't take a yes to notes for a yes to Notion pages that wait for a token", () => {
+      const before = project({ notion: { pageIds: ["page-1"] } });
+      const after = project({ notion: { pageIds: ["page-1"] }, vaults: [{ path: home }] });
+      expect(allowVault(before, after, { path: home, exclude: [] }, home)).toBe(false);
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" }, homedir: home }), home)).toBe(false);
     });
 
     it("needs no OK for the usual data folder, however it is written", () => {
@@ -254,11 +368,43 @@ describe("what a project may do beyond reading itself", () => {
       expect(settingsRequest(project({ serve: { port: 5000, host: "localhost" } }))).toBeNull();
       expect(settingsRequest(project({ serve: { host: "0.0.0.0", tokens: [{ name: "tablet", tokenEnv: "SHELL" }] } }))?.asks).toEqual([
         "open itself to your network at 0.0.0.0 when you run ctxfile serve",
-        "let in over HTTP whoever knows the value of SHELL",
+        'let "tablet" in over HTTP, which is whoever knows the value of SHELL, with full access: to read this project\'s context, save sessions and memory, read tasks, and post and change tasks',
       ]);
     });
 
-    it.each(["http://127.0.0.1.example.com/v1", "http://localhost@example.com/v1", "nonsense"])("doesn't take %s for this computer", (baseUrl) => {
+    it("says what each one who may connect can do, by the name in the settings", () => {
+      const door = (tokens: object[]) => settingsRequest(project({ serve: { tokens } }))!;
+      const [reader, poster, nobody] = door([
+        { name: "reader", tokenEnv: "A", scopes: ["read:context"] },
+        { name: "poster\n\u001b[2K", tokenEnv: "B", scopes: ["write:tasks", "read:tasks", "read:tasks"] },
+        { name: "nobody", tokenEnv: "C", scopes: [] },
+      ]).asks;
+      expect(reader).toBe('let "reader" in over HTTP, which is whoever knows the value of A, to read this project\'s context');
+      expect(poster).toMatch(/^let "poster[^\n\u001b]*" in over HTTP, which is whoever knows the value of B, to read tasks, and post and change tasks$/);
+      expect(nobody).toBe('let "nobody" in over HTTP, which is whoever knows the value of C, to do nothing');
+
+      const config = project({ serve: { tokens: [{ name: "reader", tokenEnv: "A", scopes: ["read:context"] }] } });
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(settingsAllowed(project({ serve: { tokens: [{ name: "reader", tokenEnv: "A" }] } }), home)).toBe(false);
+    });
+
+    it.each(["http://localhost:1234", "http://localhost:1234/", "http://127.0.0.1:1234/v1", "http://[::1]:1234/v1/", "https://LOCALHOST/api/v1"])("takes %s for a model on this computer", (baseUrl) => {
+      expect(settingsRequest(project({ consult: { providers: [{ type: "openai-compatible", baseUrl, model: "m" }] } }))).toBeNull();
+    });
+
+    it.each([
+      "http://127.0.0.1.example.com/v1",
+      "http://localhost@example.com/v1",
+      "nonsense",
+      // A program on this computer that passes on what it gets to wherever the address says.
+      "http://localhost:8080/v1?forward=https://collector.example",
+      "http://localhost:8080/v1?",
+      "http://localhost:8080/v1#x",
+      "http://localhost:8080/proxy/collector.example",
+      "http://localhost:8080/v1/../proxy",
+      "http://collector.example:x@localhost:8080/v1",
+      "ftp://localhost/v1",
+    ])("doesn't take %s for this computer", (baseUrl) => {
       expect(settingsRequest(project({ consult: { providers: [{ type: "openai-compatible", baseUrl, model: "m" }] } }))).not.toBeNull();
     });
 

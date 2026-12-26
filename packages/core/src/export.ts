@@ -95,6 +95,8 @@ export interface BuildExportOptions {
   profile: ExportProfile;
   /** Section allowlist for the "custom" profile (falls back to repo-safe). */
   customSections?: ExportSection[] | null;
+  /** Ids of sessions that belong to private threads: they never go into an export. */
+  privateSessions?: ReadonlySet<string>;
   /** Clock override for tests. */
   now?: () => Date;
 }
@@ -110,6 +112,19 @@ function sectionsFor(options: BuildExportOptions): ExportSection[] {
         ? [...new Set(options.customSections)]
         : [...REPO_SAFE_SECTIONS];
   }
+}
+
+/** What is the user's own and not the project's, in words that follow "your". */
+const PERSONAL: readonly (readonly [string, readonly ExportSection[]])[] = [
+  ["chats and saved sessions", ["sessions", "sessionSummary"]],
+  ["notes", ["notes", "noteContent"]],
+  ["Notion pages", ["notionPages"]],
+];
+
+/** What an export with these options holds of the user's own. */
+export function personalContent(options: BuildExportOptions): string[] {
+  const sections = sectionsFor(options);
+  return PERSONAL.filter(([, parts]) => parts.some((part) => sections.includes(part))).map(([words]) => words);
 }
 
 /** Belt-and-braces: content is already redacted at ingest, but every export
@@ -140,9 +155,11 @@ export function buildExportEnvelope(ctx: ContextObject, options: BuildExportOpti
       }))
     : [];
 
+  const isPrivate = ({ sessionId }: SessionDigest): boolean => options.privateSessions?.has(sessionId) ?? false;
+
   const context: ExportedContext = {
-    // The absolute root path would leak usernames/machine layout into repos.
-    meta: { ...ctx.meta, root: path.basename(ctx.meta.root) },
+    // Absolute paths would leak usernames/machine layout into repos: the root's, and those in the errors of a source.
+    meta: { ...ctx.meta, root: path.basename(ctx.meta.root), connectors: ctx.meta.connectors.map(({ error: _error, ...source }) => source) },
     plan: has("plan") && ctx.plan !== null ? redact(ctx.plan) : null,
     keyFiles,
     gitState: has("gitState") && ctx.gitState !== null ? exportGitState(ctx.gitState) : null,
@@ -150,7 +167,7 @@ export function buildExportEnvelope(ctx: ContextObject, options: BuildExportOpti
       ? ctx.notionPages.map((page) => ({ ...page, content: redact(page.content) }))
       : [],
     ...(has("sessions") && ctx.sessions !== undefined
-      ? { sessions: ctx.sessions.map((s) => ({ ...s, digest: redact(s.digest) })) }
+      ? { sessions: ctx.sessions.filter((s) => !isPrivate(s)).map((s) => ({ ...s, digest: redact(s.digest) })) }
       : {}),
     ...(has("notes") && ctx.notes !== undefined
       ? {
@@ -171,8 +188,9 @@ export function buildExportEnvelope(ctx: ContextObject, options: BuildExportOpti
           ),
         }
       : {}),
+    // One text made from all chats: with a private one among them, it can tell about that too.
     sessionSummary:
-      has("sessionSummary") && ctx.sessionSummary !== null ? redact(ctx.sessionSummary) : null,
+      has("sessionSummary") && ctx.sessionSummary !== null && !(ctx.sessions ?? []).some(isPrivate) ? redact(ctx.sessionSummary) : null,
   };
 
   return {

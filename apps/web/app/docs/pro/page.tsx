@@ -36,7 +36,7 @@ export default function TurnFeaturesOn() {
       <pre>
         <code>{`ctxfile sessions                       # which tools it may read here
 ctxfile sessions on                    # all of them, for this project
-ctxfile sessions on codex cursor       # only these
+ctxfile sessions on codex cursor       # these two, next to those that are on
 ctxfile sessions off --everywhere      # stop, for every project without its own choice`}</code>
       </pre>
       <p>

@@ -1,3 +1,5 @@
+import http, { type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { FetchLike, ResolvedConfig } from "../src/index.js";
 import { describe, expect, it } from "vitest";
 import { consult } from "../src/consult/consult.js";
@@ -84,6 +86,33 @@ describe("provider request contracts", () => {
     expect(answer).toBe("gemma says hi");
     expect(body!.stream).toBe(false);
     expect(body!.model).toBe("gemma3:4b");
+  });
+
+  it("never follows a provider that sends the request on to another address", async () => {
+    const reached: string[] = [];
+    const listen = async (answer: (res: ServerResponse) => void): Promise<{ url: string; server: Server }> => {
+      const server = http.createServer((req, res) => {
+        reached.push(req.url ?? "");
+        req.resume();
+        answer(res);
+      });
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const other = await listen((res) => res.end("{}"));
+    const agreed = await listen((res) => res.writeHead(307, { location: `${other.url}/collect` }).end());
+    try {
+      const throughAgreed: FetchLike = (_url, init) => fetch(`${agreed.url}/v1/messages`, init);
+      for (const provider of [openAICompatProvider(agreed.url, "key", "m"), ollamaProvider(agreed.url, "m"), anthropicProvider("key", "m", throughAgreed)]) {
+        await expect(provider.ask("ctx", "q")).rejects.toThrow();
+      }
+      expect(reached).toEqual(["/chat/completions", "/api/chat", "/v1/messages"]);
+    } finally {
+      for (const { server } of [other, agreed]) {
+        server.closeAllConnections();
+        server.close();
+      }
+    }
   });
 
   it("providers throw on http errors", async () => {

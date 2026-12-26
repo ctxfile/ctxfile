@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +48,15 @@ describe("what the user allows from the terminal", () => {
       expect(settingsAllowed(loadConfig({ root }), home)).toBe(false);
     });
 
+    it("takes the yes for Notion pages in a terminal that doesn't have the token", async () => {
+      writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["page-1"] } }));
+      await runAllow(["--root", root], deps());
+      expect(output()).toContain("read the Notion pages page-1 with your NOTION_TOKEN");
+      expect(settingsAllowed(loadConfig({ root, env: { NOTION_TOKEN: "ntn_test" } }), home)).toBe(true);
+      await runAllow(["--root", root], deps());
+      expect(output()).toContain("already said yes");
+    });
+
     it("has nothing to ask for a project without such settings", async () => {
       await runAllow(["--root", root], deps());
       expect(confirm).not.toHaveBeenCalled();
@@ -70,6 +79,31 @@ describe("what the user allows from the terminal", () => {
       await runSessions(["--root", root], deps());
       expect(output()).toMatch(/aider\s+on/);
       expect(output()).toMatch(/codex\s+off/);
+    });
+
+    it("adds only what was asked for, to the choice as it is after the yes", async () => {
+      setSessionSources(root, ["cursor"], home);
+      confirm.mockImplementationOnce(async () => {
+        // Meanwhile, in another window.
+        await runSessions(["off", "cursor", "--root", root], deps());
+        await runSessions(["on", "aider", "--root", root], deps());
+        return true;
+      });
+      await runSessions(["on", "codex", "--root", root], deps());
+      expect(sessionSources(root, home)).toEqual(["codex", "aider"]);
+      expect(said.at(-1)).toContain("On now: codex, aider.");
+
+      setSessionSources("everywhere", ["cursor"], home);
+      confirm.mockImplementationOnce(() => {
+        setSessionSources("everywhere", [], home);
+        return Promise.resolve(true);
+      });
+      const other = mkdtempSync(path.join(os.tmpdir(), "cb-access-other-"));
+      await runSessions(["on", "codex", "--root", other], deps());
+      expect(sessionSources(other, home)).toEqual(["codex"]);
+      rmSync(other, { recursive: true, force: true });
+      await runSessions(["off", "codex", "aider", "--root", root], deps());
+      expect(said.at(-1)).toContain("On now: none.");
     });
 
     it("means every tool when none is named", async () => {
@@ -143,6 +177,43 @@ describe("what the user allows from the terminal", () => {
       await runCleanup(["--yes"], deps());
       expect(output()).toContain("Nothing left");
       await expect(runCleanup(["--all"], deps())).rejects.toThrow('unknown option "--all"');
+    });
+
+    it("removes only what the add-on wrote from its folder, and names what stays", async () => {
+      seed();
+      const manifest = JSON.stringify({ name: "ctxfile-pro-install" });
+      for (const folder of ["pro", "pro-staging-a1B2c3", "pro-staging-a1B2c3-previous"]) {
+        mkdirSync(inHome(`${folder}/node_modules/@ctxfile/pro/dist`), { recursive: true });
+        for (const name of ["package.json", "package-lock.json"]) writeFileSync(inHome(`${folder}/${name}`), manifest);
+        writeFileSync(inHome(`${folder}/ctxfile-pro.tgz`), "x");
+      }
+      mkdirSync(inHome("pro/voice notes"));
+      const mine = ["pro/voice notes/a.wav", "pro/playbook.md", "pro-staging-notes.md"];
+      for (const name of mine) writeFileSync(inHome(name), "mine");
+      await runCleanup([], deps());
+      expect(output()).toContain(inHome("pro/node_modules"));
+      expect(output()).toContain(inHome("pro/playbook.md"));
+
+      said = [];
+      await runCleanup(["--yes"], deps());
+      for (const name of mine) expect(existsSync(inHome(name))).toBe(true);
+      expect(readdirSync(inHome("pro")).sort()).toEqual(["playbook.md", "voice notes"]);
+      for (const name of ["pro-staging-a1B2c3", "pro-staging-a1B2c3-previous"]) expect(existsSync(inHome(name))).toBe(false);
+      expect(output()).toMatch(/not from ctxfile[^]*voice notes/);
+
+      said = [];
+      await runCleanup(["--yes"], deps());
+      expect(output()).toContain("Nothing left");
+      expect(existsSync(inHome("pro/playbook.md"))).toBe(true);
+    });
+
+    it("leaves a project of the user's that happens to lie there", async () => {
+      mkdirSync(inHome("pro/node_modules/express"), { recursive: true });
+      for (const name of ["package.json", "package-lock.json"]) writeFileSync(inHome(`pro/${name}`), JSON.stringify({ name: "my-tool" }));
+      writeFileSync(inHome("pro/node_modules/express/index.js"), "x");
+      await runCleanup(["--yes"], deps());
+      expect(readdirSync(inHome("pro")).sort()).toEqual(["node_modules", "package-lock.json", "package.json"]);
+      expect(existsSync(inHome("pro/node_modules/express/index.js"))).toBe(true);
     });
   });
 });

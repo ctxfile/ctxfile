@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { realPath } from "./paths.js";
+import { placeInProject } from "./project-files.js";
 
 /**
  * `ctxfile hooks install`: a managed pre-commit block that regenerates the
@@ -44,10 +46,34 @@ export function resolveHooksDir(root: string): string {
   return path.isAbsolute(out) ? out : path.resolve(root, out);
 }
 
+/** The path of `file` from the top of the project git works on; null when it isn't in there. */
+function pathInProject(root: string, file: string): string | null {
+  let top: string;
+  try {
+    top = realPath(execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch {
+    return null; // a repository without files
+  }
+  for (let folder = path.dirname(file); ; folder = path.dirname(folder)) {
+    if (realPath(folder) === top) return path.relative(folder, file);
+    if (path.dirname(folder) === folder) return null;
+  }
+}
+
+/** The pre-commit hook. Hooks can be part of the project, as with husky: then no link may lead to the user's other files. */
+function resolveHook(root: string): string {
+  const hookPath = path.join(resolveHooksDir(root), "pre-commit");
+  const inside = pathInProject(root, hookPath);
+  // What lies in .git doesn't come with the project.
+  if (inside !== null && inside.split(path.sep)[0] !== ".git") {
+    placeInProject(hookPath.slice(0, -inside.length), inside, { links: "folders" });
+  }
+  return hookPath;
+}
+
 export function installHook(root: string): HookInstallResult {
-  const hooksDir = resolveHooksDir(root);
-  mkdirSync(hooksDir, { recursive: true });
-  const hookPath = path.join(hooksDir, "pre-commit");
+  const hookPath = resolveHook(root);
+  mkdirSync(path.dirname(hookPath), { recursive: true });
 
   if (!existsSync(hookPath)) {
     writeFileSync(hookPath, `#!/bin/sh\n\n${HOOK_BLOCK}\n`, "utf8");
@@ -74,7 +100,7 @@ export interface HookUninstallResult {
 }
 
 export function uninstallHook(root: string): HookUninstallResult {
-  const hookPath = path.join(resolveHooksDir(root), "pre-commit");
+  const hookPath = resolveHook(root);
   if (!existsSync(hookPath)) return { hookPath, removed: false };
 
   const existing = readFileSync(hookPath, "utf8");
