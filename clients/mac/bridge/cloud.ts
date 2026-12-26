@@ -2,15 +2,20 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import {
   deriveBlobId,
+  enrollApprovalKey,
+  fetchApproverKeyIds,
   HttpRelayStore,
   IngestStore,
+  loadOrCreateApprovalKey,
   loadVaultConfig,
   parseSyncPayload,
   readBehaviorState,
   SyncClient,
   unlockVault,
   type RelayStore,
+  type SessionSyncPayload,
   type SyncEntry,
+  type VaultConfig,
 } from "ctxfile";
 import { z } from "zod";
 import { sharedRoot } from "./unified.js";
@@ -36,31 +41,82 @@ export interface CloudResult {
   applied?: number;
 }
 
+interface Shared {
+  entry: SyncEntry;
+  /** Sent only if the vault already has the record of this name, because it would tell something new otherwise. */
+  after?: string;
+}
+
+/** A removed session: which one it was, and nothing of what was in it. */
+function removal(entry: SyncEntry, session: SessionSyncPayload): SyncEntry {
+  const rest: SessionSyncPayload = {
+    ...session,
+    summary: "",
+    key_decisions: [],
+    files_touched: [],
+    open_items: [],
+    thread_title: null,
+    continues_from: null,
+    state: null,
+    gotchas: [],
+    artifacts: [],
+    suggested_first_prompt: null,
+    transcript: null,
+  };
+  return { ...entry, payload: new TextEncoder().encode(JSON.stringify(rest)) };
+}
+
 // The desktop scope deliberately excludes full provider transcripts and what is in private threads.
 // The mark itself goes along, or the user's other computers would go on sharing a thread that became private.
-function publicEntries(entries: SyncEntry[], store: IngestStore, path: string) {
+// So do its freeze, and that something was removed.
+function publicEntries(entries: SyncEntry[], store: IngestStore, path: string): Shared[] {
   const known = new Set(store.listThreads(path).map(({ title }) => title.toLowerCase()));
   const parsed = entries.map((entry) => ({ entry, value: parseSyncPayload(entry.payload) }));
   // Private threads that aren't here, whose mark is all there is to go by.
   const hidden = new Set(parsed.flatMap(({ value }) => (value?.kind === "thread" && value.private && !known.has(value.title.toLowerCase()) ? [value.title.toLowerCase()] : [])));
-  return parsed.flatMap(({ entry, value }) => {
+  return parsed.flatMap(({ entry, value }): Shared[] => {
     if (!value) return [];
-    if (value.kind === "memory") return [entry];
+    const itself = { entry, after: entry.naturalId };
+    // A rule that waits for approval may have been given in a private thread. The store doesn't keep in which.
+    if (value.kind === "memory") return [value.scope === "project" && value.status === "pending" ? itself : { entry }];
+    if (value.kind === "session" && value.deleted) return [{ ...itself, entry: removal(entry, value) }];
     if (value.kind === "session" && value.transcript) return [];
-    if (value.kind === "thread") return hidden.has(value.title.toLowerCase()) ? [] : [entry];
-    const thread = value.kind === "session" ? value.thread_title : z.object({ thread: z.string() }).safeParse(value).data?.thread;
-    if (typeof thread !== "string" || hidden.has(thread.toLowerCase()) || store.threadIsPrivate(path, thread)) return [];
-    return [entry];
+    if (value.kind === "session" && value.thread_title === null) return [{ entry }];
+    const thread = value.kind === "thread" ? value.title : value.kind === "session" ? value.thread_title : value.thread;
+    if (typeof thread !== "string" || hidden.has(thread.toLowerCase())) return [];
+    if (value.kind === "thread") return [value.private ? itself : { entry }];
+    if (!store.threadIsPrivate(path, thread)) return [{ entry }];
+    return value.kind === "task_freeze" ? [{ entry, after: "thread:" + thread.toLowerCase() }] : [];
   });
 }
 
-/** Sends the mark of a private thread only where the thread was known before it became private. */
-function discreet(relay: RelayStore, marks: ReadonlySet<string>): RelayStore {
+/** Sends some records only if the vault already has another one, or an earlier version of the same. */
+function discreet(relay: RelayStore, after: ReadonlyMap<string, string>): RelayStore {
+  const kept = new Set<string>();
   return {
-    list: () => relay.list(),
+    async list() {
+      const all = await relay.list();
+      for (const { id } of all) kept.add(id);
+      return all;
+    },
     get: (id) => relay.get(id),
-    put: async (id, ...rest) => (marks.has(id) && !(await relay.get(id)) ? false : relay.put(id, ...rest)),
+    async put(id, ...rest) {
+      const needed = after.get(id);
+      return needed !== undefined && !kept.has(needed) ? false : relay.put(id, ...rest);
+    },
   };
+}
+
+/** Lets the user's other computers trust what is approved here, and the other way round. Without it, approved tasks go on waiting there. */
+async function exchangeApprovers(config: VaultConfig, store: IngestStore, cache: string, transport: typeof fetch) {
+  try {
+    await enrollApprovalKey(config, loadOrCreateApprovalKey(cache), transport);
+    const trusted = await fetchApproverKeyIds(config, transport);
+    if (trusted) store.setTrustedApproverKeys(trusted);
+  } catch {
+    // Everything else can still be shared. The next synchronization tries again.
+    console.error("Approval keys unavailable");
+  }
 }
 
 export async function cloud(request: CloudRequest, cache: string): Promise<CloudResult> {
@@ -102,27 +158,29 @@ export async function cloud(request: CloudRequest, cache: string): Promise<Cloud
   const key = await unlockVault(config, request.key, verified);
   const store = new IngestStore(join(cache, "ingest.db"));
   try {
+    await exchangeApprovers(config, store, cache, transport);
     const source = store.syncSource(path);
-    const marks = new Set<string>();
+    const after = new Map<string, string>();
     const client = new SyncClient(
       {
         ...source,
         async snapshot() {
-          const entries = publicEntries(await source.snapshot(), store, path);
-          for (const { naturalId, payload } of entries) {
-            const value = parseSyncPayload(payload);
-            if (value?.kind === "thread" && value.private) marks.add(await deriveBlobId(key, naturalId));
+          const shared = publicEntries(await source.snapshot(), store, path);
+          after.clear();
+          for (const { entry, after: needed } of shared) {
+            if (needed) after.set(await deriveBlobId(key, entry.naturalId), await deriveBlobId(key, needed));
           }
-          return entries;
+          return shared.map(({ entry }) => entry);
         },
         async apply(entries) {
           const isThread = ({ payload }: SyncEntry) => parseSyncPayload(payload)?.kind === "thread";
+          const wanted = () => publicEntries(entries, store, path).map(({ entry }) => entry);
           // Threads first: whether one is private here decides about what is in it.
-          const threads = await source.apply(publicEntries(entries, store, path).filter(isThread));
-          return threads + (await source.apply(publicEntries(entries, store, path).filter((entry) => !isThread(entry))));
+          const threads = await source.apply(wanted().filter(isThread));
+          return threads + (await source.apply(wanted().filter((entry) => !isThread(entry))));
         },
       },
-      discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), marks),
+      discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), after),
       key,
     );
     return await client.sync();
