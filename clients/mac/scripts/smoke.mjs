@@ -228,13 +228,15 @@ async function voiceStation() {
   const exited = once(child, "exit");
   const timer = setTimeout(() => child.kill(), 15000);
   const frames = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  // Several changes can come in one frame, and then no other follows. So the latest one counts too.
+  let latest;
   const next = async (wanted) => {
-    for (;;) {
+    while (!latest || !wanted(latest)) {
       const { value, done } = await frames.next();
-      assert.ok(!done, "Voice station ended early");
-      const frame = JSON.parse(value);
-      if (wanted(frame)) return frame;
+      assert.ok(!done, "Voice station ended before this was true: " + wanted);
+      latest = JSON.parse(value);
     }
+    return latest;
   };
   const send = (frame) => child.stdin.write(JSON.stringify(frame) + "\n");
   try {
