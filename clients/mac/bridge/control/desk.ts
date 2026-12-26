@@ -4,7 +4,7 @@ import { clean } from "../protection.js";
 import type { Direction, Driver, Element, Key, View, Window } from "./driver.js";
 import { address, asSaid, carries, isSaid, isSearch, isTrick, search, theirs, typedAddress } from "./addresses.js";
 import { opensFreely, reachOf, type Reach } from "./apps.js";
-import { heldBy, isAddressBar, isChoice, isField, isLookup, isMenu, isSecretField, meaning, weight, written } from "./rules.js";
+import { filled, heldBy, isAddressBar, isField, isLookup, isSecretField, meaning, seemsPrivate, weight, written } from "./rules.js";
 
 /** A refusal the agent can read. */
 export class Refused extends Error {}
@@ -61,25 +61,32 @@ interface Field {
 }
 /** What a field holds, or what was typed there when the app doesn't say. */
 interface Content {
-  label: string;
-  value?: string;
+  element: Element;
+  value: string;
   text: string;
-  /** Only for the user to fill in, so it is never said aloud. */
-  secret: boolean;
+  /** The app shows that something may be there, but not what. */
+  unknown: boolean;
 }
 /** Counters of new messages and the mark for unsaved changes come and go. Any other new title is another page, chat or document. */
 const steady = (title: string) => title.replace(/^\s*(?:(?:[•●*]|\(\d{1,4}\+?\))\s*)+/, "").replace(/\s+[—–-]\s+edited$/i, "").trim();
 const within = (label: string) => (label ? " in " + quote(label) : "");
 const inside = ({ app, title }: Window) => " in " + app + (title.trim() && title.trim() !== app ? ", in the window " + quote(title) : "");
 const named = ({ label }: Element) => (label ? quote(label) : "a button without a name");
+/** One field for the question. Secrets are named, so the user knows about them, but never said aloud. */
+function said({ element, value, text, unknown }: Content): string[] {
+  const where = within(element.label);
+  if (value.trim() && isSecretField(element)) return ["with something" + (where || " in a field") + " that only you may fill in"];
+  const seems = text ? undefined : seemsPrivate(value);
+  if (seems) return ["with what looks like " + seems + where];
+  if (value.trim()) return ["with " + whole(value) + where];
+  if (text) return ["after typing " + whole(text) + where];
+  return unknown ? ["with something that can’t be read" + where] : [];
+}
 /** Everything a press may send, for the question. */
 function along(contents: Content[]): string {
-  const all = contents
-    .filter(({ value, text, secret }) => !secret && (value?.trim() || text))
-    .map(({ label, value, text }) => (value?.trim() ? "with " + whole(value) : "after typing " + whole(text)) + within(label));
-  const said = [...new Set(all)];
-  const rest = said.length - FIELDS;
-  return (said.length ? ", " : "") + said.slice(0, FIELDS).join(" and ") + (rest > 0 ? " and " + rest + " more fields" : "");
+  const all = [...new Set(contents.flatMap(said))];
+  const rest = all.length - FIELDS;
+  return (all.length ? ", " : "") + all.slice(0, FIELDS).join(" and ") + (rest > 0 ? " and " + rest + " more fields" : "");
 }
 
 /** What one agent may do on this computer for one task. Every rule is kept here, whatever the agent was told on screen. */
@@ -266,40 +273,35 @@ export class Desk {
     return { window, view, element };
   }
   /**
-   * Everything that goes along: what the fields that were typed in hold by now, the one this is about, and
-   * what was filled in before, such as who a message is for. What is being looked for stays where it is.
+   * Everything that goes along: what the fields that were typed in hold by now, the one this is about, and what
+   * was filled in before, such as who a message is for. Fields that look like a search come last, as they may not be one.
    */
   private contents({ window, view: { elements }, element }: Spot): Content[] {
     const typed = this.fields.get(window.id) ?? [];
-    const others = elements.filter((item) => isField(item) && !typed.some((field) => known(field.element) === known(item)));
-    const own = others.filter((item) => known(item) === known(element));
-    const before = others.filter((item) => !own.includes(item) && !isLookup(item, elements) && !isAddressBar(item, elements) && heldBy(item, elements)?.trim());
-    const value = (field: Element) => {
-      const now = elements.find((item) => known(item) === known(field));
-      return now && heldBy(now, elements);
+    const now = (field: Element) => elements.find((item) => known(item) === known(field));
+    const content = (field: Element, text = "") => {
+      const item = now(field);
+      return { element: field, text, ...(item ? heldBy(item, elements) : { value: "", unknown: false }) };
     };
-    return [
-      ...typed.map((field) => ({ element: field.element, value: value(field.element), text: field.text })),
-      ...[...own, ...before].map((item) => ({ element: item, value: value(item), text: "" })),
-    ].map(({ element: item, ...held }) => ({ label: item.label, ...held, secret: isSecretField(item) }));
-  }
-  /** Whether something the user could see set on the form, such as the account it is sent from, is set to something else now. */
-  private setAnew(before: Spot, { view: { elements } }: Spot): boolean {
-    return before.view.elements.filter(isChoice).some((old) => {
-      const same = elements.find((item) => known(item) === known(old));
-      // Menus often show what was chosen as their name.
-      const now = same ?? (isMenu(old) ? elements.find(({ index, role }) => index === old.index && role === old.role) : undefined);
-      return now && (now.label !== old.label || now.value !== old.value);
-    });
+    // A browser shows where the page is from, which goes nowhere.
+    const page = (item: Element) => window.reach === "page" && isAddressBar(item, elements);
+    const others = elements.filter((item) => isField(item) && !typed.some((field) => known(field.element) === known(item)) && (known(item) === known(element) || !page(item)));
+    const last = (item: Element) => (known(item) === known(element) ? 0 : isLookup(item, elements) ? 2 : 1);
+    return [...typed.map((field) => content(field.element, field.text)), ...others.sort((a, b) => last(a) - last(b)).map((item) => content(item))];
   }
   /** Asks, then makes sure that all the user heard about still is as it was. An answer can take minutes. */
   private async confirm(what: string, spot: Spot): Promise<Spot> {
-    const about = (place: Spot) => JSON.stringify([meaning(place.element, place.view.elements), written(place.element, place.view.elements), this.contents(place)]);
+    const about = (place: Spot) => {
+      const { elements } = place.view;
+      // Fields may get other numbers, as long as they are the same otherwise.
+      const contents = this.contents(place).map(({ element, value, text }) => [element.label, value, text]);
+      return JSON.stringify([meaning(place.element, elements), written(place.element, elements), contents, filled(elements)]);
+    };
     // Reading the window again can change which fields are followed, so what was heard is noted first.
     const heard = about(spot);
     await this.ask(what);
     const now = await this.again(spot);
-    if (about(now) !== heard || this.setAnew(spot, now)) throw new Refused("The window changed in the meantime. Look at it again.");
+    if (about(now) !== heard) throw new Refused("The window changed in the meantime. Look at it again.");
     return now;
   }
 

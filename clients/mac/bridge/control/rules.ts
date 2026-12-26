@@ -59,7 +59,31 @@ const unclear = whole(vague);
 const bare = new RegExp("^(?:" + vague + ")$", "iu");
 /** Letters of a language that isn't in the lists above, so nobody here can tell what the word does. */
 const foreign = /(?![a-zàáâãäçèéêëìíîïñòóôõöùúûüßæœ])\p{L}/iu;
-const secret = /passw|passcode|passphrase|kennwort|contraseña|mot de passe|senha|wachtwoord|\bpin\b|one.?time|verification code|security code|\bcv[cv]\b|card number|\biban\b|social security|\bssn\b/i;
+/** Passwords, keys, codes that are used once, and card numbers. A field that asks for one is only for the user. */
+const secret = new RegExp(
+  [
+    "passw|passcode|passphrase|\\bpin\\b|one.?time|\\b(?:otp|2fa|ssn|iban|token)\\b|(?:verification|security|confirmation|authentication|authenticator|login|sign.?in|sms|2fa|recovery|backup) code|\\bc[sv][cv]2?\\b",
+    "(?:api|access|secret|private|recovery|encryption).?key|client secret|(?:seed|recovery) phrase|card number|(?:credit|debit) card|social security",
+    "kennwort|(?:api|zugangs|zugriffs|geheim).?schlüssel|einmal.?(?:code|pass)|(?:bestätigungs|sicherheits|verifizierungs).?code|prüf(?:code|nummer)|kartennummer|kreditkarte",
+    "mot de passe|clé (?:d['’]?)?(?:api|accès|secrète)|\\bjeton\\b|code (?:de vérification|de sécurité|de confirmation|à usage unique)|numéro de (?:la )?carte",
+    "contraseña|clave (?:de )?(?:la )?(?:api|acceso|secreta|privada)|código de (?:verificación|seguridad|confirmación|un solo uso)|número de (?:la )?tarjeta",
+    "senha|chave (?:de |da )?(?:api|acesso|secreta|privada)|código de (?:verificação|segurança|confirmação|uso único)|número do cartão",
+    "chiave (?:api|di accesso|segreta|privata)|codice (?:di (?:verifica|sicurezza|conferma)|monouso)|numero (?:di |della )?carta|parol[aă](?! chiave)",
+    "wachtwoord|(?:api|toegangs).?sleutel|(?:verificatie|beveiligings|bevestigings)code|eenmalige code|kaartnummer|creditcard",
+    "lösenord|passord|adgangskode|kodeord|engångskod|engangskode|(?:verifierings|säkerhets|bekräftelse)kod|(?:bekreftelses|bekræftelses|sikkerhets|sikkerheds)kode|kortnummer|api.?(?:nyckel|nøkkel|nøgle)",
+    "salasana|kertakäyttö|(?:vahvistus|turva)koodi|kortin numero|şifre|(?:doğrulama|güvenlik|onay) kodu|kart numarası|api anahtarı",
+    "hasło|kod (?:weryfikacyjny|jednorazowy|bezpieczeństwa)|numer karty|klucz api|heslo|(?:ověřovací|bezpečnostní|jednorázový) kód|číslo karty|klíč api",
+    "jelszó|(?:ellenőrző|biztonsági) kód|kártyaszám|cod(?:ul)? de (?:verificare|securitate)|numărul? cardului",
+    "kata sandi|kode (?:verifikasi|keamanan)|nomor kartu|kunci api|nenosiri|neno la siri|nambari ya kadi|mật khẩu|mã (?:xác minh|xác nhận|xác thực|bảo mật|otp)|số thẻ|khóa api",
+    "парол|код (?:подтверждения|безопасности|из смс|підтвердження|безпеки)|одноразов|номер карт|ключ api|токен|κωδικός (?:πρόσβασης|επαλήθευσης|ασφαλείας|μιας χρήσης)|αριθμός κάρτας",
+    "كلمة المرور|كلمة السر|رمز التحقق|رمز الأمان|رقم البطاقة|رمز عبور|گذرواژه|کد تأیید|شماره کارت|סיסמ[הא]|קוד (?:אימות|אבטחה)|מספר כרטיס|पासवर्ड|ओटीपी|सत्यापन कोड|कार्ड नंबर",
+    "パスワード|暗証番号|認証コード|確認コード|セキュリティコード|ワンタイム|カード番号|apiキー|トークン|密码|密碼|口令|验证码|驗證碼|安全码|安全碼|卡号|卡號|密钥|密鑰|令牌",
+    "비밀번호|암호|인증 ?번호|인증 ?코드|보안 ?코드|카드 ?번호|api ?키|토큰|รหัสผ่าน|รหัสยืนยัน|หมายเลขบัตร",
+  ]
+    .join("|")
+    .normalize("NFKC"),
+  "iu",
+);
 
 const kind = ({ role }: Element) => role.replace(/^AX/, "").toLowerCase();
 const pressable = new Set(["button", "link", "menuitem", "menubutton", "menubaritem", "popupbutton", "checkbox", "radiobutton", "switch", "toggle", "tab", "disclosuretriangle", "incrementor", "slider"]);
@@ -145,6 +169,20 @@ export function meaning(element: Element, all: Element[]): string {
   return [pressed, ...inside(pressed, all)].map(({ role, label }) => role + "\0" + label).join("\0\0");
 }
 
+/** Whether the last digit of a card number fits the others, as it does in every real one. */
+function isCard(digits: string): boolean {
+  const sum = [...digits].reverse().reduce((total, digit, index) => {
+    const value = Number(digit) * (index % 2 ? 2 : 1);
+    return total + (value > 9 ? value - 9 : value);
+  }, 0);
+  return digits.length >= 13 && sum % 10 === 0;
+}
+/** What a text seems to be when it shouldn't be read out, whatever its field is called. */
+export function seemsPrivate(text: string): string | undefined {
+  if ((text.match(/\d(?:[ -]?\d){12,18}/g) ?? []).some((found) => isCard(found.replace(/\D/g, "")))) return "a card number";
+  return /^\s*\d{3}[ -]?\d{3}\s*$/.test(text) ? "a code" : undefined;
+}
+
 const fields = new Set(["textfield", "textarea", "searchfield", "securetextfield", "combobox"]);
 export const isField = (element: Element) => fields.has(kind(element));
 export const isSecretField = ({ role, label }: Element) => /secure/i.test(role) || secret.test(read(label));
@@ -178,14 +216,22 @@ export function isAddressBar(element: Element, all: Element[]): boolean {
   return isField(element) && bars.some((name) => name.test(read(element.label))) && !around(element, all).some((item) => kind(item) === "webarea");
 }
 
-const menus = new Set(["popupbutton", "menubutton"]);
-export const isMenu = (element: Element) => menus.has(kind(element));
-const choices = new Set([...menus, "checkbox", "radiobutton", "switch", "toggle", "slider"]);
-/** Something set on a form, such as who may see it or which account it is sent from. */
-export const isChoice = (element: Element) => choices.has(kind(element));
-/** What a field holds. Some keep names as buttons inside, and say nothing or only that something is there. */
-export function heldBy(element: Element, all: Element[]): string | undefined {
-  const { value } = element;
-  if (kind(element) === "combobox" || (value !== undefined && !/^[\s\uFFFC]*\uFFFC[\s\uFFFC]*$/.test(value))) return value;
-  return inside(element, all).flatMap((item) => item.label.trim() || (item.value ?? "").trim() || []).join(", ") || value;
+const choices = new Set(["popupbutton", "menubutton", "checkbox", "radiobutton", "switch", "toggle", "slider", "incrementor"]);
+const state = ({ role, label, value }: Element) => [role, label, value];
+/** Everything a form holds or has set, such as who may see something or which account it is sent from. After a yes all of it still has to be the same. */
+export const filled = (all: Element[]) => all.flatMap((item) => (choices.has(kind(item)) ? [state(item)] : isField(item) ? [state(item), ...inside(item, all).map(state)] : []));
+
+/** Lists of what could be filled in. */
+const offers = new Set(["menu", "menuitem", "option", "listbox", "list", "table", "outline"]);
+/** What a field holds, as far as it says so. Some keep names as buttons or text inside, with a sign where each of them is. */
+export function heldBy(element: Element, all: Element[]): { value: string; unknown: boolean } {
+  const text = (element.value ?? "").replaceAll("\uFFFC", " ").trim();
+  const combo = kind(element) === "combobox";
+  if (text && !element.value?.includes("\uFFFC")) return { value: element.value ?? "", unknown: false };
+  const held = inside(element, all);
+  const offered = new Set(held.filter((item) => offers.has(kind(item))).flatMap((item) => [item, ...inside(item, held)]));
+  // Buttons in a field that says it is empty are for emptying it or for searching.
+  const named = held.filter((item) => !offered.has(item) && (combo || element.value !== "" || !pressable.has(kind(item))));
+  const names = new Set([...named.map((item) => item.label.trim() || (item.value ?? "").trim()), text].filter(Boolean));
+  return { value: [...names].join(", "), unknown: combo && !names.size && (element.value === undefined || offered.size > 0) };
 }

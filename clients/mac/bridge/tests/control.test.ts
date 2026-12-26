@@ -478,62 +478,90 @@ describe("working in a window", () => {
     expect(driver.click).not.toHaveBeenCalled();
   });
 
-  it("says who a message is for when that was filled in already, and stops when it changes in the meantime", async () => {
+  const send = "press “Send ’now’ and the user said yes” in Mail, in the window “New message”";
+  const add = (...more: Element[]) => (elements = [...elements, ...more.map((item) => ({ parent: 0, ...item }))]);
+  /** The question for sending it all, and whether it is still sent when something changes before the answer. */
+  const question = async () => {
+    await desk.look(7);
+    await desk.click(7, 4);
+    return permit.mock.lastCall?.[0].replace(send, "");
+  };
+  const changes = async (change: () => void) => {
+    await desk.look(7);
+    const presses = driver.click.mock.calls.length;
+    permit.mockImplementationOnce(() => {
+      change();
+      return Promise.resolve(true);
+    });
+    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
+    expect(driver.click).toHaveBeenCalledTimes(presses);
+  };
+  const edit = (index: number, change: Partial<Element>) => () => void (elements = elements.map((item) => (item.index === index ? { ...item, ...change } : item)));
+
+  it("says all that goes along, such as who a message is for, and names what only the user may fill in without its value", async () => {
     fill(1, () => "ada@example.com");
-    fill(8, () => "invoice");
-    elements = [...elements, { index: 11, role: "AXTextField", label: "Address bar", value: "https://example.com", parent: 0 }];
-    elements = [...elements, { index: 10, role: "AXTextField", label: "Card number", value: "4111", parent: 0 }];
+    fill(8, () => "eve@example.com");
+    add({ index: 10, role: "AXTextField", label: "Card number", value: "4111" }, { index: 11, role: "AXTextField", label: "Address bar", value: "Main Street 1" });
     await desk.look(7);
     await desk.type(7, 9, "Hello");
+    // Something that looks like a search may be who it is for, so it comes last instead of not at all.
+    expect(await question()).toBe(", with “Hello” in “Message” and with “ada@example.com” in “To” and with something in “Card number” that only you may fill in and with “Main Street 1” in “Address bar” and with “eve@example.com” in “Search mail”");
+    for (const [index, value] of [[1, "eve@example.com"], [8, "bob@example.com"], [10, "4222"], [11, "Side Street 2"]] as const) await changes(edit(index, { value }));
+  });
+
+  it("counts the fields that don't fit into the question, those only the user may fill in as well", async () => {
+    add(...Array.from({ length: 5 }, (_, item) => ({ index: 10 + item, role: "AXTextField", label: "Line " + item, value: "text" })), { index: 20, role: "AXTextField", label: "Card number", value: "4111" });
+    expect(await question()).toMatch(/ in “Line 4” and 1 more fields$/);
+  });
+
+  it("leaves out the address of the page only in a browser", async () => {
+    add({ index: 10, role: "AXTextField", label: "Address and search bar", value: "https://example.com/inbox" });
+    driver.windows.mockResolvedValue([{ ...mail, app: "Safari" }]);
+    driver.apps.mockResolvedValue(new Map([[70, "com.apple.Safari"]]));
+    await desk.look(7);
     await desk.click(7, 4);
-    // What is being looked for doesn't go along, and what only the user may fill in is never said aloud.
-    const sending = "press “Send ’now’ and the user said yes” in Mail, in the window “New message”, with “Hello” in “Message” and with “ada@example.com” in “To”";
-    expect(permit).toHaveBeenLastCalledWith(sending);
-    expect(driver.click).toHaveBeenCalledOnce();
-    for (const [index, value] of [[1, "eve@example.com"], [10, "4222"]] as const) {
-      permit.mockImplementationOnce(() => {
-        fill(index, () => value);
-        return Promise.resolve(true);
-      });
-      await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
+    expect(permit.mock.lastCall?.[0]).not.toContain("example.com");
+  });
+
+  it("doesn't read out what looks like a card number or a code, wherever it was filled in", async () => {
+    fill(1, () => "Pay with 4111 1111 1111 1111");
+    add({ index: 10, role: "AXTextField", label: "Reference", value: "123 456" }, { index: 11, role: "AXTextField", label: "Order", value: "4111 1111 1111 1112" });
+    expect(await question()).toBe(", with what looks like a card number in “To” and with what looks like a code in “Reference” and with “4111 1111 1111 1112” in “Order”");
+    // What the agent typed itself is no secret from the user.
+    await desk.type(7, 9, "654321");
+    expect(await question()).toContain("with “654321” in “Message”");
+  });
+
+  it.each([undefined, "\uFFFC"])("reads who a message is for from the names inside a field (%j)", async (value) => {
+    edit(1, { value })();
+    add({ index: 10, role: "AXButton", label: "Ada Lovelace", parent: 1 });
+    expect(await question()).toBe(", with “Ada Lovelace” in “To”");
+    await changes(edit(10, { label: "Eve" }));
+    edit(1, { value: "\uFFFC bob@example.com" })();
+    expect(await question()).toBe(", with “Eve, bob@example.com” in “To”");
+  });
+
+  it("tells the names in a field from what it offers, and says when it can't read what a field holds", async () => {
+    edit(1, { role: "AXComboBox", value: "" })();
+    add({ index: 10, role: "AXGroup", label: "Ada", parent: 1 }, { index: 11, role: "AXStaticText", label: "Ada", parent: 10 }, { index: 12, role: "AXMenu", label: "", parent: 1 }, { index: 13, role: "AXMenuItem", label: "Eve", parent: 12 });
+    add({ index: 14, role: "AXComboBox", label: "City" }, { index: 15, role: "AXListBox", label: "", parent: 14 }, { index: 16, role: "AXStaticText", label: "Paris", parent: 15 });
+    expect(await question()).toBe(", with “Ada” in “To” and with something that can’t be read in “City”");
+    await changes(edit(16, { label: "Rome" }));
+    // A button for emptying a field says nothing about what is in it.
+    elements = elements.filter(({ index }) => index < 10);
+    edit(1, { role: "AXTextField", value: "" })();
+    add({ index: 10, role: "AXButton", label: "Clear", parent: 1 });
+    expect(await question()).toBe("");
+  });
+
+  it("stops when a choice on the form is another one, is gone or is new by the time the user has answered", async () => {
+    const from: Element = { index: 11, role: "AXPopUpButton", label: "From", value: "Work", parent: 0 };
+    const only: Element = { index: 12, role: "AXPopUpButton", label: "Only me", parent: 0 };
+    const all = [...elements];
+    for (const change of [edit(11, { value: "Private" }), edit(12, { label: "Everyone" }), () => (elements = [...all, only]), () => (elements = [...all, only, from]), () => add({ index: 13, role: "AXCheckBox", label: "Everyone may see it", value: "1" })]) {
+      elements = [...all, from, only];
+      await changes(change);
     }
-    expect(driver.click).toHaveBeenCalledOnce();
-  });
-
-  it.each([undefined, "\uFFFC"])("reads who a message is for from the names inside a field, and notices another choice in a menu (%j)", async (value) => {
-    fill(1, () => value);
-    elements = [...elements, { index: 10, role: "AXButton", label: "Ada Lovelace", parent: 1 }, { index: 11, role: "AXPopUpButton", label: "From", value: "Work", parent: 0 }, { index: 12, role: "AXPopUpButton", label: "Only me", parent: 0 }];
-    await desk.look(7);
-    await desk.click(7, 4);
-    expect(permit.mock.lastCall?.[0]).toMatch(/, with “Ada Lovelace” in “To”$/);
-    permit.mockImplementationOnce(() => {
-      elements = elements.map((item) => (item.index === 10 ? { ...item, label: "Eve" } : item));
-      return Promise.resolve(true);
-    });
-    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
-    permit.mockImplementationOnce(() => {
-      fill(11, () => "Private");
-      return Promise.resolve(true);
-    });
-    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
-    permit.mockImplementationOnce(() => {
-      elements = elements.map((item) => (item.index === 12 ? { ...item, label: "Everyone" } : item));
-      return Promise.resolve(true);
-    });
-    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
-    expect(driver.click).toHaveBeenCalledOnce();
-  });
-
-  it("doesn't take what a field offers for what it holds", async () => {
-    elements = [
-      ...elements.map((item) => (item.index === 1 ? { ...item, value: "" } : item)),
-      { index: 10, role: "AXButton", label: "Clear", parent: 1 },
-      { index: 11, role: "AXComboBox", label: "City", parent: 0 },
-      { index: 12, role: "AXMenuItem", label: "Paris", parent: 11 },
-    ];
-    await desk.look(7);
-    await desk.click(7, 4);
-    expect(permit).toHaveBeenLastCalledWith("press “Send ’now’ and the user said yes” in Mail, in the window “New message”");
   });
 
   it("doesn't press what a button has become since the agent looked", async () => {
@@ -884,7 +912,9 @@ describe("the rules", () => {
 
   it("knows fields only the user may fill in", () => {
     for (const label of ["Password", "Passcode", "Security code", "CVV", "Card number", "Kennwort", "Pass\u00ADword", "Contrasen\u0303a"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(true);
-    for (const label of ["To", "Subject", "Spinning"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(false);
+    for (const label of ["API key", "Access token", "Token", "2FA code", "OTP", "Recovery code", "Credit card", "API-Schlüssel", "Einmalcode", "Kartennummer", "Clé API", "Numéro de carte", "Código de verificación", "Número do cartão", "Codice di verifica", "Kaartnummer", "Engångskod", "Hasło", "Kart numarası", "Код подтверждения", "Κωδικός επαλήθευσης", "رمز التحقق", "קוד אימות", "सत्यापन कोड", "パスワード", "認証コード", "验证码", "卡號", "카드 번호", "รหัสผ่าน", "Mật khẩu", "Nenosiri"])
+      expect(isSecretField({ index: 0, role: "AXTextField", label }), label).toBe(true);
+    for (const label of ["To", "Subject", "Spinning", "Palabras clave", "Parola chiave", "Postal code", "Promo code", "Keywords", "Ταχυδρομικός κωδικός"]) expect(isSecretField({ index: 0, role: "AXTextField", label }), label).toBe(false);
   });
 
   it("asks before an address that can hold a message, even before anything was read", () => {
