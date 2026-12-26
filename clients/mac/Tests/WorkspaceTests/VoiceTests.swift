@@ -1105,14 +1105,15 @@ func theMacRecognizesItsNameInSpeech() async throws {
     let samples = try #require(buffer.int16ChannelData?[0])
     let speech = Data(bytes: samples, count: Int(buffer.frameLength) * 2) + Data(count: 96_000)
     let listener = NameListener(recognize: LocalSpeech.recognize)
+    defer { listener.stop() }
     let (events, feed) = AsyncStream.makeStream(of: NameEvent.self)
     listener.start(NameMatcher(name: "Jarvis"), practicing: false, heard: { feed.yield($0) }, failed: { feed.finish() })
     for start in stride(from: 0, to: speech.count, by: 4_800) { listener.hear(speech.subdata(in: start..<min(start + 4_800, speech.count))) }
-    let first = await events.first { _ in true }
-    guard case .called(let at) = first else { throw WorkspaceFailure.invalid }
+    // Fetching the speech files comes first, the first time. A name that isn't recognized is no event at all.
+    let first = await firstEvent(events, within: .seconds(120))
+    guard case .called(let at) = try #require(first, "The name wasn’t recognized") else { throw WorkspaceFailure.invalid }
     // The name comes after the first sentence, and the request after the name is still there.
     #expect(at > 48_000 && listener.audio(from: at).count > 96_000)
-    listener.stop()
 }
 
 @Test func headphonesComingOrGoingNeverRestartWhatWasStopped() async throws {

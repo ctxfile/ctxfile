@@ -83,6 +83,19 @@ final class FakeNames: NameListening {
     func fail(earlier: Int = 0) { memory.withLock { $0.failed.dropLast(earlier).last }?() }
 }
 
+/// What a listener notices first, or nothing when it takes longer than this.
+func firstEvent(_ events: AsyncStream<NameEvent>, within limit: Duration) async -> NameEvent? {
+    await withTaskGroup(of: NameEvent?.self) { group in
+        group.addTask { await events.first { _ in true } }
+        group.addTask {
+            try? await Task.sleep(for: limit)
+            return nil
+        }
+        defer { group.cancelAll() }
+        return await group.next() ?? nil
+    }
+}
+
 /// Lets what was handed to the main actor happen.
 @MainActor func settle() async { for _ in 0..<20 { await Task.yield() } }
 

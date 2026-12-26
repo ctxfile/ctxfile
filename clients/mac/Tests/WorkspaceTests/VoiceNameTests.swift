@@ -167,3 +167,13 @@ private final class Ears: Sendable {
     try await ears.say("hey Jarvis", 1, 2)
     #expect(ears.heard == [.called(at: second)])
 }
+
+/// The live speech test waits like this, so a name that isn't recognized ends it instead of holding it up forever.
+@Test(.timeLimit(.minutes(1))) func waitingForANameThatNeverComesEnds() async {
+    let (silent, kept) = AsyncStream.makeStream(of: NameEvent.self)
+    #expect(await firstEvent(silent, within: .milliseconds(50)) == nil)
+    kept.finish()
+    let (events, feed) = AsyncStream.makeStream(of: NameEvent.self)
+    feed.yield(.called(at: 4))
+    #expect(await firstEvent(events, within: .seconds(30)) == .called(at: 4))
+}
