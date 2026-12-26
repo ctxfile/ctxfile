@@ -1,11 +1,13 @@
 import type { Element } from "./driver.js";
 
 // What can't be taken back, or speaks for the user. The labels are in the language the app is in.
-const words = [
+const english = [
   "send|sent|reply all|forward|post|publish|share|tweet|submit|upload|invite|comment",
   "delete|remove|erase|trash|discard|empty|clear|reset|format|uninstall|unsubscribe|leave|block|archive",
   "buy|pay|purchase|order|checkout|check out|book|reserve|subscribe|donate|transfer|withdraw|deposit|sell|trade|bid|renew|upgrade",
   "accept|agree|allow|approve|authori[sz]e|grant|confirm|sign|install|download|join|call|log ?out|sign ?out|shut ?down|restart",
+].join("|");
+const words = [
   "senden|absenden|löschen|entfernen|kaufen|bezahlen|bestellen|buchen|überweisen|bestätigen|zustimmen|veröffentlichen|teilen|akzeptieren|erlauben",
   "envoyer|supprimer|effacer|acheter|payer|commander|réserver|virer|confirmer|accepter|publier|partager|autoriser",
   "enviar|eliminar|borrar|comprar|pagar|pedir|reservar|transferir|confirmar|aceptar|publicar|compartir|permitir",
@@ -13,7 +15,30 @@ const words = [
   "verzenden|versturen|verwijderen|kopen|betalen|bestellen|boeken|overmaken|bevestigen|accepteren|plaatsen|delen|toestaan",
   "skicka|radera|ta bort|köp|betala|godkänn|slett|slet|kjøp|køb|betal|godkend|lähetä|poista|osta|maksa|hyväksy",
   "gönder|sil|satın al|öde|onayla|kabul et|paylaş|usuń|kup|opublikuj|odeslat|smazat|koupit|kirim|hapus|beli|bayar|tuma|futa|nunua|lipa",
+  "weiterleiten|renvoyer|transférer|reenviar|encaminhar|inoltra|doorsturen|papierkorb|corbeille|papelera|lixeira|cestino|prullenbak|prullenmand",
+  "wyślij|zapłać|zamów|potwierdź|udostępnij|zaplatit|potvrdit|törlés|küldés|fizetés|șterge|ștergeți|trimite|trimiteți|cumpără|plătește",
+  "xóa|xoá|gửi|mua|thanh toán|đặt hàng|xác nhận|đồng ý|đăng xuất|chia sẻ",
+  "удалить|отправить|переслать|купить|оплатить|заказать|подтвердить|принять|разрешить|опубликовать|поделиться|очистить|выйти|отписаться|видалити|надіслати|купити|оплатити|підтвердити",
+  "διαγραφή|αποστολή|αγορά|πληρωμή|επιβεβαίωση|αποδοχή|κοινοποίηση",
+  "حذف|إرسال|ارسال|شراء|دفع|تأكيد|موافق|موافقة|قبول|نشر|مشاركة|خرید|پرداخت|تأیید|تایید",
+  "מחק|מחיקה|שלח|שליחה|קנה|תשלום|אישור|פרסם|שתף",
+  "हटाएं|हटाएँ|मिटाएं|भेजें|खरीदें|भुगतान करें|पुष्टि करें|स्वीकार करें|साझा करें",
 ].join("|");
+/** The same in languages that write words without a space between them. */
+const joined = new RegExp(
+  [
+    "削除|消去|送信|転送|投稿|公開|共有|購入|支払|注文|予約|承認|承諾|同意|許可|確定|退会|解約|ログアウト|ゴミ箱|迷惑メール",
+    "删除|刪除|移除|清空|清除|发送|發送|传送|傳送|转发|轉發|发布|發布|發佈|发表|發表|分享|购买|購買|支付|付款|结账|結帳|下单|下單|订购|訂購|预订|預訂",
+    "提交|接受|允许|允許|授权|授權|确认|確認|退出|登出|注销|註銷|退订|退訂|垃圾",
+    "삭제|제거|보내기|전송|전달|게시|공유|구매|결제|주문|예약|동의|수락|허용|승인|확인|로그아웃|탈퇴|휴지통|스팸",
+    "ลบ|ส่ง|แชร์|ซื้อ|ชำระ|ยืนยัน|ยอมรับ|อนุญาต|ออกจากระบบ",
+  ]
+    .join("|")
+    .normalize("NFKC"),
+  "u",
+);
+/** What several words say together. */
+const phrases = "pre(?:order|book|pay)|(?:move|put)(?: [\\p{L}\\p{N}]+){0,3} (?:to|in|into)(?: the)? (?:bin|junk|spam)|mark(?: [\\p{L}\\p{N}]+){0,3} as (?:spam|junk)|report (?:spam|junk|abuse|phishing)";
 /** They agree to whatever is asked around them. */
 const vague = [
   "ok|okay|yes|continue|proceed|apply|save|don['’]t save|done|finish|replace|overwrite|merge|run|enable|disable|activate|deactivate|turn (?:on|off)|revoke",
@@ -23,11 +48,12 @@ const vague = [
   "sì|continua|applica|salva|non salvare|fine|sostituisci|attiva|disattiva|doorgaan|toepassen|opslaan|bewaar|niet bewaren|gereed|vervangen|inschakelen|uitschakelen",
   "evet|tamam|devam|kaydet|tak|zapisz|dalej|spara|fortsätt|lagre|gem|fortsett|fortsæt",
 ].join("|");
-const whole = (list: string) => new RegExp("(?<![\\p{L}\\p{N}])(?:" + list + ")(?![\\p{L}\\p{N}])", "iu");
+const whole = (list: string) => new RegExp("(?<![\\p{L}\\p{N}])(?:" + list.normalize("NFKC") + ")(?![\\p{L}\\p{N}])", "iu");
 const unseen = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 /** A label as people read it: without invisible characters, and every letter written in one way. */
 const read = (label: string) => label.replace(unseen, "").normalize("NFKC").replace(unseen, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
-const weighty = whole(words);
+const acts = whole("(?:re|un)?(?:" + english + ")|" + phrases + "|" + words);
+const weighty = { test: (label: string) => acts.test(label) || joined.test(label) };
 const unclear = whole(vague);
 /** Links often have such a word in their text, and are buttons only when that is all they say. */
 const bare = new RegExp("^(?:" + vague + ")$", "iu");

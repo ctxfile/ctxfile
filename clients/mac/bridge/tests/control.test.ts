@@ -632,6 +632,15 @@ describe("the rules", () => {
     const asks: Element[] = [{ index: 0, role: "AXSheet", label: "" }, ...["Go ahead", "继续", "Not now", "Can\u00ADcel"].map((label, index) => ({ index: index + 1, role: "AXLink", label, parent: 0 }))];
     expect(asks.flatMap((item) => (weight(item, asks) ? [item.label] : []))).toEqual(["Go ahead", "继续"]);
   });
+  it.each(["削除", "このメールを削除", "删除", "發送", "삭제하기", "Удалить", "حذف", "מחק", "ลบ", "Xóa", "Διαγραφή", "Resend", "Unsend", "Re-send", "Preorder", "Move to Bin", "Move selected messages to the bin", "Mark as spam", "In den Papierkorb", "Mover a la papelera", "Reenviar"])(
+    "holds “%s”, whether it is a button, a menu item or a link",
+    (label) => {
+      for (const role of ["AXButton", "AXMenuItem", "AXLink"]) expect(weight({ index: 0, role, label }, []), role).toBeDefined();
+    },
+  );
+  it.each(["新闻", "設定", "Новости", "الأخبار", "Reply", "Reader", "Unread", "Rebecca", "Binder", "Previous", "Bin sizes", "Report 2026", "Present"])("lets a link called “%s” open its page", (label) =>
+    expect(weight({ index: 0, role: "AXLink", label }, [])).toBeUndefined(),
+  );
   it("goes by where a button is when its name says too little", () => {
     const within = (role: string, ...labels: string[]): Element[] => [{ index: 0, role, label: "" }, ...labels.map((label, index) => ({ index: index + 1, role: "AXButton", label, parent: 0 }))];
     const held = (all: Element[]) => all.slice(1).flatMap((item) => (weight(item, all) ? [item.label] : []));
