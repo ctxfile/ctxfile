@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { isTaskApproved, presentTask, trustedApproverKeys, type TaskRecord } from "ctxfile";
+import { isOpenState, isTaskApproved, normalizeTask, parseTaskRecord, presentTask, trustedApproverKeys, type TaskRecord } from "ctxfile";
 import { z } from "zod";
 import { agentIDs, agentNames, type AgentID, type MemoryMap } from "../shared/voice.js";
 import { arrange, type Unplaced } from "./map-layout.js";
@@ -33,20 +33,11 @@ const fact = z.object({
   sources: z.string(),
   updated_at: z.number(),
 });
-const task = z.object({ root: z.string(), task_id: z.string(), thread_title: z.string(), state: z.string(), updated_at: z.number(), doc: z.string() });
-const details = z.object({ title: z.string(), assignee: z.string(), posted_by: z.object({ harness: z.string().nullable() }) });
+const task = z.object({ root: z.string(), thread_title: z.string(), updated_at: z.number(), doc: z.string() });
 const states: Record<string, string> = { pending: "not started", claimed: "being worked on" };
 
 /** Whether an open task waits for the person. An approval only counts when this computer can verify it. */
-function waits(state: string, doc: unknown, trusted: ReadonlySet<string>): boolean {
-  if (!states[state]) return true;
-  try {
-    // The caller has checked the parts it shows. Anything else that is off makes this throw, which is a no.
-    return !isTaskApproved(presentTask(doc as TaskRecord, trusted), Date.now());
-  } catch {
-    return true;
-  }
-}
+const waits = (item: TaskRecord, trusted: ReadonlySet<string>, now: number) => !states[item.state] || !isTaskApproved(presentTask(item, trusted), now);
 
 function strings(json: string): string[] {
   try {
@@ -80,7 +71,7 @@ function author(harness: string, session = ""): { id: string; name: string; agen
   return { id, name: name.charAt(0).toUpperCase() + name.slice(1) };
 }
 
-function read(file: string) {
+function read(file: string, now: number) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     // Titles in any script, compared as in ctxfile itself.
@@ -91,8 +82,11 @@ function read(file: string) {
       if (!tables.has(table)) return [];
       return db.prepare(sql).all().flatMap((row) => shape.safeParse(row).data ?? []);
     };
+    const key = (item: { root: string; title: string }) => item.root + "\0" + item.title.toLowerCase();
+    // Older versions could save a name twice, in two spellings. Private then means both.
+    const hidden = new Set(rows("threads", z.object({ root: z.string(), title: z.string() }), "SELECT root, title FROM threads WHERE private=1").map(key));
     return {
-      threads: rows("threads", thread, "SELECT id, root, title, last_active FROM threads WHERE deleted=0 AND private=0 ORDER BY last_active DESC"),
+      threads: rows("threads", thread, "SELECT id, root, title, last_active FROM threads WHERE deleted=0 AND private=0 ORDER BY last_active DESC").filter((item) => !hidden.has(key(item))),
       entries: rows(
         "ingest_sessions",
         entry,
@@ -104,11 +98,16 @@ function read(file: string) {
       tasks: rows(
         "tasks",
         task,
-        `SELECT k.root, k.task_id, k.thread_title, k.state, k.updated_at, k.doc FROM tasks k
+        `SELECT k.root, k.thread_title, k.updated_at, k.doc FROM tasks k
          WHERE k.deleted=0 AND k.state IN ('proposed','pending','claimed','awaiting_approval')
          AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.root=k.root AND folded(t.title)=folded(k.thread_title) AND (t.private=1 OR t.deleted=1))
          ORDER BY k.updated_at DESC`,
-      ),
+      ).flatMap(({ doc, ...row }) => {
+        // Nothing is saved here, so what expired since the store was last opened has to be found out every time.
+        const saved = parseTaskRecord(parse(doc));
+        const item = saved && normalizeTask(saved, now);
+        return item && isOpenState(item.state) ? [{ ...row, task: item }] : [];
+      }),
       approvers: rows("trusted_approver_keys", z.object({ key_id: z.string() }), "SELECT key_id FROM trusted_approver_keys").map((row) => row.key_id),
     };
   } finally {
@@ -161,7 +160,8 @@ export function memoryMap(cache: string, only?: string[]): MemoryMap {
   const file = join(cache, "ingest.db");
   const core: Unplaced = { id: "core", kind: "core", title: "Every project", note: "What all your agents know, everywhere" };
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return arrange([core]);
-  const all = read(file);
+  const now = Date.now();
+  const all = read(file, now);
   const mine = <T extends { root: string }>(rows: T[]) => (only ? rows.filter(({ root }) => root === GLOBAL || only.includes(root)) : rows);
   const store = { ...all, threads: mine(all.threads), facts: mine(all.facts), tasks: mine(all.tasks) };
   const agents = new Agents();
@@ -240,28 +240,24 @@ export function memoryMap(cache: string, only?: string[]): MemoryMap {
 
   const byTitle = new Map(threads.map((item) => [item.root + "\0" + item.title.toLowerCase(), "thread:" + item.id]));
   const trusted = trustedApproverKeys(cache, store.approvers);
-  const tasks = inside(store.tasks, most.tasks).flatMap((item): Unplaced[] => {
-    const whole = parse(item.doc);
-    const doc = details.safeParse(whole).data;
-    if (!doc) return [];
-    const waiting = waits(item.state, whole, trusted);
-    const id = "task:" + item.task_id;
+  const tasks = inside(store.tasks, most.tasks).map((item): Unplaced => {
+    const { task: doc } = item;
+    const waiting = waits(doc, trusted, now);
+    const id = "task:" + doc.task_id;
     if (doc.posted_by.harness) agents.tie(author(doc.posted_by.harness), id);
     const who = doc.assignee === "any" ? undefined : author(doc.assignee);
     agents.tie(who, id);
-    return [
-      {
-        id,
-        kind: "task",
-        title: line(doc.title, 60),
-        text: line(doc.title, 600),
-        note: "Task for " + (who?.name ?? "any agent") + ", " + (waiting ? "waiting for you" : states[item.state]),
-        ...(waiting ? { waiting } : {}),
-        at: item.updated_at,
-        home: byTitle.get(item.root + "\0" + item.thread_title.toLowerCase()) ?? homes.get(item.root),
-        root: item.root,
-      },
-    ];
+    return {
+      id,
+      kind: "task",
+      title: line(doc.title, 60),
+      text: line(doc.title, 600),
+      note: "Task for " + (who?.name ?? "any agent") + ", " + (waiting ? "waiting for you" : states[doc.state]),
+      ...(waiting ? { waiting } : {}),
+      at: item.updated_at,
+      home: byTitle.get(item.root + "\0" + item.thread_title.toLowerCase()) ?? homes.get(item.root),
+      root: item.root,
+    };
   });
 
   const projects = roots.map(([root, at]): Unplaced => {

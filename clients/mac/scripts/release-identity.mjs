@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isStarted } from "./started.mjs";
 
 export function validPublisher({ team, publisher, identity }) {
   return /^[A-Z0-9]{10}$/.test(team ?? "") &&
@@ -32,20 +33,22 @@ function checkPaths(directory, folder = telltaleFolder(homedir(), dirname(import
   }
 }
 
-function checkIdentity() {
-  const { CTXFILE_SIGN_IDENTITY: fingerprint, CTXFILE_TEAM_ID: team, CTXFILE_PUBLISHER: publisher } = process.env;
+const certificates = () => execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
+
+/** The publisher everyone will see, once it is sure that the certificate is theirs. */
+export function checkIdentity(env = process.env, list = certificates) {
+  const { CTXFILE_SIGN_IDENTITY: fingerprint, CTXFILE_TEAM_ID: team, CTXFILE_PUBLISHER: publisher } = env;
   if (!/^[A-F0-9]{40}$/.test(fingerprint ?? "")) throw new Error("A certificate fingerprint is required.");
-  const entries = execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
-  const identity = entries.split("\n").find(line => line.includes(' ' + fingerprint + ' "'))?.split('"')[1];
+  const identity = list().split("\n").find(line => line.includes(' ' + fingerprint + ' "'))?.split('"')[1];
   if (!validPublisher({ team, publisher, identity })) {
     throw new Error("Signing blocked. CTXFILE_PUBLISHER and CTXFILE_TEAM_ID must match the chosen Developer ID certificate exactly.");
   }
-  console.log("Signing as " + publisher + ". Everyone who opens the app can see this name.");
+  return publisher;
 }
 
-if (import.meta.main) {
+if (isStarted(import.meta.filename)) {
   try {
-    if (process.argv[2] === "--check-signing") checkIdentity();
+    if (process.argv[2] === "--check-signing") console.log("Signing as " + checkIdentity() + ". Everyone who opens the app can see this name.");
     else if (process.argv[2]?.endsWith(".app")) checkPaths(process.argv[2]);
     else throw new Error("Specify the app bundle or --check-signing.");
   } catch (error) {

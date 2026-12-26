@@ -10,8 +10,8 @@ type Message = z.infer<typeof message>;
  * Stands in for the Grok voice service, following the published event contract:
  * https://docs.x.ai/developers/rest-api-reference/inference/voice#realtime
  */
-export async function realtimeServer(options: { key?: string; status?: number } = {}) {
-  const { key = "test-key", status = 401 } = options;
+export async function realtimeServer(options: { key?: string; status?: number; setup?: "accepted" | "refused" | "ignored" } = {}) {
+  const { key = "test-key", status = 401, setup = "accepted" } = options;
   const server = new WebSocketServer({
     port: 0,
     host: "127.0.0.1",
@@ -34,7 +34,9 @@ export async function realtimeServer(options: { key?: string; status?: number } 
     client.on("message", (data) => {
       const value = message.parse(JSON.parse(data.toString()));
       received.push(value);
-      if (value.type === "session.update") send({ type: "session.updated", session: value.session });
+      // A refusal leaves the socket open, as the real service may.
+      if (value.type === "session.update" && setup === "refused") send({ type: "error", error: { type: "invalid_request_error", code: "invalid_voice" } });
+      if (value.type === "session.update" && setup === "accepted") send({ type: "session.updated", session: value.session });
       onMessage(value);
     });
   });
@@ -59,6 +61,8 @@ export async function realtimeServer(options: { key?: string; status?: number } 
       send({ type: "response.done", response: {} });
     },
     drop: () => socket?.terminate(),
+    /** How many are connected right now. */
+    connected: () => server.clients.size,
     async close() {
       for (const client of server.clients) client.terminate();
       await new Promise((resolve) => server.close(resolve));

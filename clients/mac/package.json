@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit && swift build",
     "test": "vitest run bridge scripts && swift test",
     "build": "bash build.sh",
-    "bundle:voice": "esbuild bridge/voice/main.ts --bundle --platform=node --target=node24 --format=cjs --external:ctxfile --external:zod --outfile=dist/voice.cjs --log-level=warning",
+    "bundle:voice": "node scripts/bundle-voice.mjs",
     "station": "npm run -s bundle:voice && node dist/voice.cjs"
   },
   "dependencies": {

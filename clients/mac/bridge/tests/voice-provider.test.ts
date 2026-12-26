@@ -156,6 +156,34 @@ describe("Grok voice", () => {
     expect(quiet.ready).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["refuses", "refused", "voice"],
+    ["never answers", "ignored", "offline"],
+  ] as const)("gives up when the service %s the first settings and keeps the line open", async (_what, setup, reason) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const strict = await realtimeServer({ setup });
+    const events = listener();
+    grok.open({ ...options, endpoint: strict.url, patience: 80 }, events);
+    await vi.waitFor(() => expect(events.closed).toHaveBeenCalledExactlyOnceWith(reason));
+    await vi.waitFor(() => expect(strict.connected()).toBe(0));
+    expect(events.ready).not.toHaveBeenCalled();
+    log.mockRestore();
+    await strict.close();
+  });
+
+  it("stays open after a later error, and long after it was set up", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const events = listener();
+    const session = grok.open({ ...options, endpoint: server.url, patience: 40 }, events);
+    await vi.waitFor(() => expect(events.ready).toHaveBeenCalledOnce());
+    server.send({ type: "error", error: { code: "invalid_event" } });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(events.closed).not.toHaveBeenCalled();
+    session.close();
+    log.mockRestore();
+  });
+
   it("only sends a key over TLS or to this computer", () => {
     expect(() => realtimeURL("ws://api.example.com/v1", "m")).toThrow();
     expect(() => realtimeURL("https://api.example.com/v1", "m")).toThrow();
@@ -232,6 +260,80 @@ describe("Practice voice", () => {
   it("doesn't take a request for a preference", () => {
     expect(parseCommand("I want Claude to review the cart for bugs")).toMatchObject({ name: "ask_agents", input: { agents: ["claude"] } });
     expect(parseCommand("Use Claude and Grok together for a review")).toMatchObject({ name: "team_up" });
+  });
+
+  it.each([
+    ["Never edit the tests, Claude", "Never edit the tests, Claude"],
+    ["Don’t change the code, Claude", "Don’t change the code, Claude"],
+    ["Claude, do not fix the cart", "Do not fix the cart"],
+    ["Tell Claude never to edit the tests", "Never to edit the tests"],
+    ["Claude, change nothing in the code", "Change nothing in the code"],
+    ["Fix the header but dont edit the tests, Claude", "Fix the header but dont edit the tests, Claude"],
+    ["Claude, look at the cart without changing it or write what you see", "Look at the cart without changing it or write what you see"],
+    ["Should we refactor the cart, Claude?", "Should we refactor the cart, Claude?"],
+    ["Claude, maybe change the header", "Maybe change the header"],
+    ["Claude, see if the tests need a change", "See if the tests need a change"],
+    ["Claude, how would you change the header?", "How would you change the header?"],
+    ["Claude, edit the tests?", "Edit the tests?"],
+  ])("never lets an agent change files for “%s”, and passes it on as it was said", (text, task) => {
+    const { name, input } = parseCommand(text);
+    expect(name).toBe("ask_agents");
+    expect(input).toMatchObject({ agents: ["claude"], task });
+    expect(input.access).not.toBe("edit");
+  });
+
+  it.each([
+    "fix the plan because I don't want you to touch the code",
+    "review the cart code and fix nothing, so that you don't change my files",
+    "fix the plan so that you don’t change my files",
+    "write a summary so the files stay unchanged",
+    "write a summary so no files are overwritten",
+    "write a summary so that you change nothing",
+    "fix the plan so it doesn't look at or edit the tests",
+    "write down that you must not modify the code",
+    "write a plan which leaves the code alone",
+    "write a plan, which is no reason to edit the tests",
+    "write down who cannot touch the code",
+    "write down where you should never edit",
+    "fix the plan when you aren't allowed in my code",
+    "fix the plan since edits are not allowed",
+    "fix the plan because I said don't",
+    "write down how nobody changes the code",
+    "write down why nothing may be implemented",
+    "write down what you mustnt refactor",
+    "write a summary without fixing it",
+    "just review the last fix",
+    "write a summary so you stay out of the code",
+    "wait with the fix",
+  ])("never lets an agent change files when the reason forbids it: “%s”", (text) => {
+    for (const said of ["Claude, " + text, text + ", Claude"]) {
+      const { name, input } = parseCommand(said);
+      expect(name).toBe("ask_agents");
+      expect(input.agents).toEqual(["claude"]);
+      expect(input.access, said).not.toBe("edit");
+    }
+  });
+
+  it.each([
+    ["Claude, fix the page where nothing loads", "Fix the page where nothing loads"],
+    ["Claude, fix the bug that I can't log in", "Fix the bug that I can't log in"],
+    ["Claude, fix the cart because it never opens", "Fix the cart because it never opens"],
+    ["Claude, fix the cart so it doesn't crash", "Fix the cart so it doesn't crash"],
+    ["Can you fix the header, Claude?", "Can you fix the header, Claude?"],
+    ["Ask Claude to implement the login", "Implement the login"],
+    ["okay Claude: change that color", "Change that color"],
+  ])("lets an agent change files for “%s”", (text, task) => {
+    expect(parseCommand(text)).toMatchObject({ name: "ask_agents", input: { agents: ["claude"], task, access: "edit" } });
+  });
+
+  it("only takes a name off the front of a task", () => {
+    expect(parseCommand("Grok and Gemini, summarize the repo")).toMatchObject({ input: { task: "Summarize the repo" } });
+    expect(parseCommand("Claude’s plan needs a review by Grok")).toMatchObject({ input: { task: "Claude’s plan needs a review by Grok" } });
+    expect(parseCommand("Claude")).toMatchObject({ input: { agents: ["claude"], task: "Claude" } });
+  });
+
+  it.each(["Don't use Claude for coding", "Never use the dark theme", "Don't wrap it up yet"])("doesn't do the opposite of “%s”", (text) => {
+    expect(parseCommand(text).name).toBe("ask_agents");
   });
 
   it("captions a reply in pieces that lose nothing", () => {

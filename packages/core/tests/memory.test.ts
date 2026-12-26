@@ -313,6 +313,29 @@ describe("MemoryStore", () => {
     expect(store.memory.approve("/projects/other", other.id)).toBe(false);
   });
 
+  it("changes only how a memory is written, newer than before so that it syncs", () => {
+    const at = Date.now();
+    store.memory.import(root, memInput(), at);
+    const before = store.memory.list(root).find((m) => m.category === "instruction")!;
+    const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    for (const other of ["Never add attribution", "", `Never add Claude attribution to commits ${key}`]) expect(store.memory.reword(root, before.id, other), other).toBe(false);
+    expect(store.memory.reword(root, before.id, "Never add Claude Attribution  to commits.", at)).toBe(true);
+    const after = store.memory.list(root).find((m) => m.id === before.id)!;
+    expect(after).toEqual({ ...before, text: "Never add Claude Attribution  to commits.", updatedAt: new Date(at + 1).toISOString() });
+    const other = new IngestStore(path.join(dir, "other.db"));
+    try {
+      other.memory.import(root, memInput(), at);
+      expect(other.importSyncEntries(root, store.exportSyncEntries(root))).toBe(1);
+      expect(other.memory.list(root).map((m) => m.text)).toContain(after.text);
+    } finally {
+      other.close();
+    }
+    store.memory.reject(root, before.id);
+    expect(store.memory.reword(root, before.id, before.text)).toBe(false);
+    store.memory.import("/projects/other", memInput({ scope: "project", entries: [{ category: "fact", text: "uses pnpm", verbatim: true, origin: "stored", date: null }] }));
+    expect(store.memory.reword(root, store.memory.list("/projects/other", { scope: "project" })[0]!.id, "Uses pnpm")).toBe(false);
+  });
+
   it("approves every pending entry at once", () => {
     store.memory.import(root, memInput());
     expect(store.memory.approveAllPending(root)).toBe(1);

@@ -318,7 +318,7 @@ describe("talking", () => {
     expect(dismiss).not.toHaveBeenCalled();
     await press("Send");
     expect(dismiss).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(computer.received).toEqual([{ type: "start" }, { type: "text", text: "Hey Claude, check the cart" }]));
+    await waitFor(() => expect(computer.received).toEqual([{ type: "start", provider: "grok" }, { type: "text", text: "Hey Claude, check the cart", provider: "grok" }]));
     expect(mockSound.allowed).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Message").props).toMatchObject({ defaultValue: "", autoFocus: false });
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -339,7 +339,7 @@ describe("talking", () => {
     expect(field.props.value).toBeUndefined();
     await fireEvent.changeText(field, "Hey Claude, what’s left?");
     await press("Send");
-    await waitFor(() => expect(computer.received).toEqual([{ type: "start" }, { type: "text", text: "Hey Claude, what’s left?" }]));
+    await waitFor(() => expect(computer.received).toEqual([{ type: "start", provider: "grok" }, { type: "text", text: "Hey Claude, what’s left?", provider: "grok" }]));
   });
   it("points to the computer when there is no voice key", async () => {
     await open(state({ provider: { ...state().provider, ready: false } }));
@@ -542,7 +542,7 @@ describe("making the voice yours", () => {
     await open(state({ name: "ctxfile", preferences: {} }));
     await press("Settings");
     await press("Set up by talking");
-    await waitFor(() => expect(computer.received).toEqual([{ type: "setup", on: true, hears: false }, { type: "start" }]));
+    await waitFor(() => expect(computer.received).toEqual([{ type: "setup", on: true, hears: false }, { type: "start", provider: "grok" }]));
     expect(mockSound.allowed).toHaveBeenCalled();
     await change(() => computer.talk({ setup: { named: false, calls: 0 } }));
     await press("Name: not chosen yet");
@@ -705,7 +705,7 @@ describe("the connection", () => {
     await act(() => jest.advanceTimersByTimeAsync(9_000));
     expect(screen.getByLabelText("Message").props).toMatchObject({ defaultValue: "Hey Claude, what’s le" });
     await press("Send");
-    await waitFor(() => expect(computer.received.at(-1)).toEqual({ type: "text", text: "Hey Claude, what’s le" }));
+    await waitFor(() => expect(computer.received.at(-1)).toEqual({ type: "text", text: "Hey Claude, what’s le", provider: "grok" }));
     jest.useRealTimers();
   });
   it("keeps TalkBack within the sheet on top", async () => {

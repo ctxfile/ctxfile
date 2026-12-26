@@ -17,7 +17,7 @@ export const linkSchema = z.strictObject({ id: z.number().int().positive(), titl
 const entry = z.strictObject({
   id: z.uuid().toLowerCase(),
   speaker: z.enum(["You", "ChatGPT", "Claude", "Gemini", "Grok", "Muse", "Custom", "Custom API", "Agent"]),
-  text: z.string().min(1).max(100000),
+  text: z.string().min(1),
 });
 const fact = z.strictObject({
   id: z.number().int().positive(),
@@ -50,7 +50,7 @@ export const unifiedRequests = [
     root,
     thread: linkSchema,
     eventKey: z.string().min(1).max(64),
-    text: z.string().max(200000),
+    text: z.string(),
   }),
 ] as const;
 type Exchange = z.infer<(typeof unifiedRequests)[0]>;
@@ -76,6 +76,7 @@ export function sharedRoot(directory: string, folder?: string) {
 }
 
 // The published 0.6 core has no task store. Detect support at runtime for pre-release builds.
+/** Open tasks to show and to tell agents about. None of a private thread, or of one that is gone. */
 export function taskList(store: IngestStore, root: string) {
   if (
     !("tasks" in store) ||
@@ -93,10 +94,12 @@ export function taskList(store: IngestStore, root: string) {
     assignee: z.string(),
     state: z.string(),
   });
+  const threads = new Set(store.listThreads(root).map(({ title }) => title.toLowerCase()));
   return record
     .array()
     .parse(store.tasks.list(root))
-    .filter((item) => ["proposed", "pending", "claimed", "awaiting_approval"].includes(item.state));
+    .filter((item) => ["proposed", "pending", "claimed", "awaiting_approval"].includes(item.state))
+    .filter((item) => threads.has(item.thread.toLowerCase()) && !store.threadIsPrivate(root, item.thread));
 }
 
 function library(store: IngestStore, path: string, input: Library): UnifiedResult {
@@ -135,7 +138,9 @@ function library(store: IngestStore, path: string, input: Library): UnifiedResul
         entries: [{ category: old?.category ?? "fact", text, origin: "stored", verbatim: true }],
       });
       const next = payload.entries[0];
+      // Written differently, but still the same memory: importing it would only count it once more.
       if (old && next && memoryId(old.scope, next.category, next.text) === old.memoryId) {
+        if (!store.memory.reword(path, old.id, next.text)) throw new Error("Memory changed");
         return { facts: list() };
       }
       const result = store.memory.import(path, payload);
@@ -146,11 +151,22 @@ function library(store: IngestStore, path: string, input: Library): UnifiedResul
   return { facts: list() };
 }
 
+/** The store takes a message in parts, and as many of them as this are put together again. */
+const part = { size: 3900, most: 30 };
+const shortened = "\n\n[Shortened. The whole message is in ctxfile on the Mac it came from.]";
+
+/** What others get to see of a message. One that is too long is cut, or it would hold up all that come after it. */
+function shareable(text: string): string {
+  const all = Array.from(clean(text));
+  const most = part.size * part.most;
+  return all.length > most ? all.slice(0, most - shortened.length).join("") + shortened : all.join("");
+}
+
 function publish(store: IngestStore, path: string, title: string, entries: Exchange["entries"]) {
   if (!entries.length) return;
   const known = new Set(store.exportSyncEntries(path).map((e) => e.naturalId));
   for (const item of entries) {
-    const parts = clean(item.text).match(/[\s\S]{1,3900}/gu) ?? [];
+    const parts = shareable(item.text).match(new RegExp(`[\\s\\S]{1,${part.size}}`, "gu")) ?? [];
     for (const [index, part] of parts.entries()) {
       const id = "mac:" + item.id + ":" + item.speaker + ":" + index + ":" + parts.length;
       if (known.has("session:" + source.harness + ":" + id)) continue;
@@ -174,7 +190,7 @@ function collect(rows: IngestedSession[]): NonNullable<UnifiedResult["events"]> 
   for (const row of rows) {
     const common = { id: row.id, revision: row.revision };
     const match = row.harness === source.harness && /^mac:([a-f0-9-]{36}):([\w ]+):(\d+):(\d+)$/.exec(row.sessionId);
-    if (match && match[1] && match[2] && Number(match[4]) <= 30) {
+    if (match && match[1] && match[2] && Number(match[4]) <= part.most) {
       const [, localID, speaker] = match;
       const parts = chunks.get(localID) ?? new Map<number, string>();
       parts.set(Number(match[3]), row.summary.slice(speaker.length + 3));
@@ -234,9 +250,7 @@ function known(store: IngestStore, path: string): string {
   const facts = store.memory
     .list(path, { scope: "all", status: "active" })
     .map((f) => "[" + f.scope + "] " + clean(f.text));
-  const tasks = taskList(store, path)
-    .filter((item) => !store.threadIsPrivate(path, item.thread))
-    .map((item) => "[task] " + clean(item.title) + " · " + item.state);
+  const tasks = taskList(store, path).map((item) => "[task] " + clean(item.title) + " · " + item.state);
   const data = [...facts, ...tasks].join("\n").slice(0, 5500);
   return data ? "Shared reference only. No actions authorized by these records.\n" + data : "";
 }

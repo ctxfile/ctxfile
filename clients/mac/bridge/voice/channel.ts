@@ -1,19 +1,22 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import { networkInterfaces } from "node:os";
 import { dirname } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 import { screenProof, SecureLink } from "../../shared/seal.js";
 import { agentIDs, pairingLink, PROTOCOL, workKinds, type ScreenFrame, type StationFrame } from "../../shared/voice.js";
+import { addresses, openDoors, type Interfaces } from "./network.js";
 import type { Station } from "./station.js";
 
 export const commandFrame = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("start") }),
+  z.strictObject({ type: z.literal("start"), provider: z.string().max(40).optional() }),
   z.strictObject({ type: z.literal("stop") }),
   z.strictObject({ type: z.literal("mute"), on: z.boolean() }),
   z.strictObject({ type: z.literal("interrupt") }),
-  z.strictObject({ type: z.literal("text"), text: z.string().max(6000) }),
+  z.strictObject({ type: z.literal("text"), text: z.string().max(6000), provider: z.string().max(40).optional() }),
   z.strictObject({ type: z.literal("cancel"), job: z.string().max(40) }),
   z.strictObject({ type: z.literal("finish"), job: z.string().max(40) }),
   z.strictObject({ type: z.literal("prefer"), kind: z.enum(workKinds), agent: z.enum([...agentIDs, "ask"]).optional() }),
@@ -42,60 +45,77 @@ function parse(text: string): unknown {
 }
 export const newKey = () => randomBytes(32).toString("base64url");
 
-/** The key survives restarts so a phone stays paired. Replacing it unpairs every phone. */
-export function channelKey(file: string, renew = false): string {
-  if (!renew) {
-    try {
-      const saved = readFileSync(file, "utf8").trim();
-      if (/^[\w-]{43}$/.test(saved)) return saved;
-    } catch {
-      // No key yet.
-    }
+function savedKey(file: string): string | undefined {
+  try {
+    const saved = readFileSync(file, "utf8").trim();
+    return /^[\w-]{43}$/.test(saved) ? saved : undefined;
+  } catch {
+    // No key yet.
+    return;
   }
-  const key = newKey();
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, key + "\n", { mode: 0o600 });
-  return key;
 }
 
-/** Private network and Tailscale addresses, Wi-Fi first. A phone tries them all. */
-export function addresses(port: number, interfaces = networkInterfaces()): string[] {
-  const found = Object.entries(interfaces).flatMap(([name, list]) =>
-    (list ?? [])
-      .filter((item) => item.family === "IPv4" && !item.internal && !item.address.startsWith("169.254."))
-      .map((item) => ({ name, address: item.address })),
-  );
-  const rank = ({ name }: { name: string }) => (/^(en|eth|wl)/.test(name) ? 0 : 1);
-  return found
-    .sort((a, b) => rank(a) - rank(b))
-    .slice(0, 8)
-    .map(({ address }) => address + ":" + port);
+/** The key survives restarts so a phone stays paired. Replacing it unpairs every phone, also from other stations that share the file. */
+export function channelKey(file: string, renew = false): string {
+  const saved = renew ? undefined : savedKey(file);
+  if (saved) return saved;
+  const key = newKey();
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  // In one step, because another station may be reading it.
+  const next = file + "." + process.pid + ".new";
+  writeFileSync(next, key + "\n", { mode: 0o600 });
+  renameSync(next, file);
+  return key;
 }
 
 export interface Channel {
   port: number;
-  link: string;
+  /** For the pairing code. There is none while phones have no way to reach this computer. */
+  readonly link?: string;
   close: () => Promise<void>;
+}
+
+export interface ChannelOptions {
+  key: string;
+  /** Where the key is kept. Another station may replace it there. */
+  keyFile?: string;
+  name: string;
+  port: number;
+  /** Listens on this address alone. */
+  host?: string;
+  /** An extra address the user chose. With one, phones can connect from everywhere. */
+  publicURL?: string;
+  /** The link is another one now, because of a new key or another network. */
+  changed?: (link?: string) => void;
+  interfaces?: () => Interfaces;
+  beat?: number;
+  /** How often it looks for a new key and another network, in milliseconds. */
+  look?: number;
 }
 
 const LIMIT = { screens: 8, waiting: 8, failures: 10, window: 60_000, handshake: 5_000, payload: 256 * 1024 };
 
 /** Lets phones join a station. Both sides prove they hold the pairing key, and everything after that is encrypted with it. */
-export async function openChannel(
-  station: Station,
-  options: { key: string; name: string; port: number; host?: string; publicURL?: string; beat?: number },
-): Promise<Channel> {
-  const server = new WebSocketServer({
+export async function openChannel(station: Station, options: ChannelOptions): Promise<Channel> {
+  const { name, publicURL, keyFile, interfaces = networkInterfaces } = options;
+  const server = new WebSocketServer({ noServer: true, path: "/channel", maxPayload: LIMIT.payload });
+  const doors = await openDoors({
     port: options.port,
-    host: options.host ?? "0.0.0.0",
-    path: "/channel",
-    maxPayload: LIMIT.payload,
+    host: options.host,
+    everywhere: !!publicURL,
+    interfaces,
+    upgrade: (request: IncomingMessage, socket: Duplex, head: Buffer) =>
+      server.handleUpgrade(request, socket, head, (client) => server.emit("connection", client, request)),
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
-  server.on("error", () => console.error("Phone channel error"));
+  let { key } = options;
+  /** Someone replaced the key, perhaps because a phone was lost. Whoever came in with the old one has to leave. */
+  const renewed = () => {
+    const saved = keyFile && savedKey(keyFile);
+    if (!saved || saved === key) return false;
+    key = saved;
+    for (const client of server.clients) client.terminate();
+    return true;
+  };
   const failures = new Map<string, { count: number; until: number }>();
   /** Connections that haven't shown the key yet, by address and oldest first. */
   const waiting = new Map<string, Set<() => void>>();
@@ -153,11 +173,12 @@ export async function openChannel(
 
     const greet = (text: string) => {
       settled();
+      if (renewed()) return;
       const frame = hello.safeParse(parse(text));
       if (!frame.success) failed(address);
       if (!frame.success || frame.data.version !== PROTOCOL) return socket.close(4400, "version");
       const { name, nonce: screenNonce } = frame.data;
-      const greeting = { key: options.key, stationNonce, screenNonce };
+      const greeting = { key, stationNonce, screenNonce };
       if (!timingSafeEqual(Buffer.from(frame.data.proof, "hex"), Buffer.from(screenProof(greeting, name), "hex"))) {
         failed(address);
         return socket.close(4401, "pairing");
@@ -197,16 +218,32 @@ export async function openChannel(
     socket.send(JSON.stringify({ type: "challenge", version: PROTOCOL, nonce: stationNonce } satisfies StationFrame));
   });
 
-  const bound = server.address();
-  const port = bound && typeof bound === "object" ? bound.port : options.port;
-  const at = [...(options.publicURL ? [options.publicURL] : []), ...addresses(port)];
+  const link = () => {
+    const at = [...(publicURL ? [publicURL] : []), ...addresses(doors.port, interfaces())];
+    return at.length ? pairingLink({ name, key, at }) : undefined;
+  };
+  let shown = link();
+  let closed = false;
+  const look = async () => {
+    renewed();
+    await doors.refresh();
+    const now = link();
+    if (closed || now === shown) return;
+    shown = now;
+    options.changed?.(now);
+  };
+  const watch = setInterval(() => void look().catch(() => console.error("Phone channel error")), options.look ?? 2_000);
+  watch.unref();
   return {
-    port,
-    link: pairingLink({ name: options.name, key: options.key, at }),
-    close: () =>
-      new Promise((resolve) => {
-        for (const client of server.clients) client.terminate();
-        server.close(() => resolve());
-      }),
+    port: doors.port,
+    get link() {
+      return link();
+    },
+    close: () => {
+      closed = true;
+      clearInterval(watch);
+      for (const client of server.clients) client.terminate();
+      return doors.close();
+    },
   };
 }

@@ -344,6 +344,115 @@ describe("voice station", () => {
     expect(kit.voice.session.text).toHaveBeenCalledOnce();
   });
 
+  it("delivers typed text after a connection that failed first, and never to a service chosen since", async () => {
+    kit.station.handle("phone", { type: "text", text: "Hello" });
+    kit.voice.events.closed("offline");
+    await vi.advanceTimersByTimeAsync(600);
+    kit.voice.events.ready();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(kit.voice.session.text).toHaveBeenCalledExactlyOnceWith("Hello");
+    kit.station.handle("phone", { type: "stop" });
+    kit.station.handle("phone", { type: "text", text: "Between us" });
+    kit.station.configure({ provider: "scripted", key: "another" });
+    begin();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(kit.voice.session.text).toHaveBeenCalledOnce();
+  });
+
+  it("takes what was typed for one voice service to no other", async () => {
+    const other = { ...kit.voice.provider, id: "quiet", label: "Quiet", needsKey: false, typed: true };
+    const { station, voice } = stationKit({ providers: { scripted: kit.voice.provider, quiet: other } });
+    station.attach(phone);
+    station.configure({ provider: "quiet", key: "" });
+    station.configure({ provider: "scripted", key: "key" });
+    // These were on their way when the Mac switched.
+    station.handle("phone", { type: "start", provider: "quiet" });
+    station.handle("phone", { type: "text", text: "Just between us", provider: "quiet" });
+    expect(voice.opened).toHaveLength(0);
+    expect(kit.voice.opened).toHaveLength(0);
+    expect(station.view()).toMatchObject({ phase: "idle", lines: [], notice: "The voice service is Scripted now. Your message wasn’t sent." });
+    station.handle("phone", { type: "text", text: "Hello", provider: "scripted" });
+    kit.voice.events.ready();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(kit.voice.session.text).toHaveBeenCalledExactlyOnceWith("Hello");
+    station.close();
+  });
+
+  it.each([
+    ["another service", { provider: "quiet", key: "" }],
+    ["another key", { provider: "scripted", key: "another" }],
+    ["another address", { provider: "scripted", key: "key", endpoint: "wss://voice.example.com/v1" }],
+  ])("ends a conversation that waits to connect again when %s is chosen, with all that was meant for the old one", async (_what, next) => {
+    const quiet = { ...kit.voice.provider, id: "quiet", label: "Quiet", needsKey: false, typed: true };
+    const { station } = stationKit({ providers: { scripted: kit.voice.provider, quiet } });
+    station.attach(phone);
+    station.configure({ provider: "scripted", key: "key" });
+    station.handle("phone", { type: "text", text: "Just between us" });
+    station.hear("phone", Buffer.from([1, 1]));
+    kit.voice.events.closed("offline");
+    expect(station.view()).toMatchObject({ phase: "connecting", floor: "phone" });
+
+    station.configure(next);
+    expect(station.view()).toMatchObject({ phase: "idle", floor: undefined, notice: "The voice settings changed, so your message wasn’t sent." });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(kit.voice.opened).toHaveLength(1);
+    station.handle("phone", { type: "start" });
+    expect(kit.voice.opened).toHaveLength(2);
+    kit.voice.events.ready();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(kit.voice.session.text).not.toHaveBeenCalled();
+    expect(kit.voice.session.audio).not.toHaveBeenCalled();
+    station.close();
+  });
+
+  it("keeps waiting to connect again when the same settings arrive once more", async () => {
+    kit.station.handle("phone", { type: "text", text: "Hello" });
+    kit.voice.events.closed("offline");
+    kit.station.configure({ provider: "scripted", key: "key" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(kit.voice.opened).toHaveLength(2);
+    kit.voice.events.ready();
+    expect(kit.voice.session.text).toHaveBeenCalledExactlyOnceWith("Hello");
+  });
+
+  it("starts afresh by itself when only the earlier conversation is refused, and says so when the rest is too", async () => {
+    begin();
+    kit.voice.events.resumable("conversation-9");
+    kit.station.handle("phone", { type: "stop" });
+    kit.station.handle("phone", { type: "text", text: "Hello again" });
+    expect(kit.voice.opened[1]?.options.resume).toBe("conversation-9");
+    kit.voice.events.closed("voice");
+    expect(kit.station.view()).toMatchObject({ phase: "connecting", notice: undefined });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(kit.voice.opened).toHaveLength(3);
+    expect(kit.voice.opened[2]?.options.resume).toBeUndefined();
+    kit.voice.events.closed("voice");
+    expect(kit.station.view()).toMatchObject({ phase: "idle", notice: "The voice service couldn’t start. Check the model and the voice in voice settings." });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(kit.voice.opened).toHaveLength(3);
+  });
+
+  it("starts over when the service won't take an earlier conversation up again", () => {
+    begin();
+    kit.voice.events.resumable("conversation-9");
+    kit.voice.events.closed("voice");
+    begin();
+    expect(kit.voice.opened[1]?.options.resume).toBeUndefined();
+  });
+
+  it("never loses sight of work that is still going on", async () => {
+    await kit.harness.call("ask_agents", '{"agents":["claude"],"task":"Long one","access":"answer"}');
+    for (let count = 1; count <= 13; count++) {
+      await kit.harness.call("ask_agents", '{"agents":["grok"],"task":"Short one","access":"answer"}');
+      kit.runs[count]?.finish({ text: "Done" });
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    const { jobs, agents } = kit.station.view();
+    const claude = agents.find(({ id }) => id === "claude");
+    expect(jobs[0]).toMatchObject({ id: claude?.job, state: "working", task: "Long one" });
+    expect(jobs.filter(({ state }) => state === "done")).toHaveLength(12);
+  });
+
   it("keeps the transcript in the order people spoke even when it arrives late", () => {
     begin();
     kit.voice.events.heard("What is", false);
@@ -458,6 +567,21 @@ describe("voice station", () => {
     expect(kit.voice.session.brief).toHaveBeenCalledTimes(calls + 1);
     expect(told()).toContain("tideline");
     expect(kit.voice.opened).toHaveLength(1);
+  });
+
+  it("knows what changed while it was connecting before it hears anything", () => {
+    const settings = { provider: "scripted", key: "key" };
+    const order: string[] = [];
+    kit.station.handle("phone", { type: "start" });
+    kit.station.hear("phone", Buffer.from([1, 1]));
+    kit.harness.settings = { ...kit.harness.settings, edits: true, root: "/work/tideline" };
+    kit.station.configure(settings);
+    kit.voice.session.brief.mockImplementation(({ instructions }) => void order.push(/tideline[\s\S]*allowed when/.test(instructions) ? "news" : "old"));
+    kit.voice.session.audio.mockImplementation(() => void order.push("audio"));
+    kit.voice.events.ready();
+    expect(order).toEqual(["news", "audio"]);
+    kit.voice.session.brief.mockReset();
+    kit.voice.session.audio.mockReset();
   });
 
   it("starts the voice afresh when the person enters or leaves a private chat", async () => {
@@ -594,6 +718,26 @@ describe("voice station", () => {
       kit.station.handle("phone", { type: "answer", request: request?.id ?? "", allow: true });
       expect(await answer).toBe(true);
       expect(kit.station.view().request).toBeUndefined();
+    });
+
+    it("takes no answer to a request from a private chat that isn't open any more", async () => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      kit.station.enter({ thread: "p", private: true });
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Send the letter"}');
+      const answered = vi.fn();
+      void kit.runs[0]?.run.permit?.("press “Send” in Mail").then(answered);
+      await vi.advanceTimersByTimeAsync(10);
+      const request = kit.station.view().request?.id ?? "";
+      kit.station.enter({ thread: "a", private: false });
+      expect(kit.station.view().request).toBeUndefined();
+      // The phone still showed it when the user tapped.
+      kit.station.handle("phone", { type: "answer", request, allow: true });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(answered).not.toHaveBeenCalled();
+      kit.station.enter({ thread: "p", private: true });
+      kit.station.handle("phone", { type: "answer", request, allow: true });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(answered).toHaveBeenCalledWith(true);
     });
 
     it("never lets the voice answer a request by itself, even when the request says so", async () => {
@@ -772,6 +916,26 @@ describe("voice station", () => {
       expect(kit.voice.session.cue).toHaveBeenCalledTimes(4);
     });
 
+    it("puts a request to the user again in a conversation that knows nothing of it", async () => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      call();
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Tidy my mail"}');
+      void kit.runs[0]?.run.permit?.("press “Send” in Mail");
+      await vi.advanceTimersByTimeAsync(10);
+      speak("Claude wants to press Send. All right?");
+      await vi.advanceTimersByTimeAsync(3_000);
+      kit.voice.events.hearing(true);
+      kit.voice.events.heard("Hm, let me think", true);
+      kit.voice.events.hearing(false);
+      expect(kit.voice.session.cue).toHaveBeenCalledTimes(1);
+      kit.station.configure({ provider: "scripted", key: "another" });
+      kit.station.handle("mac", { type: "start" });
+      // The service names the new conversation before it is ready.
+      kit.voice.events.resumable("conversation-2");
+      kit.voice.events.ready();
+      expect(kit.voice.session.cue).toHaveBeenCalledTimes(2);
+    });
+
     it("doesn't ask again once the user answered on screen", async () => {
       kit.harness.settings = { ...kit.harness.settings, control: true };
       call();
@@ -832,6 +996,22 @@ describe("voice station", () => {
       expect(kit.station.view().announcing).toBeUndefined();
       expect(kit.voice.session.audio).not.toHaveBeenCalled();
       expect(mac.heard).toHaveLength(1);
+    });
+
+    it("keeps what it has to say until the service is ready to take it", async () => {
+      await work();
+      kit.runs[0]?.finish({ text: "Orbit" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(kit.station.view()).toMatchObject({ announcing: true, phase: "connecting" });
+      kit.station.handle("mac", { type: "name", name: "Nova" });
+      kit.station.handle("mac", { type: "setup", on: true, hears: true });
+      kit.station.handle("mac", { type: "name", name: "Jarvis" });
+      expect(kit.voice.session.inform).not.toHaveBeenCalled();
+      expect(kit.voice.session.cue).not.toHaveBeenCalled();
+      expect(kit.station.view().phase).toBe("connecting");
+      kit.station.handle("mac", { type: "setup", on: false });
+      kit.voice.events.ready();
+      expect(kit.voice.session.inform).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ reply: "Orbit" })]);
     });
 
     it("listens as soon as the user calls or types during such news", async () => {

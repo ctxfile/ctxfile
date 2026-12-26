@@ -77,7 +77,12 @@ export class Session {
     if (!typed && !(await this.sound.allowed())) return this.settle("microphone");
     this.chosen = typed ? "typed" : "spoken";
     first?.();
-    this.remote.send({ type: "start" });
+    this.remote.send({ type: "start", ...this.shown });
+  }
+  /** Which voice service this phone shows. The computer may have switched to another one that the user hasn't seen yet. */
+  private get shown(): { provider?: string } {
+    const { voice } = this.view;
+    return voice ? { provider: voice.provider.id } : {};
   }
   end() {
     // Nobody is left to ask about the rest.
@@ -96,8 +101,9 @@ export class Session {
   async say(text: string) {
     const words = text.trim();
     if (!words) return;
+    const { shown } = this;
     if (!this.view.talking) await this.begin();
-    if (!this.view.problem) this.remote.send({ type: "text", text: words });
+    if (!this.view.problem) this.remote.send({ type: "text", text: words, ...shown });
   }
   cancel(job: string) {
     this.remote.send({ type: "cancel", job });

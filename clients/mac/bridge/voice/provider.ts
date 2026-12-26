@@ -31,6 +31,8 @@ export interface VoiceOptions {
   endpoint?: string;
   /** Continue an earlier conversation if the provider can. */
   resume?: string;
+  /** How many milliseconds the service may take to accept these options. */
+  patience?: number;
 }
 
 /** What a provider reports. Audio is always PCM16, mono, 24 kHz, in both directions. */

@@ -122,19 +122,18 @@ export async function draftPull(
       "--input",
       "-",
       "--jq",
-      '.html_url + " " + .head.sha',
+      '"\\(.number) \\(.head.sha)"',
     ],
     input: JSON.stringify({ title, body, head, base, draft: true }),
   });
-  const prefix = "https://github.com/" + repo + "/pull/";
-  const [url = "", arrived] = created.split(" ");
-  const id = url.startsWith(prefix) ? url.slice(prefix.length) : "";
-  if (!/^\d+$/.test(id)) throw new Error("Unexpected URL");
+  // The number is the same whatever the repository is called by now, or however it is written.
+  const [id = "", arrived] = created.split(" ");
+  if (!/^\d+$/.test(id)) throw new Error("Unexpected answer");
   if (arrived !== sha) {
     // GitHub takes the branch as it is by then. A draft with something nobody reviewed doesn't stay open.
     const args = ["api", "--hostname", "github.com", "--method", "PATCH", "repos/" + repo + "/pulls/" + id, "-f", "state=closed", "--jq", ".state"];
     await run({ command: "gh", root, args });
     throw new Error("Remote changed");
   }
-  return url;
+  return "https://github.com/" + repo + "/pull/" + id;
 }

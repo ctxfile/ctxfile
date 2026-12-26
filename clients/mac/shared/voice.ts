@@ -234,11 +234,12 @@ export type StationFrame =
 /** Screen to station. Microphone audio travels as PCM16 frames, outside this union. */
 export type ScreenFrame =
   | { type: "hello"; version: number; kind: "phone"; name: string; nonce: string; proof: string }
-  | { type: "start" }
+  /** "provider": the voice service this screen showed. When it is another one by now, nothing starts and nothing is sent. */
+  | { type: "start"; provider?: string }
   | { type: "stop" }
   | { type: "mute"; on: boolean }
   | { type: "interrupt" }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; provider?: string }
   | { type: "cancel"; job: string }
   /** Has agents who are discussing something give their final answer after this round. */
   | { type: "finish"; job: string }
@@ -290,9 +291,16 @@ export function parsePairing(link: string): Pairing | undefined {
   return { name: (fields.get("name") ?? "").slice(0, 60) || "My Mac", key, at };
 }
 
+/** Android doesn't refuse a name or a port that can't exist. It ends the whole app, so nothing like that may get that far. */
+function exists(host = "", port = "1"): boolean {
+  const labels = host.replace(/\.$/, "").split(".");
+  return host.length <= 253 && labels.every((label) => label.length >= 1 && label.length <= 63) && Number(port) >= 1 && Number(port) <= 65535;
+}
+
 /** Plain ws:// is limited to a bare host and port. Anything with a scheme has to be wss://. */
 export function socketURL(address: string): string | undefined {
-  if (/^wss:\/\/[a-z0-9.-]+(:\d{1,5})?(\/[\w./-]*)?$/i.test(address)) return address;
-  if (/^[a-z0-9.-]+:\d{1,5}$/i.test(address)) return "ws://" + address + "/channel";
-  return;
+  const secure = /^wss:\/\/([a-z0-9.-]+)(?::(\d{1,5}))?(?:\/[\w./-]*)?$/i.exec(address);
+  if (secure) return exists(secure[1], secure[2]) ? address : undefined;
+  const plain = /^([a-z0-9.-]+):(\d{1,5})$/i.exec(address);
+  return plain && exists(plain[1], plain[2]) ? "ws://" + address + "/channel" : undefined;
 }

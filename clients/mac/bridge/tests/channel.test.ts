@@ -1,14 +1,16 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, Server } from "node:net";
+import { tmpdir, type networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { screenProof, SecureLink } from "../../shared/seal.js";
 import { parsePairing, PROTOCOL, socketURL, type StationFrame } from "../../shared/voice.js";
-import { addresses, channelKey, newKey, openChannel, type Channel } from "../voice/channel.js";
+import { channelKey, newKey, openChannel, type Channel } from "../voice/channel.js";
 import { serveLocal, type Configuration, type LocalFrame } from "../voice/local.js";
+import { addresses, isNearby } from "../voice/network.js";
 import { grok } from "../voice/providers/grok.js";
 import { realtimeServer } from "./support/realtime.js";
 import { stationKit } from "./support/station.js";
@@ -57,12 +59,14 @@ function connect(port: number, options: { key?: string; version?: number; raw?: 
   };
 }
 
+const at = (address: string, internal = false) => ({ address, internal, family: "IPv4" as const, netmask: "", mac: "", cidr: null });
+
 describe("phone channel", () => {
   let kit: ReturnType<typeof stationKit>;
   let channel: Channel;
   beforeEach(async () => {
     kit = stationKit();
-    channel = await openChannel(kit.station, { key, name: "Studio Mac", port: 0, host: "127.0.0.1" });
+    channel = await openChannel(kit.station, { key, name: "Studio Mac", port: 0, host: "127.0.0.1", interfaces: () => ({ en0: [at("192.168.1.5")] }) });
   });
   afterEach(async () => {
     kit.station.close();
@@ -199,7 +203,7 @@ describe("phone channel", () => {
   });
 
   it("puts everything a phone needs in the pairing link", () => {
-    const pairing = parsePairing(channel.link);
+    const pairing = parsePairing(channel.link ?? "");
     expect(pairing).toMatchObject({ name: "Studio Mac", key });
     for (const address of pairing?.at ?? []) expect(socketURL(address)).toMatch(/^ws:\/\/.+\/channel$/);
   });
@@ -218,10 +222,30 @@ describe("pairing details", () => {
   });
 
   it("offers Wi-Fi first and leaves out loopback and unusable addresses", () => {
-    const item = (address: string, internal = false) => ({ address, internal, family: "IPv4" as const, netmask: "", mac: "", cidr: null });
     expect(
-      addresses(8791, { utun4: [item("100.64.0.2")], lo0: [item("127.0.0.1", true)], en0: [item("192.168.1.5"), item("169.254.1.1")] }),
+      addresses(8791, { utun4: [at("100.64.0.2")], lo0: [at("127.0.0.1", true)], en0: [at("192.168.1.5"), at("169.254.1.1")] }),
     ).toEqual(["192.168.1.5:8791", "100.64.0.2:8791"]);
+  });
+
+  it("leaves out addresses that anyone on the internet could reach", () => {
+    expect(addresses(8791, { en0: [at("203.0.113.5")], en1: [at("172.32.0.1"), at("172.20.10.2")], utun4: [at("100.128.0.1")] })).toEqual(["172.20.10.2:8791"]);
+  });
+
+  it.each([
+    ["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.1", true], ["172.31.255.255", true], ["192.168.0.9", true], ["169.254.3.4", true], ["100.64.0.1", true], ["100.127.255.254", true],
+    ["::1", true], ["fd7a:115c:a1e0::1", true], ["fe80::1%en0", true], ["::ffff:192.168.1.5", true],
+    ["203.0.113.5", false], ["172.32.0.1", false], ["100.128.0.1", false], ["2606:4700::1111", false], ["::ffff:203.0.113.5", false], ["", false], ["studio.local", false],
+  ])("knows whether %s is close by: %s", (address, close) => expect(isNearby(address)).toBe(close));
+
+  it("takes no address that a phone can't open", () => {
+    const long = "a".repeat(64);
+    for (const address of ["studio:0", "studio:65536", "studio:90000", "wss://studio.example.com:90000/channel", "wss://studio.example.com:0", "a..b:1", ".a:1", "..:1", long + ":1", "wss://" + long + ".com", "wss://..", ("a".repeat(60) + ".").repeat(5) + "com:1"])
+      expect(socketURL(address), address).toBeUndefined();
+    for (const address of ["studio:1", "studio:65535", "a".repeat(63) + ":1", "wss://studio.example.com:65535/channel", "studio.tail1234.ts.net.:8791"]) expect(socketURL(address), address).toBeDefined();
+    const link = (at: string) => "ctxfile://pair?v=1&name=Studio&key=" + key + "&at=" + encodeURIComponent(at);
+    // One bad address costs nothing but itself.
+    expect(parsePairing(link("studio:90000,192.168.1.5:8791"))?.at).toEqual(["192.168.1.5:8791"]);
+    expect(parsePairing(link("studio:90000"))).toBeUndefined();
   });
 
   it("keeps the key private and stable until it is renewed", () => {
@@ -233,6 +257,127 @@ describe("pairing details", () => {
     expect(channelKey(file, true)).not.toBe(first);
     expect(readFileSync(file, "utf8").trim()).toHaveLength(43);
     rmSync(folder, { recursive: true });
+  });
+});
+
+describe("a station that phones find again", () => {
+  let folder: string;
+  let file: string;
+  const kits: ReturnType<typeof stationKit>[] = [];
+  const channels: Channel[] = [];
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "ctxfile-channel-"));
+    file = join(folder, "voice.key");
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const kit of kits.splice(0)) kit.station.close();
+    for (const channel of channels.splice(0)) await channel.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const open = async (options: Partial<Parameters<typeof openChannel>[1]> = {}) => {
+    const kit = stationKit();
+    kits.push(kit);
+    const channel = await openChannel(kit.station, { key: channelKey(file), keyFile: file, name: "Studio", port: 0, look: 30, interfaces: () => ({ en0: [at("192.168.1.5")] }), ...options });
+    channels.push(channel);
+    return { ...kit, channel };
+  };
+
+  it("drops a lost phone everywhere once the code is replaced in one place", async () => {
+    const changed = vi.fn<(link?: string) => void>();
+    const [app, other] = [await open(), await open({ changed })];
+    const old = channelKey(file);
+    const lost = connect(other.channel.port, { key: old });
+    await vi.waitFor(() => expect(lost.find("welcome")).toBeDefined());
+
+    // What the app does when its user replaces the code.
+    await app.channel.close();
+    const fresh = channelKey(file, true);
+    await vi.waitFor(() => expect(lost.closed).toBeDefined());
+    await vi.waitFor(() => expect(other.station.view().screens).toEqual([]));
+    const again = connect(other.channel.port, { key: old });
+    await vi.waitFor(() => expect(again.closed).toBe(4401));
+    expect(changed).toHaveBeenCalledExactlyOnceWith(other.channel.link);
+    expect(parsePairing(other.channel.link ?? "")?.key).toBe(fresh);
+    const right = connect(other.channel.port, { key: fresh });
+    await vi.waitFor(() => expect(right.find("welcome")).toBeDefined());
+  });
+
+  it("takes no old code even before it had time to look", async () => {
+    const { channel } = await open({ look: 60_000 });
+    const old = channelKey(file);
+    channelKey(file, true);
+    const late = connect(channel.port, { key: old });
+    await vi.waitFor(() => expect(late.closed).toBeDefined());
+    expect(late.find("welcome")).toBeUndefined();
+  });
+
+  it("keeps its phones when the file is gone or can't be read", async () => {
+    const { channel } = await open();
+    const phone = connect(channel.port, { key: channelKey(file) });
+    await vi.waitFor(() => expect(phone.find("welcome")).toBeDefined());
+    writeFileSync(file, "half a ke");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rmSync(file);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(phone.closed).toBeUndefined();
+  });
+
+  it("has a code only while phones can find it, and a new one on another network, with the same key", async () => {
+    let interfaces: ReturnType<typeof networkInterfaces> = { lo0: [at("127.0.0.1", true)] };
+    const changed = vi.fn<(link?: string) => void>();
+    const { channel } = await open({ interfaces: () => interfaces, changed });
+    expect(channel.link).toBeUndefined();
+    interfaces = { ...interfaces, en0: [at("192.168.1.5")] };
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    const home = parsePairing(channel.link ?? "");
+    expect(home).toMatchObject({ key: channelKey(file), at: ["192.168.1.5:" + channel.port] });
+    interfaces = { ...interfaces, en0: [at("10.0.0.7")] };
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    expect(parsePairing(changed.mock.lastCall?.[0] ?? "")).toEqual({ ...home, at: ["10.0.0.7:" + channel.port] });
+    interfaces = { ...interfaces, en0: [at("203.0.113.5")] };
+    await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(undefined));
+    // Nothing changed, so nothing is said.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it("listens on private addresses only, unless it was told to be public", async () => {
+    const listen = vi.spyOn(Server.prototype, "listen");
+    const hosts = () => listen.mock.calls.map(([options]) => (options as unknown as { host?: string }).host);
+    const interfaces = () => ({ lo0: [at("127.0.0.1", true)], en0: [at("203.0.113.5")] });
+    const { channel } = await open({ interfaces });
+    expect(hosts()).toEqual(["127.0.0.1"]);
+    expect(channel.link).toBeUndefined();
+    listen.mockClear();
+    const shared = await open({ interfaces, publicURL: "studio.example.com:8791" });
+    expect(hosts()).toEqual(["0.0.0.0"]);
+    expect(parsePairing(shared.channel.link ?? "")?.at).toEqual(["studio.example.com:8791"]);
+  });
+
+  it("hangs up on anyone from outside these networks, unless it was told to be public", async () => {
+    const [near, open_] = [await open(), await open({ publicURL: "studio.example.com:8791" })];
+    const { emit } = Server.prototype;
+    vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string, ...values: unknown[]) {
+      if (event === "connection") Object.defineProperty(values[0], "remoteAddress", { value: "203.0.113.9" });
+      return Reflect.apply(emit, this, [event, ...values]) as boolean;
+    } as typeof emit);
+    const stranger = connect(near.channel.port, { key: channelKey(file) });
+    stranger.socket.on("error", () => undefined);
+    await vi.waitFor(() => expect(stranger.closed).toBeDefined());
+    expect(stranger.wire).toEqual([]);
+    const guest = connect(open_.channel.port, { key: channelKey(file) });
+    await vi.waitFor(() => expect(guest.find("welcome")).toBeDefined());
+  });
+
+  it.each(["127.0.0.1", "0.0.0.0"])("says so when another app is using the port on %s", async (host) => {
+    const other = createServer();
+    other.listen(0, host);
+    await once(other, "listening");
+    const bound = other.address();
+    if (!bound || typeof bound !== "object") throw new Error("No port");
+    await expect(open({ port: bound.port })).rejects.toThrow();
+    await new Promise((resolve) => other.close(resolve));
   });
 });
 

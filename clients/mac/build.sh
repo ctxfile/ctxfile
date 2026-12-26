@@ -6,6 +6,8 @@ if [[ "$(node -p 'process.versions.node.split(".")[0]+":"+process.arch')" != "24
     echo "Use the standalone Apple silicon distribution of Node 24." >&2
     exit 1
 fi
+# The core of this repository, unless CTXFILE_CORE_DIR or CTXFILE_PUBLISHED_CORE=1 says otherwise. Stops here if it isn't built.
+core="$(node scripts/core.mjs)"
 mkdir -p dist
 stage="$(mktemp -d "$PWD/dist/package.XXXXXXXX")"
 cleanup() {
@@ -28,9 +30,9 @@ swift Icon.swift "$stage/Icon.iconset"
 iconutil --convert icns --output "$res/ctxfile.icns" "$stage/Icon.iconset"
 cp LICENSE bridge/agent.mjs bridge/dashboard.mjs defaults.json package.json package-lock.json "$res/"
 npm ci --omit=dev --prefix "$res" --prefer-offline --no-audit --no-fund
-# Optional, prebuilt Apache-licensed core for testing a release before npm publication.
-if [[ -n "${CTXFILE_CORE_DIR:-}" ]]; then
-    node --input-type=module - "$CTXFILE_CORE_DIR" "$res" <<'JS'
+# The lockfile only knows the published core. It gives way to the one chosen above, which needs the same packages.
+if [[ -n "$core" ]]; then
+    node --input-type=module - "$core" "$res" <<'JS'
 import { readFileSync, cpSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { deepStrictEqual, equal } from "node:assert/strict";

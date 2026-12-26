@@ -15,7 +15,7 @@ import {
 } from "../../shared/voice.js";
 import { visible, type Place } from "../harness/context.js";
 import { describe, partnerOf, statusOf, stepOf } from "../harness/discussion.js";
-import type { Harness, HarnessEvents } from "../harness/harness.js";
+import { isElsewhere, type Harness, type HarnessEvents } from "../harness/harness.js";
 import { outcome, type Job } from "../harness/jobs.js";
 import { ToolProblem, tools } from "../harness/tools.js";
 import { restCommand } from "./commands.js";
@@ -35,13 +35,21 @@ export interface VoiceSettings {
   endpoint?: string;
 }
 
+/** The chat that is open in the app. */
+export interface OpenChat {
+  root?: string;
+  /** What was said there. */
+  reference: string;
+  place: Place;
+}
+
 type Command = Exclude<ScreenFrame, { type: "hello" }>;
 
 const notices: Record<VoiceFailure, string> = {
   credential: "The voice key wasn’t accepted. Check it in voice settings.",
   limit: "The voice service is busy or out of credit.",
   offline: "Couldn’t reach the voice service. Check your connection.",
-  voice: "The voice service couldn’t start. Check the model name in voice settings.",
+  voice: "The voice service couldn’t start. Check the model and the voice in voice settings.",
 };
 const BYTES_PER_MS = 48;
 const RETRIES = 4;
@@ -72,6 +80,13 @@ export class Station {
   private setup?: Setup;
   private cues: Cue[] = [];
   private early: Buffer[] = [];
+  private chat?: OpenChat;
+  /** The project that chat was last compared with. */
+  private aligned?: { root?: string };
+  /** Which settings from the app can't be used. It stands for as long as that is so. */
+  refused?: string;
+  /** What was typed before the service was ready. */
+  private drafts: string[] = [];
   /** The instructions the running conversation has. */
   private briefed = "";
   private notice?: string;
@@ -143,12 +158,35 @@ export class Station {
     this.settings = settings;
     if (JSON.stringify(settings) !== before) {
       this.resume = undefined;
-      if (this.session) this.sleep();
-      this.notice = undefined;
+      const unsent = this.drafts.length > 0;
+      // Also when it only waits to connect again. Nothing meant for the old service may reach the new one.
+      if (this.floor) this.sleep();
+      this.notice = unsent ? "The voice settings changed, so your message wasn’t sent." : undefined;
     }
     // The app sends the project and what agents may do along with this.
     this.brief();
     this.changed();
+  }
+
+  /** Follows the person to the chat they opened in the app. */
+  open(chat: OpenChat) {
+    this.chat = chat;
+    this.harness.context.root = chat.root;
+    this.aligned = undefined;
+    this.align();
+  }
+  /**
+   * Work in a project that was chosen by voice doesn't belong to the open chat about another one: agents get nothing
+   * from there, and what they answer isn't written, or shared, there. A private chat is never left like this.
+   */
+  private align() {
+    const { chat, harness } = this;
+    const { root } = harness.settings;
+    if (!chat || (this.aligned && this.aligned.root === root)) return;
+    this.aligned = { root };
+    const away = !chat.place.private && isElsewhere(chat.root, root);
+    harness.context.reference = away ? "" : chat.reference;
+    this.enter(away ? { private: false } : chat.place);
   }
 
   /** Follows the person to another thread. The voice forgets the conversation when that crosses into or out of a private chat. */
@@ -160,6 +198,7 @@ export class Station {
     this.resume = undefined;
     this.news = [];
     this.early = [];
+    this.drafts = [];
     this.told();
     this.lines = [];
     if (this.session) {
@@ -189,6 +228,7 @@ export class Station {
     this.lastActive = Date.now();
     switch (frame.type) {
       case "start":
+        if (this.switched(frame.provider, "Start again to use it.")) return;
         return this.start(id);
       case "stop":
         if (this.floor === id || !this.floor) this.sleep();
@@ -202,6 +242,7 @@ export class Station {
       case "interrupt":
         return this.interrupt();
       case "text":
+        if (this.switched(frame.provider, "Your message wasn’t sent.")) return;
         return this.typed(id, frame.text);
       case "cancel":
         this.harness.jobs.stop((job) => job.id === frame.job && this.harness.visible.includes(job));
@@ -223,11 +264,21 @@ export class Station {
       case "called":
         return this.called();
       case "answer":
-        this.harness.answer(frame.request, frame.allow);
+        // A screen can still show a request that this chat may not know about any more.
+        if (this.harness.request?.id === frame.request) this.harness.answer(frame.request, frame.allow);
         return this.brief();
       case "map":
         return screen.send({ type: "map", ...this.harness.map() });
     }
+  }
+
+  /** Whoever saw another voice service on their screen never chose this one, so nothing starts here and nothing is sent to it. */
+  private switched(seen: string | undefined, next: string): boolean {
+    const { id, label } = this.provider;
+    if (!seen || seen === id) return false;
+    this.notice = "The voice service is " + label + " now. " + next;
+    this.changed();
+    return true;
   }
 
   /** Saves something the user chose on a screen. */
@@ -403,7 +454,7 @@ export class Station {
     this.responding = this.hearing = this.answered = this.awaiting = false;
     this.putting = undefined;
     this.calls = 0;
-    const { knowledge } = this;
+    const { knowledge, resume } = this;
     this.briefed = knowledge.instructions;
     try {
       this.session = provider.open(
@@ -414,21 +465,25 @@ export class Station {
           endpoint: settings.endpoint,
           ...knowledge,
           tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-          resume: this.resume,
+          resume,
         },
         {
           ready: live(() => {
             this.retries = 0;
             this.lastActive = Date.now();
             this.watchIdle();
-            const { early, harness, resume } = this;
+            const { early, drafts, harness } = this;
             const { request } = harness;
-            // A new conversation knows nothing about what an earlier one asked. What the user is saying already goes first.
-            if (request && early.length) this.expect();
-            if (request && !(resume && this.put === request.id)) this.askedFor(request);
-            // Settling first ends the connecting phase, so nothing said now can overtake what was said before.
-            this.settle();
+            this.phase = "listening";
             this.early = [];
+            this.drafts = [];
+            // What changed while it was connecting comes before anything the user said.
+            this.brief();
+            // A new conversation knows nothing about what an earlier one asked. What the user is saying already goes first.
+            if (request && (early.length || drafts.length)) this.expect();
+            if (request && !(resume && this.put === request.id)) this.askedFor(request);
+            for (const text of drafts) this.deliver(text);
+            this.settle();
             for (const chunk of early) this.session?.audio(chunk);
             if (this.setup && !early.length) this.welcome();
           }),
@@ -477,7 +532,7 @@ export class Station {
             this.settle();
           }),
           call: live((call) => void this.run(call, generation)),
-          closed: live((reason) => this.dropped(reason)),
+          closed: live((reason) => this.dropped(reason, !!resume)),
         },
       );
     } catch {
@@ -551,12 +606,16 @@ export class Station {
     this.told();
   }
 
-  private dropped(reason: VoiceFailure = "offline") {
+  /** "resumed": it was asked to continue an earlier conversation. */
+  private dropped(reason: VoiceFailure = "offline", resumed = false) {
     // Even half a sentence of it is worth nothing to the user.
     this.tellAgain();
     this.hangUp(reason);
     this.silence();
-    const lasting = reason === "credential" || reason === "limit" || reason === "voice";
+    // It may only be the earlier conversation that the service won't take up again, so it gets one try without.
+    const afresh = reason === "voice" && resumed && this.phase === "connecting";
+    if (reason === "voice") this.resume = undefined;
+    const lasting = reason === "credential" || reason === "limit" || (reason === "voice" && !afresh);
     if (!this.floor || lasting || this.retries >= RETRIES) {
       this.notice = notices[reason];
       return this.sleep();
@@ -578,6 +637,7 @@ export class Station {
     clearInterval(this.timers.idle);
     this.floor = undefined;
     this.early = [];
+    this.drafts = [];
     this.cues = [];
     this.muted = this.announcing = this.responding = this.hearing = this.awaiting = false;
     this.phase = "idle";
@@ -621,19 +681,8 @@ export class Station {
     const text = value.trim().slice(0, 6000);
     if (!text) return;
     if (!this.session || this.floor !== id) this.start(id);
-    if (!this.session) return;
-    if (this.phase === "connecting") {
-      // Deliver it as soon as the session opens.
-      const generation = this.generation;
-      const wait = setInterval(() => {
-        if (generation !== this.generation) return clearInterval(wait);
-        if (this.phase === "connecting") return;
-        clearInterval(wait);
-        this.deliver(text);
-      }, 40);
-      return;
-    }
-    this.deliver(text);
+    if (this.phase === "connecting") this.drafts = [...this.drafts, text].slice(-20);
+    else if (this.session) this.deliver(text);
   }
 
   private deliver(text: string) {
@@ -687,6 +736,8 @@ export class Station {
   private settle(): void {
     clearTimeout(this.timers.advance);
     const { session } = this;
+    // The service takes nothing before it is ready, so everything waits until then.
+    if (this.phase === "connecting") return this.changed();
     if (session && !this.responding && !this.hearing && !this.awaiting) {
       const left = this.playedBy - Date.now();
       if (left > 0) {
@@ -715,7 +766,7 @@ export class Station {
         session.inform(news);
       } else {
         if (this.telling.heard) this.told();
-        if (this.announcing && this.phase !== "connecting") return this.sleep("told");
+        if (this.announcing) return this.sleep("told");
         this.phase = "listening";
       }
     }
@@ -745,6 +796,7 @@ export class Station {
 
   /** Transcripts arrive many times a second, so screens get at most about 16 updates in that time. */
   changed() {
+    this.align();
     this.timers.broadcast ??= setTimeout(() => {
       this.timers.broadcast = undefined;
       const state = this.view();
@@ -784,7 +836,8 @@ export class Station {
           details: harness.about(id),
         };
       }),
-      jobs: harness.visible.slice(-12).map((job, index, all) => jobView(job, index === all.length - 1)),
+      // Work that goes on stays, however much was finished since. Its stop button is on this list.
+      jobs: harness.visible.filter(({ state }, index, all) => state === "working" || index >= all.length - 12).map((job, index, all) => jobView(job, index === all.length - 1)),
       lines: this.lines,
       project: harness.project,
       edits: harness.settings.edits,
@@ -793,7 +846,7 @@ export class Station {
       floor: this.floor,
       screens: [...this.screens.values()].map(({ id, kind, name }) => ({ id, kind, name })),
       preferences: harness.preferences,
-      notice: this.notice,
+      notice: this.notice ?? this.refused,
     };
   }
 }

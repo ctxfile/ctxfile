@@ -229,6 +229,19 @@ export class MemoryStore {
       .run(now, GLOBAL_MEMORY_ROOT, root).changes;
   }
 
+  /** Changes how one memory visible from this root is written. Only as far as
+      its identity ignores (case, spaces, the final punctuation): with any
+      other text it would be a different memory. */
+  reword(root: string, id: number, text: string, now = Date.now()): boolean {
+    const row = this.db.prepare("SELECT * FROM memories WHERE id = ? AND root IN (?, ?) AND deleted = 0").get(id, GLOBAL_MEMORY_ROOT, root) as MemoryRow | undefined;
+    if (!row) return false;
+    const { scope, category } = rowToRecord(row);
+    const next = redact(text);
+    if (memoryId(scope, category, next) !== row.memory_id) return false;
+    this.db.prepare("UPDATE memories SET text = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(next, now, id);
+    return true;
+  }
+
   /** Rejects (tombstones) one memory visible from this root, pending or active. */
   reject(root: string, id: number, now = Date.now()): boolean {
     return (

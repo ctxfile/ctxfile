@@ -14,7 +14,13 @@ const names: Record<string, AgentID> = {
   gpt: "chatgpt",
   codex: "chatgpt",
 };
-const mention = new RegExp("\\b(" + Object.keys(names).join("|") + ")\\b", "gi");
+const anyName = "(?:" + Object.keys(names).join("|") + ")";
+const mention = new RegExp("\\b" + anyName + "\\b", "gi");
+/** "Hey Claude,", "Ask Grok and Gemini to". Only this is taken off a task, so what it says stays whole. */
+const address = new RegExp(
+  "^\\s*(?:(?:hey|ok|okay)[\\s,]+)?(?:(?:please|tell|ask|have|let)\\s+)*" + anyName + "(?![\\w'’-])(?:(?:\\s*,\\s*|\\s+)(?:(?:and|&)\\s+)?" + anyName + "(?![\\w'’-]))*\\s*[,:]?\\s*(?:to\\s+)?",
+  "i",
+);
 
 // The first match describes the request. The order matters: "review the code" is a review.
 const kinds: [WorkKind, RegExp][] = [
@@ -25,12 +31,44 @@ const kinds: [WorkKind, RegExp][] = [
   ["other", /\b(everything|anything)( else)?\b/i],
 ];
 
+const refusal = "not|never|cannot|donot|(?:do|does|did|is|are|was|were|ca|could|would|should|wo|must|need|may|might|sha|have|has|had)\\s?n['’‘`´]?t";
+const denial = new RegExp("\\b(?:" + refusal + ")\\b", "i");
+const barring = refusal + "|no|none|nothing|nobody|no one|neither|nor|without|avoid|refrain|stop|forbid(?:s|den)?|prohibit(?:s|ed)?|instead of|rather than";
+const bars = new RegExp("\\b(?:" + barring + ")\\b", "i");
+const changing =
+  "(?:edit\\w*|chang(?:e|es|ed|ing)|touch\\w*|modif\\w+|(?:re|over)?writ\\w+|fix(?:e[sd]|ing)?|implement\\w*|refactor\\w*|alter(?:s|ed|ing)?|updat\\w+|delet\\w+|remov\\w+|replac\\w+|renam\\w+|patch\\w*|commit\\w*)";
+/** Said to whoever does the work, wherever in the text it stands. */
+const forbidden = [
+  // "don't you touch", also when the sentence goes on for a while in between.
+  new RegExp("\\b(?:" + barring + ")\\b[^.;!?\\n]*\\b" + changing + "\\b", "i"),
+  // "because I said don't"
+  new RegExp("\\b(?:" + refusal + ")\\s*(?=[,.;:!?\\n]|$)", "i"),
+  /\bun(?:touched|changed|modified|edited|altered)\b|\b(?:off[- ]limits|read[- ]only|hands off|hold off|(?:stay|stays|keep|keeps) (?:away|out))\b/i,
+  /\b(?:leaves?|leaving|keeps?|keeping|stays?|remains?)\b[^.;!?\n]*\b(?:alone|intact|the same|as (?:it is|is|they are))\b/i,
+  /\b(?:just|only)\s+(?:look|read|review|check|tell|explain|describe|say|show|list)\b/i,
+];
+/** Describes something instead of asking for it: "so it doesn't crash", "how to fix it". */
+const aside = /\b(?:that|which|who|where|when|because|since|so|how|why|what)\b.*?(?=\b(?:and|but|or|yet|though)\b|[,.;:!?\n]|$)/gis;
+/** What a denial in such an aside has to mention to be about the work and not about the thing: "since the files aren't yours". */
+const concerns = new RegExp("\\b(?:you(?:r|rs|rself)?|(?:I|we)\\b.*\\b(?:want|like|allow|agree|wish|trust|approve)|" + anyName + "|files?|code(?:base)?|repo(?:sitory)?|projects?|folders?|" + changing + ")\\b", "is");
+const doubt = /\b(?:if|whether|unless|should|shall|might|maybe|perhaps|possibly|wonder|wait|hold on)\b/i;
+const polite = new RegExp("\\b(?:can|could|will|would)\\s+(?:you|" + anyName + ")\\b", "i");
+
+/** Only a plain request lets an agent change files. One that forbids, doubts or asks something never does, even if that means asking again. */
+function wantsChange(text: string): boolean {
+  if (forbidden.some((words) => words.test(text))) return false;
+  if (text.match(aside)?.some((part) => bars.test(part) && concerns.test(part))) return false;
+  const plain = text.replace(aside, " ");
+  if (bars.test(plain) || doubt.test(plain) || (plain.includes("?") && !polite.test(plain))) return false;
+  return /\b(fix|edit|change|write|implement|refactor)\b/i.test(plain);
+}
+
 const workIn = (text: string) => workKinds.filter((id) => kinds.some(([kind, words]) => kind === id && words.test(text)));
 
 /** "Use Claude for coding and reviews". Only what follows "for" is the work, so "check the cart for bugs" isn't one. */
 function preference(text: string, agents: AgentID[]) {
   const wanted = /\b(?:use|want|prefer|pick|choose)\b(.*)\bfor\b(.*)$/is.exec(text);
-  if (!wanted || agents.length > 1 || /\bto\b/i.test(wanted[1] ?? "")) return;
+  if (!wanted || denial.test(text) || agents.length > 1 || /\bto\b/i.test(wanted[1] ?? "")) return;
   const work = workIn(wanted[2] ?? "");
   const [agent] = agents;
   if (!work.length || (!agent && !/\b(nobody|no one|none)\b/i.test(text))) return;
@@ -44,7 +82,7 @@ function personal(text: string): { name: string; input: Record<string, unknown> 
   const called = /^\s*(?:(?:i(?:'|’)?ll|let me|i want to) call you|call yourself|your name is(?: now)?|you(?:'|’)?re called)\s+([\p{L}'’ -]+?)[\s.!]*$/iu.exec(text);
   if (called?.[1]) return { name: "set_name", input: { name: called[1] } };
   const theme = /\b(?:switch|change|go|use|turn|set)\b.*\b(light|dark|system)\b(?:\s+(?:mode|theme|look))?[\s.!]*$/i.exec(text);
-  if (theme?.[1]) return { name: "change_look", input: { theme: theme[1].toLowerCase() } };
+  if (theme?.[1] && !denial.test(text)) return { name: "change_look", input: { theme: theme[1].toLowerCase() } };
   const kinds = /\bask me\b.*\b(?:about|for|who does)\b(.*)$/i.exec(text);
   const work = kinds?.[1] ? workIn(kinds[1]) : [];
   if (work.length) return { name: "set_preference", input: { kinds: work, agent: "ask" } };
@@ -65,13 +103,13 @@ export function parseCommand(text: string): { name: string; input: Record<string
   if (errand?.[2] && errand[3] && (helper || (!errand[1] && !/\bproject\b/i.test(text) && /\b(e-?mail|gmail|app|website|browser|safari|chrome|mail)\b|\w\.\w/i.test(errand[3]))))
     return { name: "use_computer", input: { ...(helper ? { agent: helper } : {}), task: errand[2].replace(/^./, (letter) => letter.toUpperCase()) + " " + errand[3].trim() } };
   const agents = [...new Set([...text.matchAll(mention)].flatMap(([word]) => names[word.toLowerCase()] ?? []))];
-  const access = /\b(fix|edit|change|write|implement|refactor)\b/i.test(text)
+  const access = wantsChange(text)
     ? "edit"
     : /\b(project|code|repo|file|files|codebase)\b/i.test(text)
       ? "read"
       : "answer";
   if (/^\s*(stop|cancel)\b/i.test(text)) return { name: "stop_agents", input: { agents } };
-  if (/\b(wrap (it |this |that )?up|that'?s enough|finish up)\b/i.test(text)) return { name: "steer_discussion", input: { agents, finish: true } };
+  if (/\b(wrap (it |this |that )?up|that'?s enough|finish up)\b/i.test(text) && !denial.test(text)) return { name: "steer_discussion", input: { agents, finish: true } };
   const remark = /^\s*(?:please\s+)?(?:tell|remind) (?:them|everyone|both)(?: to| that)?[\s,:]+(.+)$/is.exec(text);
   if (remark?.[1]) return { name: "steer_discussion", input: { agents: [], say: remark[1].trim() } };
   if (/\b(status|progress|what'?s everyone|how('s| is) it going)\b/i.test(text)) return { name: "check_agents", input: {} };
@@ -83,8 +121,8 @@ export function parseCommand(text: string): { name: string; input: Record<string
   if (project?.[1] && !agents.length) return { name: "choose_project", input: { name: project[1] } };
   const [lead, ...partners] = agents;
   const kind = kinds.find(([, words]) => words.test(text))?.[0] ?? "other";
-  const request = text.replace(/^\s*(hey|ok|okay)\s+/i, "");
-  const task = (lead ? request.replace(/^\s*[\w]+\s*[,:]?\s*/, "") : request).trim().replace(/^[a-z]/, (letter) => letter.toUpperCase());
+  const request = text.replace(address, "").replace(/^\s*(hey|ok|okay)\s+/i, "");
+  const task = request.trim().replace(/^[a-z]/, (letter) => letter.toUpperCase());
   if (lead && partners.length && /\b(partner|team up|work with|together|with|discuss|debate|argue)\b/i.test(text)) {
     const rounds = /\b(quick|quickly)\b/i.test(text) ? { rounds: 0 } : /\buntil (they|you) (all )?agree\b/i.test(text) ? { rounds: 4 } : {};
     return { name: "team_up", input: { lead, partners, task: task || text, access, ...rounds } };

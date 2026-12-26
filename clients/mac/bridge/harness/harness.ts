@@ -85,6 +85,8 @@ function sameFolder(folder: string, root: string | undefined): boolean {
     return false;
   }
 }
+/** Whether a chat is about another project than the one agents work in, however the two paths are written. */
+export const isElsewhere = (chat: string | undefined, root: string | undefined) => !!chat && chat !== root && !sameFolder(chat, root);
 const statuses: ReadonlySet<string> = new Set(["missing", "installed", "signIn", "ready"]);
 const isStatus = (value: string | undefined): value is Availability => !!value && statuses.has(value);
 
@@ -419,7 +421,7 @@ export class Harness {
       throw new ToolProblem("Another ctxfile on this computer is changing this project. Wait for it to finish.");
     // The open thread may be about another project than the one chosen by voice. Neither its text nor the results cross over.
     const { place: open, root: home } = this.context;
-    const apart = !open.private && !!root && !!home && !sameFolder(home, root);
+    const apart = !open.private && !!root && isElsewhere(home, root);
     const context = this.context.render(this.project, this.saved(), apart ? "" : undefined);
     const place = apart ? { private: false } : open;
     const elsewhere = () => !!root && this.work.elsewhere(root);

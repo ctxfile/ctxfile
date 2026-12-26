@@ -17,7 +17,7 @@ The app bundles Node and the ctxfile server. Install provider clients separately
 
 For a project question, use **Project** to choose the repository root. The folder name stays beside your draft. **Review & send** refreshes local Git history and changed paths, including cached branch history when available. The folder menu lets you add a file brief or remove the project. Git details include names and commit subjects, so review them before sending.
 
-Use **Check GitHub** in the review for recent merged pull requests on the default branch. It uses your signed-in GitHub CLI for a GitHub.com origin. Each check reads up to 100 recently updated closed pull requests and shows up to eight merges. You can send with local history alone. A ChatGPT sign-in doesn’t connect GitHub to the app.
+Use **Check GitHub** in the review for recent merged pull requests on the default branch. It uses your signed-in GitHub CLI for a GitHub.com origin. Each check reads up to 100 recently updated closed pull requests and shows up to eight merges. Asking the voice about pull requests makes the same check. You can send with local history alone. A ChatGPT sign-in doesn’t connect GitHub to the app.
 
 Use **Tag** to ask specific assistants to collaborate on one turn. Follow an MCP thread in **Shared context** to refresh it before sending. Saving replies to that thread is optional and creates a separate copy outside encrypted Mac history. Web chat tabs have independent sessions.
 
@@ -53,9 +53,10 @@ If CocoaPods stops with a Unicode error, run `LANG=en_US.UTF-8 npm run ios`. The
 
 ## Build from source
 
-Use the Swift 6 toolchain with the macOS SDK and an Apple silicon Node.js 24 distribution. Run these commands in `clients/mac`.
+Use Xcode 26 or newer, which has the macOS 26 SDK, and an Apple silicon Node.js 24 distribution. An older SDK can’t build the app, which itself runs on macOS 14 and newer. Run these commands in `clients/mac`. The first one builds the ctxfile core of this repository, which goes into the app.
 
 ```sh
+(cd ../.. && npm ci && npm run build)
 npm ci
 npm run lint
 npm run typecheck
@@ -68,14 +69,8 @@ The build creates an ad hoc signed app and `dist/ctxfile.dmg` for local testing.
 
 `scripts/sign-mac.sh` signs a release with your own Developer ID. Set `CTXFILE_SIGN_IDENTITY` (the certificate fingerprint), `CTXFILE_TEAM_ID` and `CTXFILE_PUBLISHER` (the exact name on the certificate, which everyone who opens the app can see). Notarize the image before publishing it. Tag Mac releases `mac-v1.2.3` and create them with `--latest=false`, because the Claude Desktop extension is downloaded from the latest release.
 
-The lockfile pins the published ctxfile core. To build and test with the core in this repository, build it first, then name it:
+The app, its tests and `npm run station` use the core in `packages/core`, so build it again after changing it. `CTXFILE_CORE_DIR` names another built core. With `CTXFILE_PUBLISHED_CORE=1` they use the package from npm that the lockfile pins, which can be older and miss fixes that keep private threads private.
 
-```sh
-(cd ../.. && npm ci && npm run build)
-CTXFILE_CORE_DIR="$PWD/../../packages/core" npm test
-CTXFILE_CORE_DIR="$PWD/../../packages/core" npm run build
-```
-
- Task tools require core 0.7.0 or later. The packaged smoke test verifies the expected MCP tools, local dashboard, handoffs and redaction with isolated test accounts.
+The packaged smoke test verifies the complete list of MCP tools, that the app brings its own keychain module, the local dashboard, handoffs and redaction with isolated test accounts. It turns down an app with an older core.
 
 See the [provider contracts](bridge/providers/PROVIDERS.md) for the CLI commands, model overrides, supported authentication methods, API formats and compatibility tests.

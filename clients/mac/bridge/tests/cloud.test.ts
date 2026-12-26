@@ -1,21 +1,40 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createVault, decryptBlob, HttpRelayStore, IngestStore, ingestInputSchema, joinVault, loadVaultConfig, SyncClient, unlockVault, type SyncBlobMeta } from "ctxfile";
+import {
+  createVault,
+  decryptBlob,
+  HttpRelayStore,
+  IngestStore,
+  ingestInputSchema,
+  joinVault,
+  loadOrCreateApprovalKey,
+  loadVaultConfig,
+  postTaskSchema,
+  presentTask,
+  SyncClient,
+  trustedApproverKeys,
+  unlockVault,
+  type SyncBlobMeta,
+} from "ctxfile";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { cloud } from "../cloud.js";
-import { sharedRoot } from "../unified.js";
+import { sharedRoot, unified } from "../unified.js";
 
 const passphrase = "three quiet lanterns by the sea";
 const token = "device";
 let home: string, server: Server, url: string;
 let blobs: Map<string, { meta: SyncBlobMeta; data_b64: string }>;
+/** The approval keys on the relay. Undefined when it can't keep any at the moment. */
+let approvers: Set<string> | undefined;
 
 /** A relay that keeps what it is given, like the real one, in memory. */
 beforeEach(async () => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "ctxfile-cloud-")));
   blobs = new Map();
+  approvers = new Set();
   let vault: Record<string, unknown> = {};
   server = createServer((request, response) => {
     let body = "";
@@ -26,6 +45,11 @@ beforeEach(async () => {
       if (request.url === "/v1/vaults") vault = { ...input, vault_id: "v1" };
       if (request.url === "/v1/vaults") return say({ vault_id: "v1", token });
       if (request.url === "/v1/vaults/me") return say(vault);
+      if (request.url === "/v1/vaults/approver-keys") {
+        if (!approvers) response.statusCode = 500;
+        else if (request.method === "POST") approvers.add(String(input.key_id));
+        return say({ keys: [...(approvers ?? [])].map((key_id) => ({ key_id })) });
+      }
       if (request.url === "/v1/blobs") return say({ blobs: [...blobs.values()].map(({ meta }) => meta) });
       const id = request.url?.split("/").at(-1) ?? "";
       if (request.method === "PUT") blobs.set(id, { meta: { id, version: Number(input.version), deleted: !!input.deleted }, data_b64: String(input.data_b64) });
@@ -57,8 +81,11 @@ function using<Result>(mac: string, work: (store: IngestStore, path: string) => 
     store.close();
   }
 }
-const save = (mac: string, thread: string, id: string, at: number) =>
-  using(mac, (store, path) => store.ingest(path, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude" }, session: { session_id: id, summary: "About " + id, thread } }), at, "save_session"));
+const save = (mac: string, thread: string | undefined, id: string, at: number, more: { transcript?: string; user_directives?: string[] } = {}) =>
+  using(mac, (store, path) => store.ingest(path, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude" }, session: { session_id: id, summary: "About " + id, thread, ...more } }), at, "save_session"));
+const remove = (mac: string, id: string) =>
+  using(mac, (store, path) => store.remove(path, store.list(path).find(({ sessionId }) => sessionId === id)?.id ?? 0));
+const facts = (mac: string) => using(mac, (store, path) => store.memory.list(path).map(({ text, status }) => [text, status]));
 const mark = (mac: string, thread: string, isPrivate: boolean) =>
   using(mac, (store, path) => store.setThreadPrivate(path, store.listThreads(path).find(({ title }) => title === thread)?.id ?? 0, isPrivate));
 const seen = (mac: string) =>
@@ -70,6 +97,12 @@ async function unlocked() {
   const config = loadVaultConfig(join(home, "studio/vault.json"));
   if (!config) throw new Error("No vault");
   return unlockVault(config, passphrase);
+}
+/** The command line syncs as well, by rules of its own. */
+async function commandLineSync(mac: string) {
+  const { cache, root } = place(mac);
+  const store = new IngestStore(join(cache, "ingest.db"));
+  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), await unlocked()).push().finally(() => store.close());
 }
 /** What someone with the key could read on the relay. */
 async function kept() {
@@ -171,4 +204,132 @@ it("leaves out what is in a private thread it has never heard of", async () => {
   expect(await kept()).toContain("gift");
   await sync("laptop");
   expect(seen("laptop")).toEqual({ threads: {}, sessions: [] });
+});
+
+it("lets the other Macs trust what is approved on this one", async () => {
+  const approved = (mac: string) =>
+    using(mac, (store, path) => store.tasks.list(path).map((task) => !!presentTask(task, trustedApproverKeys(place(mac).cache, store.trustedApproverKeyIds())).approval));
+  const { keyId, publicKey, sign } = loadOrCreateApprovalKey(place("studio").cache);
+  using("studio", (store, path) => {
+    const input = postTaskSchema.parse({ thread: "Plan", title: "Check taxes", instructions: "Read the rules", assignee: "any" });
+    const { ok } = store.tasks.post(path, input, { kind: "human", harness: null, door: "dashboard", client: null, token: null }, { signer: { key_id: keyId, public_key: publicKey, sign } });
+    expect(ok).toBe(true);
+  });
+  await sync("studio");
+  await sync("laptop");
+  expect(approved("laptop")).toEqual([true]);
+  // The other way round as well, before anything was approved there.
+  expect(using("studio", (store) => store.trustedApproverKeyIds())).toEqual([keyId]);
+  await sync("studio");
+  expect(using("studio", (store) => store.trustedApproverKeyIds())).toHaveLength(2);
+  // Without an answer it goes on with the keys it knows, and everything else still arrives.
+  approvers = undefined;
+  save("studio", "Plan", "first", Date.now());
+  await sync("studio");
+  await sync("laptop");
+  expect(approved("laptop")).toEqual([true]);
+  expect(seen("laptop").sessions).toEqual(["first"]);
+});
+
+it("takes a removed message off the other Macs, whatever became of it here, and says no more about it", async () => {
+  for (const id of ["kept", "transcribed", "hidden"]) save("studio", id === "hidden" ? "Diary" : "Plan", id, 1_000);
+  await sync("studio");
+  await sync("laptop");
+  expect(seen("laptop").sessions).toEqual(["hidden", "kept", "transcribed"]);
+  save("studio", "Plan", "transcribed", 2_000, { transcript: "Every single word" });
+  mark("studio", "Diary", true);
+  remove("studio", "hidden");
+  // The way the app does it, which promises that this will sync.
+  const { cache, root } = place("studio");
+  const threadID = randomUUID();
+  const { thread, events = [] } = unified({ action: "exchange", root, threadID, discover: true, entries: [] }, cache);
+  const message = events.find(({ text }) => text === "About transcribed");
+  if (!thread || !message) throw new Error("Not in the thread");
+  unified({ action: "forgetTurn", root, thread, eventKey: message.key, text: message.text }, cache);
+  await sync("studio");
+  await sync("laptop");
+  expect(seen("laptop").sessions).toEqual(["kept"]);
+  expect(await kept()).not.toMatch(/Every single word|About (transcribed|hidden)/);
+});
+
+it("doesn't mention what was removed before it was ever shared", async () => {
+  save("studio", "Plan", "transcribed", 1_000, { transcript: "Every single word" });
+  save("studio", "Surprise party", "gift", 1_000);
+  mark("studio", "Surprise party", true);
+  for (const id of ["transcribed", "gift"]) remove("studio", id);
+  await sync("studio");
+  expect(await kept()).not.toMatch(/transcribed|Surprise|gift/);
+});
+
+it("learns nothing about a private thread it has never heard of from what was removed there", async () => {
+  save("studio", "Surprise party", "gift", 1_000);
+  await commandLineSync("studio");
+  mark("studio", "Surprise party", true);
+  remove("studio", "gift");
+  await commandLineSync("studio");
+  await sync("laptop");
+  expect(using("laptop", (open, path) => JSON.stringify(open.exportSyncEntries(path).map(({ payload }) => new TextDecoder().decode(payload))))).not.toMatch(/Surprise|About/);
+});
+
+it("shares what was saved without a thread, until it is removed", async () => {
+  save("studio", undefined, "note", 1_000);
+  save("studio", undefined, "talk", 1_000, { transcript: "Every single word" });
+  await sync("studio");
+  await sync("laptop");
+  expect(seen("laptop")).toEqual({ threads: {}, sessions: ["note"] });
+  expect(await kept()).not.toMatch(/talk|Every single word/);
+  remove("studio", "note");
+  await sync("studio");
+  await sync("laptop");
+  expect(seen("laptop").sessions).toEqual([]);
+});
+
+it("stops the tasks of a shared thread everywhere, also when it is private by then", async () => {
+  const frozen = (mac: string, thread: string) => using(mac, (store, path) => store.tasks.isFrozen(path, thread));
+  const freeze = (thread: string, on: boolean) => using("studio", (store, path) => store.tasks.freezeThread(path, thread, on, { now: Date.now(), via: "cli" }));
+  save("studio", "Plan", "first", 1_000);
+  await sync("studio");
+  await sync("laptop");
+  save("studio", "Surprise party", "gift", 1_000);
+  for (const thread of ["Plan", "Surprise party"]) mark("studio", thread, true);
+  for (const thread of ["Plan", "Surprise party"]) freeze(thread, true);
+  await sync("studio");
+  await sync("laptop");
+  expect(frozen("laptop", "plan")).toBe(true);
+  expect(await kept()).not.toMatch(/Surprise|gift/);
+  freeze("Plan", false);
+  await sync("studio");
+  await sync("laptop");
+  expect(frozen("laptop", "Plan")).toBe(false);
+  // A Mac that has never heard of a private thread doesn't learn its name from the freeze.
+  save("studio", "Birthday", "cake", 1_000);
+  await commandLineSync("studio");
+  mark("studio", "Birthday", true);
+  freeze("Birthday", true);
+  await commandLineSync("studio");
+  expect(await kept()).toContain('"kind":"task_freeze","thread":"Birthday"');
+  await sync("laptop");
+  expect(seen("laptop").threads).toEqual({ Plan: true });
+});
+
+it("keeps a rule for agents here until the user approves it, because it may come from a private thread", async () => {
+  save("studio", "Surprise party", "gift", 1_000, { user_directives: ["Never mention the surprise", "Order the cake in secret"] });
+  mark("studio", "Surprise party", true);
+  save("studio", "Plan", "steps", 1_000, { user_directives: ["Write short sentences"] });
+  const decide = (text: string, how: "approve" | "reject") => using("studio", (store, path) => store.memory[how](path, store.memory.list(path).find((fact) => fact.text === text)?.id ?? 0));
+  await sync("studio");
+  expect(await kept()).not.toMatch(/surprise|cake|short sentences/i);
+  expect(decide("Order the cake in secret", "reject")).toBe(true);
+  await sync("studio");
+  expect(await kept()).not.toMatch(/surprise|cake/i);
+  expect(decide("Write short sentences", "approve")).toBe(true);
+  await sync("studio");
+  await sync("laptop");
+  expect(facts("laptop")).toEqual([["Write short sentences", "active"]]);
+  // Once it is shared, the other Macs hear of everything that happens to it.
+  expect(decide("Write short sentences", "reject")).toBe(true);
+  await sync("studio");
+  await sync("laptop");
+  expect(facts("laptop")).toEqual([]);
+  expect(await kept()).not.toMatch(/surprise|cake/i);
 });
