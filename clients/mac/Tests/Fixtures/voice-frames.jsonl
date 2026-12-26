@@ -5,7 +5,7 @@
 {"type":"show","screen":"projects"}
 {"type":"pairing","link":"ctxfile://pair?v=1"}
 {"type":"pairing","problem":"Port in use"}
-{"type":"finished","job":{"id":"1","thread":"7E9B1C52-4C0D-4E6B-9F6A-2B1D3C4E5F60","lead":"grok","task":"Name it","state":"done","replies":[{"agent":"grok","text":"Beacon","model":"Grok 9"},{"text":"Keep it short"},{"agent":"chatgpt","text":"I agree"}]}}
+{"type":"finished","job":{"id":"1","thread":"7E9B1C52-4C0D-4E6B-9F6A-2B1D3C4E5F60","root":"/tmp/shop","lead":"grok","task":"Name it","state":"done","replies":[{"agent":"grok","text":"Beacon","model":"Grok 9"},{"text":"Keep it short"},{"agent":"chatgpt","text":"I agree"}]}}
 {"type":"theme","theme":"light"}
 {"type":"rest","how":"muted"}
 {"type":"listen","on":true}

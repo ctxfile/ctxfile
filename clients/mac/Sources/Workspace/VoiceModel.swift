@@ -523,13 +523,18 @@ extension WorkspaceModel {
     /// Keeps what was asked and answered by voice in the thread it came from. If that thread was
     /// removed in the meantime, the result is only on the voice screen.
     func record(_ job: FinishedJob) {
-        guard !job.replies.isEmpty, var thread = job.thread.flatMap(conversation) else { return }
+        guard !job.replies.isEmpty, var thread = job.thread.flatMap(origin) else { return }
         var entries = [Message(author: nil, text: job.task, source: "Voice")]
         entries += job.replies.map { reply in
             Message(author: reply.agent, text: reply.text, source: "Voice" + (reply.model.map { " · " + $0 } ?? ""))
         }
-        // The thread decides whether it is shared, not whichever one happens to be open now.
-        if automatic && thread.temporary != true { for index in entries.indices { entries[index].queued = true } }
+        // The thread decides whether it is shared, not whichever one happens to be open now. Like a typed turn,
+        // that is the question and the final answer. Work done in another project stays on this Mac.
+        let home = job.root.map(Bridge.physicalRoot), here = thread.root.map(Bridge.physicalRoot)
+        if automatic, thread.temporary != true, job.state == .done, job.replies.last?.agent == job.lead, home == nil || home == here {
+            entries[0].queued = true
+            entries[entries.count - 1].queued = true
+        }
         thread.messages += entries
         replaceThread(thread)
     }

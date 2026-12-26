@@ -55,11 +55,16 @@ struct Connection: Codable {
             if active.root != newValue {
                 // An answer on its way belongs to the project it was asked in.
                 guard !locked else { return }
-                if (automatic || active.mirror != nil) && (!active.messages.isEmpty || active.mirror != nil || active.desktop != nil) {
+                if belongsToProject {
                     let pending = draft
                     open(Conversation(root: newValue, lead: lead, team: active.team, chatMode: mode, temporary: active.temporary))
                     draft = pending
                     return
+                }
+                // An agent asked by voice may still answer here, so this thread's identity stays with its project.
+                if voice.running, active.messages.isEmpty {
+                    left[active.id] = active
+                    active.id = UUID()
                 }
                 if active.root != nil { active.project = "" }
                 active.mirror = nil
@@ -133,12 +138,21 @@ struct Connection: Codable {
     private var loadedAPI = false
     private var historyUnavailable = false
     private var tasks: [Agent: Task<Void, Never>] = [:]
+    /// Empty threads the person moved on from while the voice was on. They aren't shown unless an agent answers in one.
+    private var left: [UUID: Conversation] = [:]
     let browser = BrowserPool()
     let voice: VoiceModel
     var look = Look.saved() { didSet { look.save(); look.wear() } }
 
     var locked: Bool { busy || !running.isEmpty }
     var recipients: [Agent] { Agent.allCases.filter(selected.contains) }
+    /// Whether the conversation holds something that would end up in the wrong project if its folder changed:
+    /// what is or may still be shared, a linked chat, or the question an agent is working on. A pause changes none of that.
+    private var belongsToProject: Bool {
+        if active.mirror != nil || active.messages.contains(where: { $0.queued == true }) { return true }
+        if active.messages.isEmpty { return (automatic || paused) && active.desktop != nil }
+        return automatic || paused || voice.state?.jobs.contains { $0.thread == active.id && $0.state == .working } == true
+    }
     var threads: [Conversation] {
         ([active] + recent).filter { !$0.messages.isEmpty || !$0.project.isEmpty || $0.root != nil }
     }
@@ -240,6 +254,7 @@ struct Connection: Codable {
             disconnectVault()
             saving = false
             recent = []
+            left = [:]
             active = Conversation()
             draft = ""
             failures = [:]
@@ -254,13 +269,21 @@ struct Connection: Codable {
 
     func open(_ conversation: Conversation = Conversation()) {
         guard !locked else { return }
-        recent = threads.filter { $0.id != conversation.id }
+        let shown = threads
+        if voice.running, !shown.contains(where: { $0.id == active.id }) { left[active.id] = active }
+        recent = shown.filter { $0.id != conversation.id }
         active = conversation
         if active.lead == nil { active.lead = lead }
         failures = [:]
         draft = ""
         clearReview()
         screen = .workspace
+    }
+
+    /// The thread something was asked in by voice, wherever the person has gone since.
+    func origin(_ id: UUID) -> Conversation? {
+        if let thread = left.removeValue(forKey: id) { recent.insert(thread, at: 0) }
+        return conversation(id)
     }
 
     /// Goes to a thread, but asks first when that would cost the person an unsent draft.

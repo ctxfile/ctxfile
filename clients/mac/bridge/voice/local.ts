@@ -54,6 +54,8 @@ export type LocalFrame =
 export interface FinishedJob {
   id: string;
   thread?: string;
+  /** The folder the agents worked in. The voice can use another project than the one open in the app. */
+  root?: string;
   lead: AgentID;
   task: string;
   state: Job["state"];
@@ -62,13 +64,13 @@ export interface FinishedJob {
 }
 
 export function finishedJob(job: Job): FinishedJob {
-  const { id, lead, task, state, place } = job;
+  const { id, lead, task, state, place, root } = job;
   const replies = sequence(job).flatMap((item) => {
     if (!item.text) return [];
     if (!("agent" in item)) return [{ text: item.text }];
     return [{ agent: item.agent, text: item.text, ...(item.model ? { model: item.model.name } : {}) }];
   });
-  return { id, thread: place.thread, lead, task, state, replies };
+  return { id, thread: place.thread, ...(root ? { root } : {}), lead, task, state, replies };
 }
 
 /** Speaks newline-delimited JSON with the app that started this process. Nothing listens on the network. */

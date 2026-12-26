@@ -165,6 +165,8 @@ struct FinishedJob: Decodable, Equatable, Sendable {
     }
     let id: String
     var thread: UUID?
+    /// The folder the agents worked in. Missing without a project.
+    var root: String?
     let lead: Agent
     let task: String
     let state: VoiceState.Job.Status
