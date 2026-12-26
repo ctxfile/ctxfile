@@ -183,6 +183,43 @@ describe("changing files", () => {
   });
 });
 
+describe("a discussion that ends in a change", () => {
+  const other = () => new WorkLog(join(home, ".ctxfile/voice-work"), process.ppid);
+  const view = async () => {
+    runs[0]?.finish({ text: "Use a queue" });
+    await settle();
+  };
+  beforeEach(async () => {
+    harness.settings = { ...harness.settings, edits: true, root };
+    await call("team_up", { lead: "grok", partners: ["chatgpt"], task: "Fix it", access: "edit", rounds: 0 });
+  });
+
+  it("changes nothing when another ctxfile on this computer began to in the meantime", async () => {
+    other().save({ changing: [{ root, since: Date.now() }], jobs: [] });
+    await view();
+    expect(runs[1]?.run).toMatchObject({ agent: "grok", access: "read", task: expect.stringContaining("Another ctxfile on this computer is changing this project. Change nothing") });
+    expect(harness.jobs.changing).toEqual([]);
+    expect(harness.jobs.taken(root)).toBeUndefined();
+  });
+
+  it("says that it is changing files before it looks whether anyone else is, so two never miss each other", async () => {
+    const noted: unknown[] = [];
+    const elsewhere = vi.spyOn(WorkLog.prototype, "elsewhere").mockImplementation(() => {
+      noted.push(JSON.parse(readFileSync(join(home, ".ctxfile/voice-work", process.pid + ".json"), "utf8")));
+      return false;
+    });
+    await view();
+    elsewhere.mockRestore();
+    expect(noted).toEqual([expect.objectContaining({ changing: [{ root, since: expect.any(Number) }] })]);
+    expect(runs[1]?.run.access).toBe("edit");
+    // Everyone else has to wait until the agent has really ended.
+    expect(harness.jobs.changing).toHaveLength(1);
+    runs[1]?.finish({ text: "Done" });
+    await settle();
+    expect(harness.jobs.changing).toEqual([]);
+  });
+});
+
 describe("work that was cut off", () => {
   const folder = () => join(home, ".ctxfile/voice-work");
   /** Notes left by a station that is gone. Its number belonged to a program that has ended. */
@@ -449,6 +486,29 @@ it("reports live progress and recent work", async () => {
   expect((await call("check_agents")).message).toMatch(/Claude has been working for 0 seconds, now: Reading cart\.ts/);
   // Asking early is not a failure, and it says there is no need to ask again.
   expect((await call("read_result", { job: jobs?.[0] })).message).toMatch(/Still working.*update comes by itself/);
+});
+
+it("keeps the open thread out of work in another project", async () => {
+  harness.context.reference = "What was said about the garden";
+  harness.context.place = { thread: "t-1", private: false };
+  harness.context.root = root;
+  const ask = async () => {
+    await call("ask_agents", { agents: ["claude"], task: "Look", access: "read" });
+    const run = runs.at(-1);
+    const place = harness.jobs.working[0]?.place;
+    run?.finish({ text: "Done" });
+    await settle();
+    return { context: run?.run.context, place };
+  };
+  await call("choose_project", { name: "Garden-Planner" });
+  expect(await ask()).toMatchObject({ context: expect.stringContaining("about the garden"), place: { thread: "t-1", private: false } });
+  await call("choose_project", { name: "tideline" });
+  const elsewhere = await ask();
+  expect(elsewhere.context).not.toContain("about the garden");
+  expect(elsewhere.place).toEqual({ private: false });
+  // What belongs to a private chat has to stay in it, whatever project it is about.
+  harness.context.place = { thread: "p-1", private: true };
+  expect(await ask()).toMatchObject({ place: { thread: "p-1", private: true } });
 });
 
 it("tells partners who leads, and the lead whose views it is reading", async () => {

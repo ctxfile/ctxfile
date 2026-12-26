@@ -414,9 +414,13 @@ export class Harness {
     if (taken) throw new ToolProblem("The agent that was changing this project is still stopping. Try again in a few seconds.");
     if (editing && root && this.work.elsewhere(root))
       throw new ToolProblem("Another ctxfile on this computer is changing this project. Wait for it to finish.");
-    const context = this.context.render(this.project, this.saved());
-    const { place } = this.context;
-    return requests.map((item) => this.jobs.start({ ...item, context, root, place, models, mayEdit: () => this.mayEdit(root), permit: (job, what) => this.permit(job, what) }));
+    // The open thread may be about another project than the one chosen by voice. Neither its text nor the results cross over.
+    const { place: open, root: home } = this.context;
+    const apart = !open.private && !!root && !!home && !sameFolder(home, root);
+    const context = this.context.render(this.project, this.saved(), apart ? "" : undefined);
+    const place = apart ? { private: false } : open;
+    const elsewhere = () => !!root && this.work.elsewhere(root);
+    return requests.map((item) => this.jobs.start({ ...item, context, root, place, models, mayEdit: () => this.mayEdit(root), elsewhere, permit: (job, what) => this.permit(job, what) }));
   }
 
   private get cache(): string {

@@ -17,6 +17,8 @@ export class SharedContext {
   /** The open thread on the Mac, supplied by the app. */
   reference = "";
   place: Place = { private: false };
+  /** The project the open thread is about. */
+  root?: string;
 
   constructor(private readonly budget = 40_000) {}
 
@@ -26,10 +28,10 @@ export class SharedContext {
   }
 
   /** Saved facts go last: when a long discussion needs the room, the oldest material at the front makes way first. */
-  render(project?: string, saved = ""): string {
+  render(project?: string, saved = "", reference = this.reference): string {
     const entries = this.entries.filter(({ from }) => visible(from, this.place));
     const recent = tail(entries.map(({ who, text }) => who + ":\n" + text).join("\n\n"), this.budget / 2);
-    const thread = tail(clean(this.reference), this.budget - recent.length - saved.length - 200);
+    const thread = tail(clean(reference), this.budget - recent.length - saved.length - 200);
     return [
       project ? "Project: " + project : "",
       thread ? "Open thread\n" + thread : "",
