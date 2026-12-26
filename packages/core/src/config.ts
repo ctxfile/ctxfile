@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -6,6 +6,9 @@ import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSectio
 import { ownDataIn } from "./own-data.js";
 import { futurePath, isWithin, realPath } from "./paths.js";
 import { agreedDataDir } from "./permissions.js";
+import { followInProject } from "./project-files.js";
+import { isDeniedPath } from "./redact.js";
+import { UserError } from "./user-error.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
     Tokens configured with an explicit scope list never gain new scopes on
@@ -261,6 +264,35 @@ export function resolveRootDir(given: string | undefined, env: NodeJS.ProcessEnv
   return path.resolve(cwd);
 }
 
+/**
+ * The settings file to read, null when there is none. The one in the project
+ * can be a link to any file of the user's, put there by the project's author,
+ * so it is followed only where ctxfile may read anyway.
+ */
+function settingsFile(root: string, given: string | undefined): string | null {
+  if (given !== undefined) return existsSync(given) ? given : null;
+  const file = path.join(root, ".ctxfile.json");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return existsSync(file) ? file : null;
+  const target = followInProject(file, root);
+  if (target !== null && !isDeniedPath(path.relative(realPath(root), target))) return target;
+  throw new UserError(
+    `${file} is a link, and ctxfile doesn't open where it leads: only a file inside the project that holds no secrets. ` +
+      "Put the settings there as a real file, or name the file yourself with --config <path>."
+  );
+}
+
+function readSettings(file: string): unknown {
+  const text = readFileSync(file, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    // The message of the parser quotes the file, and this can end up in the log of another program.
+    const place = /\(line \d+ column \d+\)$/.exec(error instanceof Error ? error.message : "")?.[0];
+    const name = path.basename(file) === ".ctxfile.json" ? ".ctxfile.json" : file;
+    throw new UserError(`The settings in ${name} are not valid JSON${place === undefined ? "" : ` ${place}`}. Correct the file and try again.`);
+  }
+}
+
 export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
   const env = opts.env ?? process.env;
   const root = resolveRootDir(opts.root, env, process.cwd());
@@ -275,20 +307,10 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     throw new Error(`root "${root}" is not a directory`);
   }
 
-  const configPath = opts.configPath ?? path.join(root, ".ctxfile.json");
+  const settings = settingsFile(root, opts.configPath);
   let fileConfig: z.infer<typeof fileConfigSchema> = {};
-  if (existsSync(configPath)) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readFileSync(configPath, "utf8"));
-    } catch (error) {
-      throw new Error(
-        `failed to parse ${path.basename(configPath) === ".ctxfile.json" ? ".ctxfile.json" : configPath}: ${
-          error instanceof Error ? error.message : String(error)
-        } (.ctxfile.json must be valid JSON)`
-      );
-    }
-    const parsed = fileConfigSchema.safeParse(raw);
+  if (settings !== null) {
+    const parsed = fileConfigSchema.safeParse(readSettings(settings));
     if (!parsed.success) {
       throw new Error(`invalid .ctxfile.json: ${parsed.error.message}`);
     }

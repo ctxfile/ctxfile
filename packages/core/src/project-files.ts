@@ -19,9 +19,9 @@ export interface PlaceOptions {
   kind?: "file" | "folder";
 }
 
-/** Where a link in the project leads, when it may be followed; null otherwise. */
-function follow(link: string, top: string, accepted: boolean): string | null {
-  if (!accepted) return null;
+/** Where a link in the project leads when that is in the project too; null otherwise. */
+export function followInProject(link: string, root: string): string | null {
+  const top = realPath(root);
   try {
     const real = realpathSync.native(link);
     const inside = path.relative(top, real);
@@ -42,7 +42,8 @@ export function placeInProject(root: string, file: string, { links = "none", kin
     if (found === undefined) return path.join(place, ...names.slice(index));
     const wanted = index === names.length - 1 ? kind : "folder";
     if (found.isSymbolicLink()) {
-      const real = follow(next, top, links === "markdown" || (links === "folders" && wanted === "folder"));
+      const accepted = links === "markdown" || (links === "folders" && wanted === "folder");
+      const real = accepted ? followInProject(next, top) : null;
       if (real === null || (wanted === "file" && !/\.(md|markdown)$/i.test(real))) {
         throw new UserError(`${next} is a link. ctxfile doesn't write through it, because it can lead to other files of yours. Put a real ${wanted} there and try again.`);
       }
