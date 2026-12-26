@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react-native";
-import { Text } from "react-native";
+import { render, screen, waitFor } from "@testing-library/react-native";
+import { StyleSheet, Text, type ImageStyle } from "react-native";
+import { AgentIcon } from "../src/ui/AgentIcon";
 import { LookProvider, themed, useLook } from "../src/ui/look";
 import { looks, type Colors } from "../src/ui/theme";
 
@@ -65,4 +66,23 @@ it("changes what is shown when the system turns light, and makes each theme's st
   await screen.rerender(app());
   expect(await screen.findAllByText("day light")).toHaveLength(2);
   expect(make).toHaveBeenCalledTimes(2);
+});
+
+it("tints the white icons in both themes, because iOS ignores a tint that comes after the picture has loaded", async () => {
+  const agents = ["chatgpt", "grok", "claude"] as const;
+  const app = () => (
+    <LookProvider>
+      {agents.map((agent) => (
+        <AgentIcon key={agent} agent={agent} size={22} />
+      ))}
+    </LookProvider>
+  );
+  const tints = () =>
+    screen.container.queryAll(({ type }) => type === "Image").map(({ props }) => StyleSheet.flatten<ImageStyle>(props.style)?.tintColor);
+  mockSystem.scheme = "dark";
+  await render(app());
+  expect(tints()).toEqual(["#FFFFFF", "#FFFFFF", undefined]);
+  mockSystem.scheme = "light";
+  await screen.rerender(app());
+  await waitFor(() => expect(tints()).toEqual(["#1B2230", "#1B2230", undefined]));
 });
