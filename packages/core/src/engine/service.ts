@@ -1,14 +1,30 @@
+import { statSync } from "node:fs";
+import os from "node:os";
 import type { ResolvedConfig } from "../config.js";
 import { tokenizeTitle } from "../connectors/vault-frontmatter.js";
 import type { Connector, SnapshotHints, Summarizer } from "../connectors/types.js";
 import { mergeIngestedSessions } from "../ingest.js";
-import { answersStamp, settingsAllowed } from "../permissions.js";
+import { permissionsPath, settingsAllowed } from "../permissions.js";
 import type { SnapshotCache } from "../storage/cache.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import { UserError } from "../user-error.js";
 import { VERSION } from "../version.js";
 import { buildContext, filterScope } from "./build.js";
 import type { BuildEvent, ContextObject, ContextScope } from "./types.js";
+
+/**
+ * Another one after every answer the user saved, also with an older ctxfile.
+ * Comparing what is allowed would miss a yes given and taken back in between.
+ */
+function answersStamp(homedir = os.homedir()): string {
+  try {
+    // Each answer is a new file, put in place of the last.
+    const { ino, ctimeNs } = statSync(permissionsPath(homedir), { bigint: true });
+    return `${ino}.${ctimeNs}`;
+  } catch {
+    return "none";
+  }
+}
 
 export interface SnapshotService {
   getContext(scope?: ContextScope): Promise<ContextObject>;
