@@ -5,10 +5,10 @@ import { loadConfig } from "./config.js";
 import { confirmOnTerminal } from "./cli-tasks.js";
 import {
   allowSettings,
+  changeSessionSources,
   everywhereSources,
   SESSION_SOURCES,
   sessionSources,
-  setSessionSources,
   type SessionSource,
   wholeAllowed,
   wholeRequest,
@@ -97,21 +97,21 @@ export async function runSessions(argv: string[], { homedir, confirm = confirmOn
   const everywhere = args.flags.has("--everywhere");
   const { root } = loadConfig({ root: args.root, configPath: args.configPath });
   const where = everywhere ? "every project" : root;
-  const before = everywhere ? everywhereSources(homedir) : sessionSources(root, homedir);
   if (command === "list") {
+    const before = everywhere ? everywhereSources(homedir) : sessionSources(root, homedir);
     out(`Chats ctxfile may read about ${where}:\n${SESSION_SOURCES.map((tool) => `  ${tool.padEnd(12)} ${before.includes(tool) ? "on" : "off"}`).join("\n")}`);
     return;
   }
   if (command !== "on" && command !== "off") throw new Error(`unknown command "${command}"; use on, off or no command (see 'ctxfile --help')`);
 
   const chosen = named.length === 0 ? [...SESSION_SOURCES] : named.map(toSource);
-  const next = command === "on" ? [...before, ...chosen] : before.filter((tool) => !chosen.includes(tool));
   if (command === "on" && !(await confirm(`Let ctxfile read your chats from ${chosen.join(", ")} about ${where}? Excerpts then go to the AI tools that use ctxfile here, with the secrets it recognizes taken out.`))) {
     out("ctxfile: nothing changed.");
     return;
   }
-  setSessionSources(everywhere ? "everywhere" : root, next, homedir);
-  out(`ctxfile: ${command === "on" ? "reading" : "no longer reading"} chats from ${chosen.join(", ")} for ${where}.`);
+  // The question can stay open for long, so the change is made to the choice as it is now.
+  const now = changeSessionSources(everywhere ? "everywhere" : root, { [command]: chosen }, homedir);
+  out(`ctxfile: ${command === "on" ? "reading" : "no longer reading"} chats from ${chosen.join(", ")} for ${where}. On now: ${now.join(", ") || "none"}.`);
 }
 
 function toSource(name: string): SessionSource {

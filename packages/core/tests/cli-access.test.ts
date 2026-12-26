@@ -81,6 +81,31 @@ describe("what the user allows from the terminal", () => {
       expect(output()).toMatch(/codex\s+off/);
     });
 
+    it("adds only what was asked for, to the choice as it is after the yes", async () => {
+      setSessionSources(root, ["cursor"], home);
+      confirm.mockImplementationOnce(async () => {
+        // Meanwhile, in another window.
+        await runSessions(["off", "cursor", "--root", root], deps());
+        await runSessions(["on", "aider", "--root", root], deps());
+        return true;
+      });
+      await runSessions(["on", "codex", "--root", root], deps());
+      expect(sessionSources(root, home)).toEqual(["codex", "aider"]);
+      expect(said.at(-1)).toContain("On now: codex, aider.");
+
+      setSessionSources("everywhere", ["cursor"], home);
+      confirm.mockImplementationOnce(() => {
+        setSessionSources("everywhere", [], home);
+        return Promise.resolve(true);
+      });
+      const other = mkdtempSync(path.join(os.tmpdir(), "cb-access-other-"));
+      await runSessions(["on", "codex", "--root", other], deps());
+      expect(sessionSources(other, home)).toEqual(["codex"]);
+      rmSync(other, { recursive: true, force: true });
+      await runSessions(["off", "codex", "aider", "--root", root], deps());
+      expect(said.at(-1)).toContain("On now: none.");
+    });
+
     it("means every tool when none is named", async () => {
       await runSessions(["on", "--root", root], deps());
       expect(sessionSources(root, home)).toEqual([...SESSION_SOURCES]);

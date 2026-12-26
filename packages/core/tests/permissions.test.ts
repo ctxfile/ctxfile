@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilities } from "../src/capabilities.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
@@ -9,6 +10,7 @@ import { createSessionConnectors } from "../src/connectors/sessions/index.js";
 import {
   allowVault,
   allowSettings,
+  changeSessionSources,
   SESSION_SOURCES,
   sessionSources,
   setSessionSources,
@@ -21,6 +23,7 @@ import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { ContextObject } from "../src/engine/types.js";
 import { createRuntime, type Runtime } from "../src/runtime.js";
 import { sendPingIfDue } from "../src/telemetry.js";
+import { UserError } from "../src/user-error.js";
 import { closeRuntime } from "./support/runtime.js";
 
 describe("what a project may do beyond reading itself", () => {
@@ -32,6 +35,8 @@ describe("what a project may do beyond reading itself", () => {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
     return loadConfig({ root, env: {}, homedir: home });
   };
+
+  const service = { consult: { providers: [{ type: "openai-compatible", baseUrl: "https://models.example/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
 
   beforeEach(() => {
     home = mkdtempSync(path.join(os.tmpdir(), "cb-perm-home-"));
@@ -89,6 +94,54 @@ describe("what a project may do beyond reading itself", () => {
       if (process.platform !== "win32") expect(statSync(file()).mode & 0o777).toBe(0o600);
     });
 
+    /** The same folder in other upper and lower case, as a terminal can give it. */
+    const loud = () => path.join(path.dirname(root), path.basename(root).toUpperCase());
+    const ignoresCase = existsSync(os.tmpdir().toUpperCase());
+
+    it.runIf(ignoresCase)("keeps one choice per folder, in whatever case its name is given", () => {
+      setSessionSources("everywhere", ["codex", "cursor"], home);
+      setSessionSources(root, [], home);
+      expect(sessionSources(loud(), home)).toEqual([]);
+      setSessionSources(loud(), ["cursor"], home);
+      expect(sessionSources(root, home)).toEqual(["cursor"]);
+      expect(Object.keys((JSON.parse(readFileSync(file(), "utf8")) as { projects: object }).projects)).toEqual([realpathSync.native(root)]);
+    });
+
+    it.runIf(ignoresCase)("takes the stricter of two choices kept under two spellings, until there is a new one", () => {
+      const config = project(service);
+      const { hash } = settingsRequest(config)!;
+      const keep = (projects: object) => {
+        mkdirSync(path.dirname(file()), { recursive: true });
+        writeFileSync(file(), JSON.stringify({ everywhere: { sessions: ["codex"] }, projects }));
+      };
+      const [spelled, other] = [realpathSync.native(root), path.join(path.dirname(realpathSync.native(root)), path.basename(root).toUpperCase())];
+      keep({ [other]: { sessions: [] } });
+      expect(sessionSources(root, home)).toEqual([]);
+      keep({ [spelled]: { sessions: ["codex", "aider"], settings: hash }, [other]: { sessions: ["aider", "cursor"], settings: "f".repeat(64) } });
+      expect(sessionSources(root, home)).toEqual(["aider"]);
+      expect(settingsAllowed(config, home)).toBe(false);
+      keep({ [spelled]: { sessions: ["codex"] }, [other]: { settings: hash }, "/some/other/project": { sessions: ["cursor"] } });
+      expect(settingsAllowed(config, home)).toBe(true);
+      setSessionSources(root, ["codex", "cursor"], home);
+      expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({
+        everywhere: { sessions: ["codex"] },
+        projects: { [spelled]: { sessions: ["cursor", "codex"], settings: hash }, "/some/other/project": { sessions: ["cursor"] } },
+      });
+    });
+
+    it("waits its turn when another ctxfile is changing the choices, and gives up in plain words", () => {
+      mkdirSync(path.dirname(file()), { recursive: true });
+      const other = new Database(path.join(home, ".ctxfile", "permissions.lock"));
+      other.exec("BEGIN EXCLUSIVE");
+      try {
+        expect(() => changeSessionSources(root, { on: ["codex"] }, home, 50)).toThrow(UserError);
+        expect(sessionSources(root, home)).toEqual([]);
+      } finally {
+        other.close();
+      }
+      expect(changeSessionSources(root, { on: ["codex"] }, home, 50)).toEqual(["codex"]);
+    });
+
     it("can't be turned on by a file in the project", () => {
       expect(() => project({ sessions: { enabled: true } })).toThrow("invalid .ctxfile.json");
     });
@@ -115,7 +168,6 @@ describe("what a project may do beyond reading itself", () => {
   });
 
   describe("settings that name services or programs", () => {
-    const service = { consult: { providers: [{ type: "openai-compatible", baseUrl: "https://models.example/v1", model: "m", apiKeyEnv: "MY_KEY" }] } };
 
     it("needs no OK for a project that asks for nothing, or only for a model on this computer", () => {
       expect(settingsRequest(project())).toBeNull();

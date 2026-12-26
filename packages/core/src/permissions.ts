@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.js";
 import type { ConsultProviderSpec, ResolvedConfig, VaultSpec } from "./config.js";
+import { withLock } from "./lock.js";
 import { futurePath, isWithin, realPath } from "./paths.js";
+import { replaceFile } from "./project-files.js";
 import { singleLine } from "./tasks.js";
 import { UserError } from "./user-error.js";
 
@@ -60,34 +62,57 @@ function read(homedir: string): PermissionsFile {
   };
 }
 
-function write(homedir: string, file: PermissionsFile): void {
-  const target = permissionsPath(homedir);
-  mkdirSync(path.dirname(target), { recursive: true });
-  const draft = `${target}.${process.pid}.tmp`;
-  writeFileSync(draft, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-  renameSync(draft, target);
+const PATIENCE_MS = 5_000;
+
+/** Changes what is kept, always starting from what is there now: more than one ctxfile can be at it. */
+function change(homedir: string, patience: number, next: (file: PermissionsFile) => PermissionsFile): void {
+  withLock(path.join(homedir, ".ctxfile", "permissions.lock"), patience, () =>
+    replaceFile(permissionsPath(homedir), `${JSON.stringify(next(read(homedir)), null, 2)}\n`, 0o600)
+  );
 }
 
-function projectKey(root: string): string {
-  try {
-    return realpathSync(root);
-  } catch {
-    return path.resolve(root);
-  }
+const loosely = (folder: string): string => folder.normalize("NFC").toLowerCase();
+
+/** Every name this folder is kept under: earlier versions kept the upper and lower case it was given in. */
+function namesOf(root: string, projects: PermissionsFile["projects"]): string[] {
+  const own = realPath(root);
+  return Object.keys(projects).filter((name) => name === own || (loosely(name) === loosely(own) && realPath(name) === own));
 }
 
-function update(homedir: string, root: string, change: Stored): void {
-  const file = read(homedir);
-  const key = projectKey(root);
-  write(homedir, { ...file, projects: { ...file.projects, [key]: { ...file.projects[key], ...change } } });
+/** The one value all of them agree on; none when they differ, so the user is asked again. */
+function agreed(values: (string | undefined)[]): string | undefined {
+  const given = new Set(values.filter((value) => value !== undefined));
+  return given.size === 1 ? [...given][0] : undefined;
 }
 
-const stored = (homedir: string, root: string): Stored => read(homedir).projects[projectKey(root)] ?? {};
+/** What is kept for this project. Where one folder has more than one name, only what every one of them allows. */
+function storedIn({ projects }: PermissionsFile, root: string): Stored {
+  const entries = namesOf(root, projects).map((name) => projects[name]!);
+  if (entries.length <= 1) return entries[0] ?? {};
+  const choices = entries.flatMap(({ sessions }) => (sessions === undefined ? [] : [sessions]));
+  const settings = agreed(entries.map((entry) => entry.settings));
+  const data = agreed(entries.map((entry) => entry.data));
+  return {
+    ...(choices.length === 0 ? {} : { sessions: SESSION_SOURCES.filter((source) => choices.every((choice) => choice.includes(source))) }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(data === undefined ? {} : { data }),
+  };
+}
+
+/** Keeps something for this project, under its true name only. */
+function withProject(file: PermissionsFile, root: string, value: Stored): PermissionsFile {
+  const names = namesOf(root, file.projects);
+  const others = Object.entries(file.projects).filter(([name]) => !names.includes(name));
+  return { ...file, projects: { ...Object.fromEntries(others), [realPath(root)]: { ...storedIn(file, root), ...value } } };
+}
+
+const stored = (homedir: string, root: string): Stored => storedIn(read(homedir), root);
+
+const sourcesIn = (file: PermissionsFile, root: string): SessionSource[] => storedIn(file, root).sessions ?? file.everywhere.sessions ?? [];
 
 /** The tools whose chats may be read for this project; its own choice wins over the general one. */
 export function sessionSources(root: string, homedir = os.homedir()): SessionSource[] {
-  const { everywhere, projects } = read(homedir);
-  return projects[projectKey(root)]?.sessions ?? everywhere.sessions ?? [];
+  return sourcesIn(read(homedir), root);
 }
 
 /** The general choice, for every project without one of its own. */
@@ -95,11 +120,25 @@ export function everywhereSources(homedir = os.homedir()): SessionSource[] {
   return read(homedir).everywhere.sessions ?? [];
 }
 
+/** Turns tools on or off for one project, or "everywhere", and leaves the others as they are at that moment. The tools that are on then. */
+export function changeSessionSources(
+  where: string,
+  { on = [], off = [] }: { on?: readonly SessionSource[]; off?: readonly SessionSource[] },
+  homedir = os.homedir(),
+  patience = PATIENCE_MS
+): SessionSource[] {
+  let sessions: SessionSource[] = [];
+  change(homedir, patience, (file) => {
+    const before = where === "everywhere" ? (file.everywhere.sessions ?? []) : sourcesIn(file, where);
+    sessions = SESSION_SOURCES.filter((source) => on.includes(source) || (before.includes(source) && !off.includes(source)));
+    return where === "everywhere" ? { ...file, everywhere: { ...file.everywhere, sessions } } : withProject(file, where, { sessions });
+  });
+  return sessions;
+}
+
+/** Reads the chats of exactly these tools from now on. */
 export function setSessionSources(where: string, sources: readonly SessionSource[], homedir = os.homedir()): void {
-  const sessions = SESSION_SOURCES.filter((source) => sources.includes(source));
-  if (where !== "everywhere") return update(homedir, where, { sessions });
-  const file = read(homedir);
-  write(homedir, { ...file, everywhere: { ...file.everywhere, sessions } });
+  changeSessionSources(where, { on: sources, off: SESSION_SOURCES }, homedir);
 }
 
 export interface SettingsRequest {
@@ -272,5 +311,5 @@ export function allowSettings(config: ResolvedConfig, shown: string, homedir = o
   if (request === null) return;
   if (request.hash !== shown) throw new UserError("This project's settings changed in the meantime. Look at them again.");
   const data = askedDataDir(config);
-  update(homedir, config.root, { settings: request.hash, ...(data === null ? {} : { data }) });
+  change(homedir, PATIENCE_MS, (file) => withProject(file, config.root, { settings: request.hash, ...(data === null ? {} : { data }) }));
 }
