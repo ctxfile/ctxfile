@@ -146,6 +146,10 @@ describe("words", () => {
     expect(captions([you, voice, { ...you, id: 3, text: "Next" }])).toEqual({ you: { ...you, id: 3, text: "Next" } });
     expect(captions([voice])).toEqual({ voice: { id: 2, text: "Hello." } });
     expect(captions([])).toEqual({ you: undefined });
+    // What was asked can be written down after the reply began. It still comes before it.
+    const late = { ...you, id: 3 };
+    expect(captions([late, { ...voice, final: false }])).toEqual({ voice: { id: 2, text: "Hello." } });
+    expect(captions([late, voice])).toEqual({ voice: { id: 2, text: "Hello." } });
   });
   it("has a word for every phase", () => {
     const phases = ["idle", "connecting", "listening", "hearing", "thinking", "speaking"] as const;

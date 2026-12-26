@@ -60,6 +60,8 @@ function Rooms() {
   const [pairing, setPairing] = useState<Pairing | null>();
   const [scanning, setScanning] = useState(false);
   const [offered, setOffered] = useState<Pairing>();
+  /** A computer the phone was told to forget, but couldn't delete. */
+  const [stuck, setStuck] = useState<Pairing>();
   const places = useSharedValue<Spot[]>([]);
 
   useEffect(() => {
@@ -82,12 +84,18 @@ function Rooms() {
     setPairing(next);
     setScanning(false);
     setOffered(undefined);
+    setStuck(undefined);
     // It still works until the app closes if the phone can't store it.
     savePairing(next).catch((error: unknown) => console.error("The computer could not be saved", error));
   };
-  const forget = () => {
+  const forget = (old: Pairing) => {
+    // Hangs up in any case.
     setPairing(null);
-    forgetPairing().catch((error: unknown) => console.error("The computer could not be forgotten", error));
+    setStuck(undefined);
+    forgetPairing().catch((error: unknown) => {
+      console.error("The computer could not be forgotten", error);
+      setStuck(old);
+    });
   };
 
   return (
@@ -98,8 +106,8 @@ function Rooms() {
           <Behind style={StyleSheet.absoluteFill}>
             <Behind style={StyleSheet.absoluteFill} covered={scanning}>
               {pairing ? (
-                // A new code means a new connection, even to the same computer.
-                <Paired key={pairing.key} pairing={pairing} places={places} onForget={forget} onScan={() => setScanning(true)} />
+                // A new code or address means a new connection, even to the same computer.
+                <Paired key={[pairing.key, ...pairing.at].join(" ")} pairing={pairing} places={places} onForget={() => forget(pairing)} onScan={() => setScanning(true)} />
               ) : pairing === null ? (
                 <Room places={places}>
                   <Pair onPair={pair} />
@@ -121,6 +129,17 @@ function Rooms() {
             >
               <Button look="main" label="Connect" onPress={() => pair(offered)} />
               <Button label="Not now" onPress={() => setOffered(undefined)} />
+            </Sheet>
+          ) : null}
+          {/* Trying again deletes whatever is saved, so not once there is another computer. */}
+          {stuck && pairing === null && !offered ? (
+            <Sheet
+              title={stuck.name + " is still saved"}
+              text="This phone couldn’t delete it. It would connect again the next time ctxfile opens."
+              onClose={() => setStuck(undefined)}
+            >
+              <Button look="main" label="Try again" onPress={() => forget(stuck)} />
+              <Button label="Not now" onPress={() => setStuck(undefined)} />
             </Sheet>
           ) : null}
         </Layers>
@@ -152,6 +171,8 @@ function Paired({ pairing, places, onForget, onScan }: PairedProps) {
   const [session] = useState(() => connect(pairing));
   const remote = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [memory, setMemory] = useState(false);
+  // Nothing is left to show there, and why is said on the screen behind it.
+  if (memory && (remote.link === "refused" || remote.link === "outdated")) setMemory(false);
   const still = useReducedMotion();
   const { talking } = remote;
   const mood = useMemo(() => moodOf(remote, talking, still), [remote, still, talking]);
@@ -161,7 +182,7 @@ function Paired({ pairing, places, onForget, onScan }: PairedProps) {
     const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") session.wake();
       // iOS keeps a conversation going in the background. Android would cut the microphone without a word.
-      else if (state === "background" && Platform.OS === "android" && session.getSnapshot().talking) session.end();
+      else if (state === "background" && Platform.OS === "android") session.leave();
     });
     return () => {
       listener.remove();

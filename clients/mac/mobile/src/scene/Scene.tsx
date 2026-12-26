@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef } from "react";
 import { Image, StyleSheet, type GestureResponderEvent } from "react-native";
 import Animated, { FadeOut, useSharedValue, type SharedValue } from "react-native-reanimated";
 import type { Levels } from "../remote/sound";
-import { createCamera, place } from "./camera";
+import { createCamera, place, type Camera } from "./camera";
 import { GPUView, type Picture } from "./GPUView";
 import { render, type Studio } from "./renderer";
 import { useDaylight, useLook } from "../ui/look";
-import { advance, createStage, daylight, drag, type Mood, type Stage } from "./stage";
+import { advance, createStage, daylight, drag, type Body, type Mood, type Stage } from "./stage";
 import { useStudio } from "./studio";
 
 const posters: { dark: number; light: number } = { dark: require("../../assets/scene.jpg"), light: require("../../assets/scene-light.jpg") };
@@ -15,6 +15,15 @@ const posters: { dark: number; light: number } = { dark: require("../../assets/s
 export interface Spot {
   x: number;
   y: number;
+}
+
+/** Just below each agent, in a view of this size. */
+function under(bodies: Body[], camera: Camera, width: number, height: number): Spot[] {
+  "worklet";
+  return bodies.map(({ position: [x, y, z] }) => {
+    const at = place(camera, [x, y - 0.56, z]);
+    return { x: at.x * width, y: at.y * height };
+  });
 }
 
 const focus = (width: number, height: number) => width / (2 * createCamera([0, 0], 0, width / height).half[0]);
@@ -54,12 +63,7 @@ export function Scene({ mood, levels, places, onTap, paused }: SceneProps) {
       advance(current, elapsed, feeling.get(), sound.get());
       const camera = createCamera(current.turn, current.time, frame.width / frame.height);
       render(tools, frame, target, current, camera);
-      places.set(
-        current.bodies.map(({ position }) => {
-          const at = place(camera, [position[0], position[1] - 0.56, position[2]]);
-          return { x: (at.x * frame.width) / density, y: (at.y * frame.height) / density };
-        }),
-      );
+      places.set(under(current.bodies, camera, frame.width / density, frame.height / density));
     },
     [feeling, light, places, pull, sound, stage],
   );
@@ -80,6 +84,10 @@ export function Scene({ mood, levels, places, onTap, paused }: SceneProps) {
       still={mood.still}
       paused={paused}
       testID="scene"
+      onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+        // The picture shows everyone in their seats. Without live graphics, their names still belong there.
+        if (width && height) places.set(under(createStage().bodies, createCamera([0, 0], 0, width / height), width, height));
+      }}
       onResponderGrant={(event) => {
         touch.current = { ...point(event), moved: 0 };
       }}

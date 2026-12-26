@@ -44,7 +44,7 @@ interface GPUViewProps<T> extends ViewProps {
 }
 
 /** A live 3D view that finds the sharpness its phone can keep up with. */
-export function GPUView<T extends Tools>({ tools, focus, draw, still, paused = false, cover, children, ...view }: GPUViewProps<T>) {
+export function GPUView<T extends Tools>({ tools, focus, draw, still, paused = false, cover, children, onLayout, ...view }: GPUViewProps<T>) {
   const canvas = useCanvasRef();
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [drawn, setDrawn] = useState(false);
@@ -97,7 +97,11 @@ export function GPUView<T extends Tools>({ tools, focus, draw, still, paused = f
     <View
       style={StyleSheet.absoluteFill}
       {...view}
-      onLayout={({ nativeEvent: { layout } }: LayoutChangeEvent) => setSize({ width: layout.width, height: layout.height })}
+      onLayout={(event: LayoutChangeEvent) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize({ width, height });
+        onLayout?.(event);
+      }}
       // What it shows is also said in words elsewhere.
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"

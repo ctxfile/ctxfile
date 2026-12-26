@@ -47,7 +47,7 @@ export interface Snapshot {
   /** How many milliseconds the computer's clock is ahead of this phone's. */
   ahead: number;
   voice?: VoiceState;
-  /** Missing until this phone has asked for it. */
+  /** Missing until this phone has asked for it, and once the computer may no longer share it. */
   memory?: MemoryView;
 }
 
@@ -62,6 +62,8 @@ export interface RemoteOptions {
   clear: () => void;
   /** The user asked the voice for another look. */
   dress?: (theme: Theme) => void;
+  /** The computer started a conversation so long after the tap that it was ended again. */
+  late?: () => void;
   patience?: number;
   silence?: number;
   retries?: number[];
@@ -87,13 +89,16 @@ export class Remote {
   private joined = false;
   private attempts = 0;
   private lastHeard = 0;
-  /** When a conversation was cut off, so it can pick up again after a short drop. */
-  private cutOff = 0;
-  /** The voice service of that conversation. */
-  private service?: string;
+  /** When a conversation was cut off, what this phone was called then and who listened, so it can pick up again after a short drop. */
+  private cut?: { at: number; id: string; provider: string };
   /** Someone tapped to talk on this phone. The computer can't turn the microphone on by itself. */
   private asked = false;
   private askedAt = 0;
+  /** The notice there was at that tap. Another one is the computer saying why it can't start. */
+  private noticed?: string;
+  private declined = false;
+  /** That tap got no answer in time. One may still come. */
+  private overdue = false;
   /** Muted here. Only this phone can lift it, whatever the computer says. */
   private quiet = false;
   /** What the computer last said, before this phone's own mute. */
@@ -116,6 +121,10 @@ export class Remote {
     const { id, voice } = this.snapshot;
     return this.asked && !!voice && !!id && voice.floor === id && voice.phase !== "idle";
   }
+  /** Whether it is talking, has asked to, or would pick up again by itself. */
+  get engaged(): boolean {
+    return this.asked || !!this.cut;
+  }
 
   start() {
     const { link } = this.snapshot;
@@ -129,7 +138,7 @@ export class Remote {
 
   stop() {
     this.running = this.asked = false;
-    this.cutOff = 0;
+    this.cut = undefined;
     this.drop();
   }
 
@@ -143,21 +152,30 @@ export class Remote {
     this.connect();
   }
 
-  send(command: Command) {
-    this.seal(JSON.stringify(command));
-    // What this phone does about its own microphone doesn't wait for an answer.
-    if (command.type === "start") {
-      this.asked = true;
-      this.askedAt = Date.now();
-      this.quiet = false;
-    }
-    if (command.type === "mute") this.quiet = command.on;
-    if (command.type === "stop") {
-      this.asked = false;
-      this.cutOff = 0;
-      if (this.told?.floor === this.snapshot.id) this.told = this.told && { ...this.told, floor: undefined, phase: "idle" };
+  /** Commands that belong together go in one call. Whoever listens hears about it once, after the last one. */
+  send(...commands: Command[]) {
+    for (const command of commands) {
+      this.seal(JSON.stringify(command));
+      // What this phone does about its own microphone doesn't wait for an answer.
+      if (command.type === "start") {
+        this.asked = true;
+        this.askedAt = Date.now();
+        this.noticed = this.told?.notice;
+        this.declined = this.overdue = this.quiet = false;
+      }
+      if (command.type === "mute") this.quiet = command.on;
+      if (command.type === "stop") this.hangUp();
+      // As the computer does. When the same thing goes wrong again, it is news again.
+      if (this.told && (command.type === "start" || command.type === "name" || command.type === "prefer")) this.told = { ...this.told, notice: undefined };
     }
     this.update({});
+  }
+
+  /** The conversation is over on this phone. Only another tap starts one here. */
+  private hangUp() {
+    this.asked = this.overdue = false;
+    this.cut = undefined;
+    if (this.told?.floor === this.snapshot.id) this.told = this.told && { ...this.told, floor: undefined, phase: "idle" };
   }
 
   hear(chunk: Uint8Array) {
@@ -237,13 +255,11 @@ export class Remote {
     const frame = parse(content);
     if (frame?.type === "welcome") return this.welcome(greeted.socket, frame);
     if (!this.joined) return;
-    if (frame?.type === "state") {
-      const before = this.talking;
-      // A tap counts for the conversation it starts, not for one the computer starts later.
-      if (!before && Date.now() - this.askedAt > (this.options.answer ?? 5_000)) this.asked = false;
-      this.update({ voice: frame.state });
-      // It ended there, or moved to another screen. Talking here again takes another tap.
-      if (before && !this.talking) this.asked = false;
+    if (frame?.type === "state") this.hearState(frame.state);
+    // Its state says so too, but a moment later, and the connection may break before that.
+    if (frame?.type === "rest") {
+      this.hangUp();
+      this.update({});
     }
     if (frame?.type === "clear") this.options.clear();
     if (frame?.type === "theme" && themes.includes(frame.theme)) this.options.dress?.(frame.theme);
@@ -251,9 +267,26 @@ export class Remote {
     if (frame?.type === "map") this.update({ memory: { map: frame.map, problem: frame.problem } });
   }
 
+  private hearState(voice: VoiceState) {
+    const before = this.talking;
+    if (this.asked && voice.floor !== this.snapshot.id && voice.notice && voice.notice !== this.noticed) this.declined = true;
+    // A tap counts for the conversation it starts, not for one the computer starts later. Typing needs no microphone.
+    if (this.asked && !before && !voice.provider.typed && Date.now() - this.askedAt > (this.options.answer ?? 5_000)) {
+      this.asked = false;
+      this.overdue = !this.declined;
+    }
+    this.update({ voice });
+    // It ended there, or moved to another screen. Talking here again takes another tap.
+    if (before && !this.talking) this.asked = false;
+    if (!this.overdue || voice.floor !== this.snapshot.id || voice.phase === "idle") return;
+    // Left alone, the computer would keep paying for a conversation that this phone doesn't show.
+    this.send({ type: "stop" });
+    this.options.late?.();
+  }
+
   private welcome(socket: Socket, { id, now, state: voice }: Extract<StationFrame, { type: "welcome" }>) {
     this.joined = true;
-    this.asked = false;
+    this.asked = this.overdue = false;
     this.attempts = 0;
     clearTimeout(this.timers.patience);
     for (const other of this.sockets) if (other !== socket) this.leave(other);
@@ -264,14 +297,23 @@ export class Remote {
       if (Date.now() - this.lastHeard > silence) this.again();
     }, Math.min(silence / 4, 5_000));
     this.update({ link: "joined", slow: false, id, ahead: now - Date.now(), voice });
-    // Another screen may have taken over meanwhile. Then it keeps the conversation. And another voice service is a choice to make again.
-    const resume = Date.now() - this.cutOff < 45_000 && !voice.floor && voice.provider.id === this.service;
-    const { quiet } = this;
-    this.cutOff = 0;
-    if (!resume) return;
-    // The computer may switch to another one before this arrives.
-    this.send({ type: "start", provider: voice.provider.id });
-    if (quiet) this.send({ type: "mute", on: true });
+    const { cut, quiet } = this;
+    this.cut = undefined;
+    if (!cut || Date.now() - cut.at >= 45_000) return;
+    // Another screen may have taken over meanwhile. Then it keeps the conversation.
+    if (voice.floor && !this.wasHere(voice, cut.id)) return;
+    // Another voice service is a choice to make again. It is named as well, because it can still change before this arrives.
+    const { provider } = cut;
+    if (voice.provider.id !== provider) return;
+    this.send({ type: "start", provider }, ...(quiet ? [{ type: "mute", on: true } as const] : []));
+  }
+
+  /**
+   * Whether the conversation still belongs to this phone's last connection. The computer can take a while
+   * to notice that one is gone. It counts from one again after a restart, so the name has to fit as well.
+   */
+  private wasHere({ floor, screens }: VoiceState, id: string): boolean {
+    return floor === id && screens.some((screen) => screen.id === id && screen.name === this.options.phone);
   }
 
   private closed(socket: Socket, code?: number) {
@@ -295,18 +337,19 @@ export class Remote {
 
   private turnedAway(link: "refused" | "outdated") {
     this.drop();
-    this.update({ link, id: undefined, voice: undefined });
+    this.update({ link, id: undefined, voice: undefined, memory: undefined });
     this.timers.retry = setTimeout(() => this.connect(), this.options.recheck ?? 90_000);
   }
 
   private lost() {
-    if (this.talking) {
-      this.cutOff = Date.now();
-      this.service = this.snapshot.voice?.provider.id;
-    }
+    const { id, voice } = this.snapshot;
+    if (this.talking && id && voice) this.cut = { at: Date.now(), id, provider: voice.provider.id };
     this.drop();
     this.options.clear();
-    this.update({ link: "looking", slow: this.attempts > 1, id: undefined, voice: undefined });
+    const slow = this.attempts > 1;
+    // A phone that was shut out can't tell that from a computer it can't reach. So only a short drop leaves what was shared.
+    const memory = slow ? undefined : this.snapshot.memory;
+    this.update({ link: "looking", slow, id: undefined, voice: undefined, memory });
   }
 
   private again() {

@@ -135,10 +135,10 @@ export interface Caption {
 
 /** The latest question until its reply begins, then only the reply, so neither covers the scene. */
 export function captions(lines: Line[]): { you?: Caption; voice?: Caption } {
-  const you = lines.findLast((line) => line.who === "you");
-  const voice = lines.findLast((line) => line.who === "voice");
-  const current = voice && (voice.id > (you?.id ?? 0) || !voice.final);
-  return current ? { voice: { id: voice.id, text: recent(voice.text) } } : { you };
+  // Told apart by their places, not their numbers: a question can be written down after its reply has begun.
+  const [asked, said] = [lines.findLastIndex(({ who }) => who === "you"), lines.findLastIndex(({ who }) => who === "voice")];
+  const [you, voice] = [lines[asked], lines[said]];
+  return voice && (said > asked || !voice.final) ? { voice: { id: voice.id, text: recent(voice.text) } } : { you };
 }
 
 export function status({ phase, muted, provider }: VoiceState): string {
@@ -175,6 +175,11 @@ export function counted(count: number, kind: MapKind): string {
 export function legend({ points }: MemoryMap): { kind: MapKind; count: number }[] {
   const kinds: MapKind[] = ["project", "thread", "decision", "fact", "task", "agent"];
   return kinds.map((kind) => ({ kind, count: points.filter((point) => point.kind === kind).length })).filter(({ count }) => count);
+}
+
+/** How a sentence about what didn't fit on the map begins. */
+export function omitted({ hidden }: MemoryMap): string {
+  return hidden + (hidden === 1 ? " older item isn’t" : " older items aren’t");
 }
 
 /** Everything one step away: what it belongs to, what hangs from it, and who was involved. */

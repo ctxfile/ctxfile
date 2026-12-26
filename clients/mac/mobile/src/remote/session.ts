@@ -12,8 +12,11 @@ export interface SoundPort {
   levels: () => Levels;
 }
 
-/** Something on the phone itself that keeps it from talking. */
-export type Problem = "microphone" | "sound";
+/** The most the computer takes in one message. It drops a longer one without a word (see "text" in channel.ts). */
+export const LONGEST = 6_000;
+
+/** Why there is no conversation on this phone. "late": the computer took too long to start it. */
+export type Problem = "microphone" | "sound" | "late";
 
 export interface View extends Snapshot {
   /** Whether the conversation is running on this phone, and not on another screen. */
@@ -30,11 +33,13 @@ export class Session {
   private sounding: "off" | "typed" | "spoken" = "off";
   /** How the conversation was started here. Typing is not a yes to the microphone. */
   private chosen: "typed" | "spoken" = "typed";
+  /** The app is out of sight on a phone that would cut the microphone there. */
+  private away = false;
 
   constructor(options: { pairing: Pairing; phone: string; sound: SoundPort; dress?: (theme: Theme) => void } & Pick<RemoteOptions, "open" | "nonce">) {
     const { sound, ...rest } = options;
     this.sound = sound;
-    this.remote = new Remote({ ...rest, audio: (chunk) => sound.play(chunk), clear: () => sound.clear() });
+    this.remote = new Remote({ ...rest, audio: (chunk) => sound.play(chunk), clear: () => sound.clear(), late: () => this.settle("late") });
     this.view = { ...this.remote.getSnapshot(), talking: false };
     this.remote.subscribe(() => this.follow());
   }
@@ -55,7 +60,13 @@ export class Session {
     this.sounding = "off";
   }
   wake() {
+    this.away = false;
     this.remote.wake();
+  }
+  /** Ends a conversation here, and one that was only about to start or to pick up again. */
+  leave() {
+    this.away = true;
+    if (this.remote.engaged) this.end();
   }
 
   async begin() {
@@ -65,29 +76,37 @@ export class Session {
   async setUp() {
     const setup = { type: "setup", on: true, hears: false } as const;
     if (this.view.talking) this.remote.send(setup);
-    else await this.start(() => this.remote.send(setup));
+    else await this.start(setup);
   }
   finishSetup() {
     this.remote.send({ type: "setup", on: false });
   }
-  private async start(first?: () => void) {
+  /** Whether the computer was asked to. */
+  private async start(...first: Parameters<Remote["send"]>): Promise<boolean> {
     this.settle(undefined);
+    // Taken now, because the computer can switch while the system asks. Without one, nobody has seen what would start.
+    const { shown } = this;
+    if (!shown) return false;
+    const { typed } = shown;
     // Asked here, by a tap, so the system's question makes sense when it appears.
-    const typed = !!this.view.voice?.provider.typed;
-    if (!typed && !(await this.sound.allowed())) return this.settle("microphone");
+    if (!typed && !(await this.sound.allowed())) {
+      this.settle("microphone");
+      return false;
+    }
+    // Android puts its question in place of the app, so only being away once it is answered counts.
+    if (this.away) return false;
     this.chosen = typed ? "typed" : "spoken";
-    first?.();
-    this.remote.send({ type: "start", ...this.shown });
+    this.remote.send(...first, { type: "start", provider: shown.id });
+    return true;
   }
-  /** Which voice service this phone shows. The computer may have switched to another one that the user hasn't seen yet. */
-  private get shown(): { provider?: string } {
-    const { voice } = this.view;
-    return voice ? { provider: voice.provider.id } : {};
+  /** The voice service this phone shows. The computer may have switched to another one that the user hasn't seen yet. */
+  private get shown() {
+    return this.view.voice?.provider;
   }
   end() {
-    // Nobody is left to ask about the rest.
-    if (this.view.talking && this.view.voice?.setup) this.finishSetup();
-    this.remote.send({ type: "stop" });
+    // Nobody is left to ask about the rest. Sent together, because what follows from ending comes back here.
+    const setup = this.view.talking && this.view.voice?.setup ? [{ type: "setup", on: false } as const] : [];
+    this.remote.send(...setup, { type: "stop" });
   }
   mute(on: boolean) {
     // Takes effect on the phone at once, before the computer has heard about it.
@@ -98,12 +117,14 @@ export class Session {
     this.sound.clear();
     this.remote.send({ type: "interrupt" });
   }
-  async say(text: string) {
+  /** Whether it went out. If not, the words are still the user's to keep. */
+  async say(text: string): Promise<boolean> {
     const words = text.trim();
-    if (!words) return;
+    if (!words || words.length > LONGEST) return false;
     const { shown } = this;
-    if (!this.view.talking) await this.begin();
-    if (!this.view.problem) this.remote.send({ type: "text", text: words, ...shown });
+    if (!this.view.talking && !(await this.start())) return false;
+    this.remote.send({ type: "text", text: words, provider: shown?.id });
+    return true;
   }
   cancel(job: string) {
     this.remote.send({ type: "cancel", job });

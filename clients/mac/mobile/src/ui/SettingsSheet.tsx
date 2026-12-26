@@ -1,6 +1,6 @@
 import { SymbolView } from "expo-symbols";
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { VoiceState } from "../../../shared/voice";
 import { Button, type IconName } from "./Button";
 import { LookPicker } from "./LookPicker";
@@ -97,7 +97,8 @@ export function NameSheet({ name, onName, onClose }: NameSheetProps) {
     onClose();
   };
   return (
-    <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior={Platform.OS === "ios" ? "padding" : "height"} pointerEvents="box-none">
+    // The sheet is held by its edges, which padding doesn't move.
+    <KeyboardAvoidingView style={StyleSheet.absoluteFill} behavior="height" pointerEvents="box-none">
       <Sheet title="What should it be called?" text="Your voice agent answers to this name. Claude, Grok and the others keep their own." onClose={onClose}>
         <TextInput
           style={styles.input}

@@ -65,6 +65,8 @@ const PAUSE = 45_000;
 /** Owns the conversation: one voice session, any number of screens, one of them holding the microphone. */
 export class Station {
   private readonly screens = new Map<string, Screen>();
+  /** Phones that were given the map of memory. */
+  private readonly readers = new Set<string>();
   private settings: VoiceSettings = { provider: "practice", key: "" };
   private session?: VoiceSession;
   private phase: Phase = "idle";
@@ -165,6 +167,7 @@ export class Station {
     }
     // The app sends the project and what agents may do along with this.
     this.brief();
+    this.withdraw();
     this.changed();
   }
 
@@ -187,6 +190,13 @@ export class Station {
     const away = !chat.place.private && isElsewhere(chat.root, root);
     harness.context.reference = away ? "" : chat.reference;
     this.enter(away ? { private: false } : chat.place);
+  }
+
+  /** A phone keeps showing the map it got until it hears that memory is no longer shared. */
+  private withdraw() {
+    if (this.harness.settings.memory) return;
+    for (const id of this.readers) this.screens.get(id)?.send({ type: "map", ...this.harness.map() });
+    this.readers.clear();
   }
 
   /** Follows the person to another thread. The voice forgets the conversation when that crosses into or out of a private chat. */
@@ -217,6 +227,7 @@ export class Station {
 
   detach(id: string) {
     if (!this.screens.delete(id)) return;
+    this.readers.delete(id);
     // Agents keep working. Only the paid voice session ends with the screen that was using it.
     if (this.floor === id) this.sleep();
     this.changed();
@@ -268,6 +279,7 @@ export class Station {
         if (this.harness.request?.id === frame.request) this.harness.answer(frame.request, frame.allow);
         return this.brief();
       case "map":
+        if (this.harness.settings.memory) this.readers.add(id);
         return screen.send({ type: "map", ...this.harness.map() });
     }
   }

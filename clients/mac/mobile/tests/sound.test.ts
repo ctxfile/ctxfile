@@ -1,16 +1,22 @@
+import { Platform } from "react-native";
 import { AudioContext, AudioManager, AudioRecorder } from "react-native-audio-api";
 import { Sound } from "../src/remote/sound";
 
 type Ready = (event: { buffer: { getChannelData: () => Float32Array }; numFrames: number }) => void;
-const mockSystem: { interruption?: (event: { type: string }) => void } = {};
+const mockSystem: { interruption?: (event: { type: string }) => void; routeChange?: (event: { reason: string }) => void } = {};
+/** What Android says is connected, and what it plays a conversation on. */
+const mockRoute = { outputs: [] as string[], current: "" };
 const mockContexts: MockContext[] = [];
 const mockRecorders: MockRecorder[] = [];
+const mockResume = jest.fn(() => Promise.resolve());
 const mockStart = jest.fn(() => Promise.resolve<{ status: string; message?: string }>({ status: "success" }));
 
 class MockContext {
   currentTime = 0;
   destination = {};
+  onerror: (() => void) | null = null;
   close = jest.fn(() => Promise.resolve());
+  resume = mockResume;
   speaker = { connect: jest.fn(), start: jest.fn(), enqueueBuffer: jest.fn(), clearBuffers: jest.fn() };
   constructor(readonly options: object) {
     mockContexts.push(this);
@@ -41,9 +47,13 @@ jest.mock("react-native-audio-api", () => ({
     setSystemOptions: jest.fn(),
     observeAudioInterruptions: jest.fn(),
     setAudioSessionActivity: jest.fn(() => Promise.resolve(true)),
+    checkRecordingPermissions: jest.fn(() => Promise.resolve("Undetermined")),
     requestRecordingPermissions: jest.fn(() => Promise.resolve("Granted")),
-    addSystemEventListener: jest.fn((_name: string, listener: (event: { type: string }) => void) => {
-      mockSystem.interruption = listener;
+    getDevicesInfo: jest.fn(() => Promise.resolve({ availableOutputs: mockRoute.outputs.map((category) => ({ id: category, name: category, category })) })),
+    getCommunicationDevice: jest.fn(() => Promise.resolve({ id: "now", name: "now", category: mockRoute.current })),
+    setCommunicationDevice: jest.fn(() => Promise.resolve()),
+    addSystemEventListener: jest.fn((name: "interruption" | "routeChange", listener: () => void) => {
+      mockSystem[name] = listener;
       return { remove: jest.fn() };
     }),
   },
@@ -71,6 +81,12 @@ it("asks for the microphone", async () => {
   await expect(sound.allowed()).resolves.toBe(true);
   jest.mocked(AudioManager.requestRecordingPermissions).mockResolvedValueOnce("Denied");
   await expect(sound.allowed()).resolves.toBe(false);
+});
+
+it("doesn't ask again once it has the microphone, because Android would hide the app for a moment", async () => {
+  jest.mocked(AudioManager.checkRecordingPermissions).mockResolvedValueOnce("Granted");
+  await expect(new Sound().allowed()).resolves.toBe(true);
+  expect(AudioManager.requestRecordingPermissions).not.toHaveBeenCalled();
 });
 
 it("sends the microphone as 24 kHz samples, with the phone's own voice removed", async () => {
@@ -208,4 +224,116 @@ it("lets go of the speaker when the microphone won't start", async () => {
   expect(lost).toHaveBeenCalledTimes(1);
   expect(mockContexts[0]?.close).toHaveBeenCalled();
   expect(AudioContext).toHaveBeenCalledTimes(1);
+});
+
+it.each(["microphone", "keyboard"])("stops everything when the speaker fails, also with only a %s", async (by) => {
+  const sound = new Sound();
+  const lost = jest.fn(() => sound.stop());
+  sound.start({ ...(by === "microphone" ? { capture: jest.fn() } : {}), lost });
+  await settle();
+  mockContexts[0]?.onerror?.();
+  await settle();
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(mockContexts[0]?.close).toHaveBeenCalledTimes(1);
+  expect(mockRecorders.every(({ stop }) => stop.mock.calls.length > 0)).toBe(true);
+  // Closing it can fail in the same way, and by then nobody needs to know.
+  mockContexts[0]?.onerror?.();
+  expect(lost).toHaveBeenCalledTimes(1);
+});
+
+it("notices when the speaker never starts", async () => {
+  mockResume.mockRejectedValueOnce(new Error("no output"));
+  const lost = jest.fn();
+  new Sound().start({ capture: jest.fn(), lost });
+  await settle();
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(mockContexts[0]?.close).toHaveBeenCalled();
+  expect(AudioRecorder).not.toHaveBeenCalled();
+});
+
+it("says nothing about a problem that comes after the end", async () => {
+  const sound = new Sound();
+  const lost = jest.fn();
+  sound.start({ capture: jest.fn(), lost });
+  await settle();
+  sound.stop();
+  mockRecorders[0]?.failed?.();
+  mockSystem.interruption?.({ type: "began" });
+  await settle();
+  expect(lost).not.toHaveBeenCalled();
+});
+
+describe("where Android plays a conversation", () => {
+  const system = Platform.OS;
+  const phone = ["Built-in Earpiece", "Built-in Speaker", "Other (18)"];
+  beforeEach(() => {
+    Platform.OS = "android";
+    Object.assign(mockRoute, { outputs: phone, current: "Built-in Speaker" });
+    delete mockSystem.routeChange;
+  });
+  afterEach(() => {
+    Platform.OS = system;
+  });
+  const begin = async () => {
+    const sound = new Sound();
+    sound.start({ capture: jest.fn(), lost: jest.fn() });
+    await settle();
+    return sound;
+  };
+  const asked = () => jest.mocked(AudioManager.setSystemOptions).mock.calls[0]?.[0].android;
+  const change = async (outputs: string[], current: string) => {
+    Object.assign(mockRoute, { outputs, current });
+    mockSystem.routeChange?.({ reason: "NewDeviceAvailable" });
+    await settle();
+  };
+
+  it("is the loudspeaker when nothing is connected", async () => {
+    await begin();
+    expect(asked()).toEqual({ mode: "inCommunication", communicationDevice: "speaker" });
+  });
+  it.each(["Wired Headset", "Wired Headphones", "USB Headset", "Bluetooth SCO", "Bluetooth A2DP", "Bluetooth LE Headset", "Other (23)"])("is never the loudspeaker with this connected: %s", async (device) => {
+    mockRoute.outputs = [...phone, device];
+    await begin();
+    expect(asked()).toEqual({ mode: "inCommunication", communicationDevice: "systemDefault" });
+    expect(AudioManager.setCommunicationDevice).not.toHaveBeenCalled();
+  });
+  it("moves to a headset plugged in later, and back when it is taken off", async () => {
+    await begin();
+    await change([...phone, "Wired Headset"], "Built-in Speaker");
+    expect(jest.mocked(AudioManager.setCommunicationDevice).mock.calls).toEqual([["systemDefault"]]);
+    // Hearing about its own change is no reason for another.
+    await change([...phone, "Wired Headset"], "Wired Headset");
+    await change(phone, "Built-in Earpiece");
+    await change(phone, "Built-in Speaker");
+    expect(jest.mocked(AudioManager.setCommunicationDevice).mock.calls).toEqual([["systemDefault"], ["speaker"]]);
+  });
+  it("leaves a Bluetooth headset to the recorder, which opens the link it needs", async () => {
+    await begin();
+    await change([...phone, "Bluetooth SCO", "Bluetooth A2DP"], "Built-in Speaker");
+    await change([...phone, "Bluetooth SCO", "Bluetooth A2DP"], "Bluetooth SCO");
+    expect(AudioManager.setCommunicationDevice).not.toHaveBeenCalled();
+  });
+  it("carries on when the sound can't move", async () => {
+    await begin();
+    jest.mocked(AudioManager.setCommunicationDevice).mockRejectedValueOnce(new Error("refused"));
+    await change([...phone, "Wired Headset"], "Built-in Speaker");
+    expect(failures).toHaveBeenCalledWith("The sound could not move", expect.any(Error));
+    await change([...phone, "Wired Headset"], "Built-in Speaker");
+    expect(AudioManager.setCommunicationDevice).toHaveBeenCalledTimes(2);
+  });
+  it("chooses nothing once the conversation is over, or Android would keep it", async () => {
+    const sound = await begin();
+    const heard = mockSystem.routeChange;
+    Object.assign(mockRoute, { outputs: [...phone, "Wired Headset"], current: "Built-in Speaker" });
+    heard?.({ reason: "NewDeviceAvailable" });
+    sound.stop();
+    await settle();
+    expect(AudioManager.setCommunicationDevice).not.toHaveBeenCalled();
+  });
+  it("isn't looked at on iPhone, which does all this by itself", async () => {
+    Platform.OS = "ios";
+    await begin();
+    expect(mockSystem.routeChange).toBeUndefined();
+    expect(AudioManager.getDevicesInfo).not.toHaveBeenCalled();
+  });
 });

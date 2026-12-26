@@ -56,6 +56,16 @@ describe("loading", () => {
     await act(() => jest.advanceTimersByTime(12_100));
     expect(screen.getByText(/didn’t answer/)).toBeTruthy();
   });
+  it("doesn’t blame the computer for an old request once it is back", async () => {
+    const { rerender } = await render(view({ map }));
+    await act(() => jest.advanceTimersByTime(12_100));
+    await rerender(view(undefined, false));
+    expect(screen.queryByText(/didn’t answer/)).toBeNull();
+    await rerender(view());
+    expect(screen.queryByText(/didn’t answer/)).toBeNull();
+    await act(() => jest.advanceTimersByTime(12_100));
+    expect(screen.getByText(/didn’t answer/)).toBeTruthy();
+  });
   it("shows what the computer says went wrong", async () => {
     await render(view({ problem: "Saved memory is off for voice." }));
     expect(screen.getByText("Saved memory is off for voice.")).toBeTruthy();
@@ -108,6 +118,22 @@ describe("finding and reading", () => {
     await press("Close");
     expect(screen.queryByLabelText("Search memory")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close details" })).toBeNull();
+  });
+  it("closes the search when there is nothing left to search", async () => {
+    const { rerender } = await render(view({ map }));
+    await press("Find in memory");
+    await rerender(view({ problem: "Saved memory is off for voice." }));
+    expect(screen.queryByLabelText("Search memory")).toBeNull();
+    expect(screen.getByText("Saved memory is off for voice.")).toBeTruthy();
+  });
+  it.each([
+    [1, "1 older item isn’t"],
+    [12, "12 older items aren’t"],
+  ])("says that it left out %i, also when a search finds nothing", async (hidden, words) => {
+    await render(view({ map: { ...map, hidden } }));
+    expect(screen.getByText(words + " shown here.")).toBeTruthy();
+    await find("zebra");
+    expect(screen.getByText(words + " searched here.")).toBeTruthy();
   });
   it("walks from one memory to the next through what ties them together", async () => {
     await render(view({ map }));
