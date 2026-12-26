@@ -854,7 +854,8 @@ export async function startHttpServer(
   interface SessionEntry {
     transport: StreamableHTTPServerTransport;
     server: McpServer;
-    tokenName: string | null;
+    /** Who opened it. The token itself, because two can have the same name. */
+    token: ResolvedServeToken | null;
     lastSeen: number;
   }
   const sessions = new Map<string, SessionEntry>();
@@ -915,7 +916,7 @@ export async function startHttpServer(
         return;
       }
       // A session stays bound to the token that opened it.
-      if (entry.tokenName !== (auth.ok ? (auth.token?.name ?? null) : null)) {
+      if (entry.token !== auth.token) {
         jsonError(res, 401, "session was opened with a different token");
         return;
       }
@@ -960,7 +961,7 @@ export async function startHttpServer(
         surface: "http",
         tokenName: auth.token?.name ?? null,
       }),
-      tokenName: auth.token?.name ?? null,
+      token: auth.token,
       lastSeen: Date.now(),
     };
     entry.transport.onclose = () => {
