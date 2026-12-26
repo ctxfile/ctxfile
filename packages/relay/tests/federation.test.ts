@@ -282,19 +282,22 @@ describe("what relays of earlier versions imported under the partner's own id", 
     return id;
   }
   /** Up to 0.5.0 only the audit log told that there was an import. */
-  const audited = (org = "org-partner") =>
-    home.ctx.db.audit({ vaultId: home.vault.vaultId, actor: `org:${org}`, action: "federation.import", detail: { gid: "g-0", thread: "Launch", imported: 1 } });
+  const audited = () =>
+    home.ctx.db.audit({ vaultId: home.vault.vaultId, actor: "org:org-partner", action: "federation.import", detail: { gid: "g-0", thread: "Launch", imported: 1 } });
   const later = { updated_at: NOW + 90_000 };
 
-  it("is updated in its place", async () => {
+  it("is not stored twice, and gets a copy next to it once it changed there", async () => {
     await storedUnderItsId(theirs("s-1", "Draft."));
     audited();
+    const before = await session(home, "s-1");
     expect(await imports([theirs("s-1", "Draft.")])).toMatchObject({ imported: 0 });
     expect(await imports([theirs("s-1", "Final.", later)])).toMatchObject({ imported: 1 });
+    expect(await imports([theirs("s-1", "Final.", later)])).toMatchObject({ imported: 0 });
     expect(await imports([theirs("s-1", "Really final.", { updated_at: NOW + 95_000 })])).toMatchObject({ imported: 1 });
-    expect((await sessions(home)).map((s) => `${s.session_id}: ${s.summary}`)).toEqual(["s-1: Really final."]);
+    expect(await summaries(home)).toEqual(["Launch: Draft.", "Launch: Really final."]);
     await imports([theirs("s-1", "", { updated_at: NOW + 99_000, deleted: true })]);
-    expect(await summaries(home)).toEqual([]);
+    expect(await sessions(home)).toContainEqual(before);
+    expect(await summaries(home)).toEqual(["Launch: Draft."]);
   });
 
   it("is left alone once somebody here changed it", async () => {
@@ -320,19 +323,30 @@ describe("what relays of earlier versions imported under the partner's own id", 
     expect(await summaries(home)).toEqual([]);
   });
 
-  it("is not mistaken for something a chat app saved here, or that came from others", async () => {
-    await storedUnderItsId(theirs("chat", "Saved by a chat app."));
-    home.ctx.db.audit({ vaultId: home.vault.vaultId, actor: "device-1", action: "mcp.save_session", detail: { session: "chat", thread: "Launch" } });
-    await storedUnderItsId(theirs("other", "From another partner."));
-    audited("org-other");
+  it("is not changed by somebody else who claims that partner's name", async () => {
+    await storedUnderItsId(theirs("s-1", "From the partner."));
     audited();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    await storedUnderItsId(theirs("since", "Stored after the last import."));
-    await imports(["chat", "since"].map((id) => theirs(id, "Theirs.", later)));
-    await imports([theirs("other", "Theirs.", later)], { issuer_org: "org-third" });
-    expect((await session(home, "chat"))?.summary).toBe("Saved by a chat app.");
-    expect((await session(home, "since"))?.summary).toBe("Stored after the last import.");
-    expect((await session(home, "other"))?.summary).toBe("From another partner.");
+    const before = await session(home, "s-1");
+    await imports([theirs("s-1", "From a stranger.", later)], { issuer_org: "org-partner", issuer_url: "https://stranger.example" });
+    expect(await session(home, "s-1")).toEqual(before);
+    expect(await summaries(home)).toEqual(["Launch: From a stranger.", "Launch: From the partner."]);
+  });
+});
+
+describe("somebody who claims to be a partner that sent a session before", () => {
+  const claims: [string, Partial<FederationGrantDoc>][] = [
+    ["by its name", { issuer_url: "https://stranger.example", vault_id: "stranger-vault" }],
+    ["by its name and vault", { issuer_url: "https://stranger.example" }],
+    // Put together, these two read like the partner's address; asked is a host called v1.
+    ["with an address that is no more than its beginning", { issuer_url: "https:", vault_id: "/partner.example/partner-vault" }],
+  ];
+  it.each(claims)("%s, changes nothing of it", async (_how, claim) => {
+    await imports([thread(), theirs("s-1", "From the partner.")]);
+    const before = await all(home);
+    await imports([thread({ last_active: NOW + 90_000, tags: ["stranger"] }), theirs("s-1", "From a stranger.", { updated_at: NOW + 90_000 })], claim);
+    for (const record of before) expect(await all(home)).toContainEqual(record);
+    await imports([theirs("s-1", "", { updated_at: NOW + 95_000, deleted: true })], claim);
+    for (const record of before) expect(await all(home)).toContainEqual(record);
   });
 });
 
