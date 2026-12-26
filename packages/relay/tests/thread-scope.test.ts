@@ -379,6 +379,25 @@ describe("what the owner keeps to themselves", () => {
     expect(await sessionNamed("auto-2")).toMatchObject({ trigger: "auto" });
   });
 
+  it("an automatic save through ingest_context is marked as one too", async () => {
+    await call(await connect(vault.token, "cursor"), "ingest_context", doors.ingest_context("auto-3", "Checkpoint.", { thread: "Website", trigger: "auto" }));
+    expect(await sessionNamed("auto-3")).toMatchObject({ trigger: "auto" });
+  });
+
+  it("a grant for one thread does not tell what the vault is called", async () => {
+    const readBy = async (client: Client) => {
+      const context = JSON.parse((await call(client, "get_context", {})).content[0]!.text) as { vault: unknown };
+      const prompt = await client.getPrompt({ name: "ctx-import-memory", arguments: { scope: "project" } });
+      return { vault: context.vault, prompt: JSON.stringify(prompt) };
+    };
+    const own = await readBy(await connect(vault.token, "cursor"));
+    expect(own.vault).toEqual({ name: "scope-vault", mode: "standard" });
+    expect(own.prompt).toContain("scope-vault");
+    const guest = await readBy(await recipient("Website"));
+    expect(guest.vault).toEqual({ mode: "standard" });
+    expect(guest.prompt).not.toContain("scope-vault");
+  });
+
   it("a token that may only write cannot list grants or read the audit log, which name threads", async () => {
     await recipient("Acquisition");
     const read = (token: string, route: string) => fetch(`${relay.publicUrl}${route}`, { headers: { authorization: `Bearer ${token}` } });

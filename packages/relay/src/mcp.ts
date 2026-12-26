@@ -216,7 +216,8 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       const threads = scopeThreads(v, grant);
       const sessions = scopeSessions(v.sessions, grant);
       const context = JSON.stringify({
-        vault: { name: vault.name, mode: vault.mode },
+        // A vault's name can say what else is in it, so a grant is not told.
+        vault: { ...(grant ? {} : { name: vault.name }), mode: vault.mode },
         threads: threads.map((t) => ({
           title: t.title,
           sessions: t.sessionCount,
@@ -649,6 +650,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         artifacts: session.artifacts ?? [],
         suggested_first_prompt: session.suggested_first_prompt ?? null,
         transcript: session.transcript ?? null,
+        trigger: session.trigger,
         threadOnly: grant !== undefined,
       }, now);
       record("mcp.ingest_context", { session: result.sessionId, thread: result.threadTitle });
@@ -875,7 +877,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
           role: "user" as const,
           content: {
             type: "text" as const,
-            text: memoryImportPrompt({ scope: scope ?? "global", mode: "mcp", projectName: vault.name }),
+            text: memoryImportPrompt({ scope: scope ?? "global", mode: "mcp", projectName: grant ? undefined : vault.name }),
           },
         },
       ],
