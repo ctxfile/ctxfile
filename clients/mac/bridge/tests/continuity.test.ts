@@ -101,6 +101,21 @@ it("waits until the program it read from has really ended, even one that won't l
   expect(left).toBe(false);
 });
 
+it.each([
+  ["stops answering", "", 4000],
+  ["never comes to the end of a line", "const talk=()=>process.stdout.write('x'.repeat(1<<20),talk);talk();", 20_000],
+])("gives up when a program that another one started %s", { timeout: 20_000 }, async (_, script, patience) => {
+  const pid = join(home, "pid");
+  const child = "require('node:fs').writeFileSync(" + JSON.stringify(pid) + ",String(process.pid));setInterval(()=>{},1000);" + script;
+  // Its output stays open when only the one that was started is ended.
+  program("codex", "require('node:child_process').spawn(process.execPath,['-e'," + JSON.stringify(child) + "],{stdio:'inherit'});setInterval(()=>{},1000)");
+  const client = { agent: "chatgpt", binary: join(home, ".local/bin/codex"), home } as const;
+  const outcome = codexHistory({ client, cwd: home, sessionID }, patience).then(() => "read", () => "failed");
+  const waited = new Promise((done) => setTimeout(done, 12_000, "still waiting").unref());
+  expect(await Promise.race([outcome, waited])).toBe("failed");
+  expect(running(Number(readFileSync(pid, "utf8")))).toBe(false);
+});
+
 it("rejects an unrelated ID, unsafe directory, unsupported provider and a missing login", async () => {
   for (const data of [
     { ...read, sessionID: "../other" },

@@ -52,7 +52,7 @@ function codexTurn(value: z.infer<typeof turn>): Turn {
 }
 
 // Read from the official local app server. No thread/resume, execution or history listing.
-export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQuery): Promise<Turn[]> {
+export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQuery, patience = 12_000): Promise<Turn[]> {
   const child = spawn(
     client.binary,
     ["app-server", "--listen", "stdio://", "--disable", "hooks", "--disable", "plugins", "--disable", "apps"],
@@ -60,11 +60,16 @@ export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQu
   );
   const family = child.pid ? new Family(child.pid) : undefined;
   const lines = createInterface({ input: child.stdout });
-  const timer = setTimeout(() => child.kill("SIGKILL"), 12000);
+  // Ending the program isn't enough: whatever it started can keep its output open, and reading would never end.
+  const giveUp = () => {
+    lines.close();
+    child.stdout.destroy();
+  };
+  const timer = setTimeout(giveUp, patience);
   let size = 0;
   child.stdout.on("data", (chunk: Buffer) => {
     size += chunk.length;
-    if (size > limit) child.kill("SIGKILL");
+    if (size > limit) giveUp();
   });
   child.on("error", () => lines.close());
   child.stdin.on("error", () => lines.close());
