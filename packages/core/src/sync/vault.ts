@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SyncClient } from "./client.js";
@@ -76,8 +76,16 @@ export function loadVaultConfig(configPath = DEFAULT_VAULT_CONFIG_PATH): VaultCo
 
 export function saveVaultConfig(config: VaultConfig, configPath = DEFAULT_VAULT_CONFIG_PATH): void {
   mkdirSync(path.dirname(configPath), { recursive: true });
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-  chmodSync(configPath, 0o600);
+  // The token opens the vault: nobody else may read it, not even before the
+  // file is in place. A link stays, and what it points to is replaced.
+  const target = existsSync(configPath) ? realpathSync(configPath) : configPath;
+  const draft = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(draft, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(draft, target);
+  } finally {
+    rmSync(draft, { force: true });
+  }
 }
 
 async function relayRequest(
