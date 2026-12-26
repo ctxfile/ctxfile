@@ -85,6 +85,9 @@ function read(file: string, now: number) {
     const key = (item: { root: string; title: string }) => item.root + "\0" + item.title.toLowerCase();
     // Older versions could save a name twice, in two spellings. Private then means both.
     const hidden = new Set(rows("threads", z.object({ root: z.string(), title: z.string() }), "SELECT root, title FROM threads WHERE private=1").map(key));
+    // A rule from a private thread is as private as the thread. Older versions didn't keep where one was stated.
+    const keepsThread = db.prepare("SELECT 1 FROM pragma_table_info('memories') WHERE name='thread_id'").get();
+    const stated = keepsThread && tables.has("threads") ? "AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id=memories.thread_id AND t.private=1)" : "";
     return {
       threads: rows("threads", thread, "SELECT id, root, title, last_active FROM threads WHERE deleted=0 AND private=0 ORDER BY last_active DESC").filter((item) => !hidden.has(key(item))),
       entries: rows(
@@ -94,7 +97,7 @@ function read(file: string, now: number) {
          FROM ingest_sessions s JOIN threads t ON t.id=s.thread_id AND t.root=s.root
          WHERE s.deleted=0 AND t.deleted=0 AND t.private=0 ORDER BY s.updated_at DESC, s.id DESC`,
       ),
-      facts: rows("memories", fact, "SELECT id, root, memory_id, category, text, status, sources, updated_at FROM memories WHERE deleted=0 ORDER BY updated_at DESC"),
+      facts: rows("memories", fact, `SELECT id, root, memory_id, category, text, status, sources, updated_at FROM memories WHERE deleted=0 ${stated} ORDER BY updated_at DESC`),
       tasks: rows(
         "tasks",
         task,
@@ -119,11 +122,12 @@ function read(file: string, now: number) {
 class Agents {
   private readonly found = new Map<string, { name: string; agent?: AgentID; ties: Set<string>; count: number }>();
 
-  tie(who: ReturnType<typeof author>, point: string) {
+  /** `added` is how many entries of the item are the agent's own: none when something is only meant for it. */
+  tie(who: ReturnType<typeof author>, point: string, added = 1) {
     if (!who) return;
     const known = this.found.get(who.id) ?? { name: who.name, agent: who.agent, ties: new Set<string>(), count: 0 };
     known.ties.add(point);
-    known.count++;
+    known.count += added;
     this.found.set(who.id, known);
   }
 
@@ -137,7 +141,7 @@ class Agents {
         id: "agent:" + id,
         kind: "agent",
         title: name,
-        note: "Added " + some(count, "entry", "entries"),
+        note: count ? "Added " + some(count, "entry", "entries") : "Nothing added yet",
         ...(agent ? { agent } : {}),
         ties: [...ties],
       }));
@@ -243,10 +247,11 @@ export function memoryMap(cache: string, only?: string[]): MemoryMap {
   const tasks = inside(store.tasks, most.tasks).map((item): Unplaced => {
     const { task: doc } = item;
     const waiting = waits(doc, trusted, now);
-    const id = "task:" + doc.task_id;
+    // Copies of a project share their tasks' ids, so the project belongs to it.
+    const id = `task:${doc.task_id}:${item.root}`;
     if (doc.posted_by.harness) agents.tie(author(doc.posted_by.harness), id);
     const who = doc.assignee === "any" ? undefined : author(doc.assignee);
-    agents.tie(who, id);
+    agents.tie(who, id, 0);
     return {
       id,
       kind: "task",

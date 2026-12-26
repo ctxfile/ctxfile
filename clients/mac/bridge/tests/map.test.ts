@@ -104,6 +104,28 @@ describe("what is on the map", () => {
     expect(ties(map)).toEqual(expect.arrayContaining(["Checkout > Check the totals", "Check the totals > ChatGPT", "Check the totals > Claude"]));
   });
 
+  it("keeps a task that is in two copies of a project apart", () => {
+    const actor = { kind: "agent", harness: "claude-code", door: "post_task", client: null, token: null } as const;
+    for (const root of [shop, site]) save(root, "Checkout", "a");
+    store((open) => open.tasks.post(shop, { thread: "Checkout", title: "Check the totals", instructions: "Look twice", assignee: "any", capabilities: ["read:files"], input_artifacts: [] }, actor));
+    const db = new DatabaseSync(join(cache, "ingest.db"));
+    const columns = db.prepare("SELECT name FROM pragma_table_info('tasks') WHERE name <> 'root'").all().map(({ name }) => String(name)).join(", ");
+    db.prepare(`INSERT INTO tasks (root, ${columns}) SELECT ?, ${columns} FROM tasks`).run(site);
+    db.close();
+    const tasks = memoryMap(cache).points.filter(({ kind }) => kind === "task");
+    expect(new Set(tasks.map(({ id }) => id)).size).toBe(2);
+    expect(tasks.map(({ root }) => root).sort()).toEqual([shop, site].sort());
+  });
+
+  it("counts for an agent only what it added, not what waits for it", () => {
+    const actor = { kind: "agent", harness: "claude-code", door: "post_task", client: null, token: null } as const;
+    store((open) => open.tasks.post(shop, { thread: "Checkout", title: "Check the totals", instructions: "Look twice", assignee: "codex", capabilities: ["read:files"], input_artifacts: [] }, actor));
+    const map = memoryMap(cache);
+    expect(named(map, "ChatGPT").note).toBe("Nothing added yet");
+    expect(named(map, "Claude").note).toBe("Added 1 entry");
+    expect(ties(map)).toContain("Check the totals > ChatGPT");
+  });
+
   it("keeps to the given projects, and to what is shared with all of them", () => {
     save(shop, "Checkout", "a", { key_decisions: ["Pay first"] });
     save(site, "Payroll", "b", { harness: "grok", key_decisions: ["Everyone gets a raise"] });
@@ -187,6 +209,17 @@ describe("what is on the map", () => {
     expect(map.points.map(({ title }) => title)).toEqual(["Every project", "shop", "Public", "Claude"]);
     expect(JSON.stringify(map)).not.toMatch(new RegExp("Salaries|raise|Double|Gone|Grok|Forgotten|" + secret));
     expect(map.hidden).toBe(0);
+  });
+
+  it("leaves out the rules that were stated in a private thread, and nothing else that is remembered", () => {
+    const rule = (thread: string, id: string, text: string) =>
+      store((open) => open.ingest(shop, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude-code" }, session: { session_id: id, thread, summary: "Rules", user_directives: [text] } })));
+    rule("Salaries", "a", "Never mention the raise");
+    rule("Checkout", "b", "Always run the tests");
+    remember(shop, "Prices are in shillings");
+    store((open) => open.setThreadPrivate(shop, open.listThreads(shop).find(({ title }) => title === "Salaries")?.id ?? 0, true));
+    const facts = memoryMap(cache).points.filter(({ kind }) => kind === "fact");
+    expect(facts.map(({ title }) => title).sort()).toEqual(["Always run the tests", "Prices are in shillings"]);
   });
 
   it("leaves out the tasks of a private thread however its name is written", () => {
