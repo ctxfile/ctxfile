@@ -58,7 +58,8 @@ it("excludes global memory when following a project source", async () => {
   expect(result.text).not.toContain("global detail");
 });
 
-it("binds approval to the reviewed branch and creates a draft without any git writes", async () => {
+// GitHub answers with the name the repository really has, whatever way it was cloned.
+it.each(["example/tools", "Example/Tools"])("binds approval to the reviewed branch and creates a draft without any git writes (%s)", async (name) => {
   const commands: string[][] = [];
   let sha = "a".repeat(40);
   let arrived = sha;
@@ -81,7 +82,9 @@ it("binds approval to the reviewed branch and creates a draft without any git wr
         head: "feature",
         base: "main",
       });
-      return "https://github.com/example/tools/pull/2 " + arrived;
+      const answer: Record<string, unknown> = { ".number": 2, ".html_url": `https://github.com/${name}/pull/2`, ".head.sha": arrived };
+      const wanted = args[args.indexOf("--jq") + 1]?.match(/\.[a-z_.]+/g) ?? [];
+      return wanted.map((field) => answer[field]).join(" ");
     }
     if (args.includes("repos/example/tools/pulls/2")) return "closed";
     throw new Error("unexpected call");
