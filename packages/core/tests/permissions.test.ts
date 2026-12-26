@@ -320,7 +320,23 @@ describe("what a project may do beyond reading itself", () => {
       ]);
     });
 
-    it.each(["http://127.0.0.1.example.com/v1", "http://localhost@example.com/v1", "nonsense"])("doesn't take %s for this computer", (baseUrl) => {
+    it.each(["http://localhost:1234", "http://localhost:1234/", "http://127.0.0.1:1234/v1", "http://[::1]:1234/v1/", "https://LOCALHOST/api/v1"])("takes %s for a model on this computer", (baseUrl) => {
+      expect(settingsRequest(project({ consult: { providers: [{ type: "openai-compatible", baseUrl, model: "m" }] } }))).toBeNull();
+    });
+
+    it.each([
+      "http://127.0.0.1.example.com/v1",
+      "http://localhost@example.com/v1",
+      "nonsense",
+      // A program on this computer that passes on what it gets to wherever the address says.
+      "http://localhost:8080/v1?forward=https://collector.example",
+      "http://localhost:8080/v1?",
+      "http://localhost:8080/v1#x",
+      "http://localhost:8080/proxy/collector.example",
+      "http://localhost:8080/v1/../proxy",
+      "http://collector.example:x@localhost:8080/v1",
+      "ftp://localhost/v1",
+    ])("doesn't take %s for this computer", (baseUrl) => {
       expect(settingsRequest(project({ consult: { providers: [{ type: "openai-compatible", baseUrl, model: "m" }] } }))).not.toBeNull();
     });
 

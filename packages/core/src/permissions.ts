@@ -123,9 +123,20 @@ export function providerTarget(spec: ConsultProviderSpec, config: ResolvedConfig
   }
 }
 
-export function isThisComputer(url: string): boolean {
+/** Where programs that run models usually answer. */
+const USUAL_PATHS = ["", "/v1", "/api/v1"];
+
+/**
+ * Whether this is the plain address of a program on this computer. With
+ * anything more in it, that program could be one that passes on what it gets
+ * to a place the address names, so that needs the user's yes too.
+ */
+export function isThisComputer(address: string): boolean {
+  // "?" and "#" with nothing behind them are gone once it is parsed.
+  if (/[?#@]/.test(address)) return false;
   try {
-    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    const { protocol, hostname, pathname } = new URL(address);
+    return ["http:", "https:"].includes(protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(hostname) && USUAL_PATHS.includes(pathname.replace(/\/$/, ""));
   } catch {
     return false;
   }
