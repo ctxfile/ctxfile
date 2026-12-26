@@ -1104,7 +1104,7 @@ func theMacRecognizesItsNameInSpeech() async throws {
     try sound.read(into: buffer)
     let samples = try #require(buffer.int16ChannelData?[0])
     let speech = Data(bytes: samples, count: Int(buffer.frameLength) * 2) + Data(count: 96_000)
-    let listener = NameListener()
+    let listener = NameListener(recognize: LocalSpeech.recognize)
     let (events, feed) = AsyncStream.makeStream(of: NameEvent.self)
     listener.start(NameMatcher(name: "Jarvis"), practicing: false, heard: { feed.yield($0) }, failed: { feed.finish() })
     for start in stride(from: 0, to: speech.count, by: 4_800) { listener.hear(speech.subdata(in: start..<min(start + 4_800, speech.count))) }

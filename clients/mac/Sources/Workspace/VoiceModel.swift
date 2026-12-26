@@ -148,7 +148,7 @@ struct VoiceKeys: Sendable {
     var needsKey: Bool { provider?.needsKey == true && !hasKey }
 
     static var listener: (any NameListening)? {
-        if #available(macOS 26.0, *) { NameListener() } else { nil }
+        if #available(macOS 26.0, *) { NameListener(recognize: LocalSpeech.recognize) } else { nil }
     }
     var canListen: Bool { names != nil }
     var name: String { state?.name ?? VoiceState.unnamed }
