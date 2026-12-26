@@ -12,7 +12,7 @@
     "accentLight": { "hex": "#c4430b", "use": "accent on light theme" },
     "textDark": { "hex": "#fafafa", "use": "primary text on dark theme" },
     "textLight": { "hex": "#111621", "use": "primary text on light theme" },
-    "proGold": { "hex": "#e3b25a", "use": "Waiting, stale" },
+    "amber": { "hex": "#e3b25a", "use": "Waiting, stale" },
     "syncCyanDark": { "hex": "#4ec4e6", "use": "Sync on dark theme" },
     "syncCyanLight": { "hex": "#076887", "use": "Sync on light theme" },
     "warn": { "hex": "#ffb02e", "use": "warning lamp (dark theme)" }

@@ -37,7 +37,7 @@ export default function PlaybooksPage() {
           machine</strong>; a cloud key is your explicit choice.
         </li>
         <li>
-          Candidates land in the playbook library: encrypted at rest (AES-256-GCM, key in your OS keychain),
+          Candidates land in the playbook library: encrypted at rest (AES-256-GCM, key in your OS keychain, or in a file only you can read where there is none),
           provenance on every entry (which model, which sessions), redacted before write like everything
           ctxfile stores.
         </li>

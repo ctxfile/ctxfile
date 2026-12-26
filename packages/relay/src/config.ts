@@ -16,8 +16,8 @@ export interface RelayConfig {
   /** How this hub introduces itself in federation grant documents. */
   orgId: string;
   /** "open": anyone reaching the relay may create a vault (self-host/local).
-      "closed": vault creation disabled (hosted mode gates it on subscription
-      via out-of-band provisioning). */
+      "closed": nobody may. Its operator opens it only while creating their
+      own vaults. */
   registration: "open" | "closed";
   /** Push to http:// targets (self-hosted LANs and tests only; default off). */
   pushAllowHttp: boolean;
@@ -39,6 +39,12 @@ export interface RelayConfigOverrides {
 }
 
 export const DEFAULT_RELAY_PORT = 5959;
+
+/** The address others reach this relay at; grants name it. A relay on Fly knows its own when nothing is set. */
+export function relayPublicUrl({ host, port }: Pick<RelayConfig, "host" | "port">, env: NodeJS.ProcessEnv = process.env): string {
+  const url = env.CTXFILE_RELAY_PUBLIC_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : `http://${host}:${port}`);
+  return url.replace(/\/+$/, "");
+}
 
 export function loadRelayConfig(overrides: RelayConfigOverrides = {}, env: NodeJS.ProcessEnv = process.env): RelayConfig {
   const dataDir = path.resolve(

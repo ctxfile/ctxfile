@@ -30,7 +30,10 @@ export default function Pricing() {
               Chats from Claude Code, Cursor, Codex, OpenCode, Gemini CLI, Aider, OpenClaw and Hermes, once you
               turn them on
             </li>
-            <li>Encrypted memory and playbooks, with the key in your system keychain</li>
+            <li>
+              Encrypted memory and playbooks, with the key in your system keychain, or in a file only you can read
+              where there is none
+            </li>
             <li>The same question to several models at once, and voice notes turned into text on your computer</li>
             <li>The HTTP server with scoped access tokens, and the Sync relay to run yourself</li>
             <li>The Mac preview with switching leads, delegation and reviews</li>

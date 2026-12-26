@@ -2,7 +2,7 @@ import { createPublicKey, randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { approvalKeyId, type SyncBlobMeta, type TaskRecord } from "ctxfile";
-import type { RelayConfig } from "./config.js";
+import { relayPublicUrl, type RelayConfig } from "./config.js";
 import { loadKeyring, type MasterKeyring } from "./keyring.js";
 import {
   createVaultMcpServer,
@@ -70,7 +70,7 @@ export function createRelayContext(config: RelayConfig, publicUrl?: string): Rel
     db,
     keyring,
     org: loadOrCreateOrgIdentity(config.dataDir, config.orgId),
-    publicUrl: publicUrl ?? process.env.CTXFILE_RELAY_PUBLIC_URL ?? `http://${config.host}:${config.port}`,
+    publicUrl: publicUrl ?? relayPublicUrl(config),
     push,
     // Push decisions run after the write and never fail it.
     onBlobStored: (vault, blobId) => {

@@ -124,7 +124,7 @@ export default function Design() {
             <div className="component-specimen">
               <span className="t-label">LED lamps</span>
               <div className="specimen-row">
-                {(["accent", "ok", "warn", "err", "pro", "sync"] as const).map((tone) => (
+                {(["accent", "ok", "warn", "err", "amber", "sync"] as const).map((tone) => (
                   <span key={tone} className="chip">
                     <span className="led" data-tone={tone} /> {tone}
                   </span>

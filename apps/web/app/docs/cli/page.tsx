@@ -340,8 +340,8 @@ ctxfile sessions off [<tool>...]     # stop reading them
             <tr>
               <td>NOTION_TOKEN</td>
               <td>
-                Notion integration token; activates the Notion connector together with{" "}
-                <code>notion.pageIds</code>.
+                Notion integration token. ctxfile reads the pages in <code>notion.pageIds</code> with it once you
+                said yes with <code>ctxfile allow</code>.
               </td>
             </tr>
             <tr>

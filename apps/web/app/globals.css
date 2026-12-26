@@ -1824,7 +1824,7 @@ footer {
   box-shadow: 0 0 8px var(--lamp-accent);
 }
 
-.led[data-tone="pro"] {
+.led[data-tone="amber"] {
   background: var(--lamp-amber);
   box-shadow: 0 0 8px var(--lamp-amber);
 }

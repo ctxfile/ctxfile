@@ -1,6 +1,7 @@
-# Fly.io deployment of the relay at sync.ctxfile.dev; change the app name to
-# run your own. The Dockerfile
-# needs the REPO ROOT as its build context (it COPYs packages/core), so deploy
+# Fly.io deployment of the relay. To run your own, change the app name below.
+# The relay then tells others to reach it at https://<app name>.fly.dev; with a
+# domain of your own, add  --env CTXFILE_RELAY_PUBLIC_URL=https://...  to the
+# deploy. The Dockerfile needs the REPO ROOT as its build context (it COPYs packages/core), so deploy
 # from the repo root with an explicit context and Dockerfile path:
 #   fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile
 # Prereqs: fly app + volume, then
@@ -29,9 +30,8 @@ primary_region = "iad"
   CTXFILE_RELAY_HOST = "0.0.0.0"
   CTXFILE_RELAY_PORT = "5959"
   CTXFILE_RELAY_DATA = "/data"
-  CTXFILE_RELAY_PUBLIC_URL = "https://sync.ctxfile.dev"
   # Belt-and-suspenders: closed by config so a forgotten secret cannot leave
-  # public vault creation open on the hosted relay.
+  # vault creation open to everyone.
   CTXFILE_RELAY_REGISTRATION = "closed"
   CTXFILE_RELAY_REQUIRE_SECRET_KEY = "1"
 

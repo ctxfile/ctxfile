@@ -253,7 +253,7 @@ starting any. Everything ctxfile returns that an agent wrote (digests, task text
               <td>memory</td>
               <td>
                 Store a memory entry. Written AES-256-GCM encrypted under <code>~/.ctxfile/</code>, key in the
-                OS keychain, provenance recorded on every entry.
+                OS keychain (or, where there is none, in a file only you can read), provenance recorded on every entry.
               </td>
             </tr>
             <tr>

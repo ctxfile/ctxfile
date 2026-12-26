@@ -116,12 +116,12 @@ session  { ..., thread_id, continues_from }   // an ingested digest`}</pre>
 
       <h2>Person-to-person takeover</h2>
       <p>
-        A thread will be shareable via a <strong>handoff grant</strong>: a scoped, revocable, read-only token
-        for one thread. The recipient adds the ctxfile connector, redeems the grant, and their agent calls{" "}
-        <code>continue_thread</code> on it. Grants respect redaction profiles, expire by default, and every
-        redemption is audit-logged. Grants ship with the Sync relay (the second beat of this launch); the
-        provenance and token machinery they build on is already in the core you&apos;re reading about. There is no
-        shared context for several users yet.
+        With a Sync relay you can share one thread through a <strong>handoff grant</strong>: a token for that
+        thread alone, read-only unless you allow more, which expires after seven days by default and can be
+        revoked. Run <code>ctxfile-relay grants issue --vault &lt;id&gt; --thread &lt;title&gt;</code> on the
+        relay. The recipient adds the relay&apos;s <code>/mcp</code> address with that token to their AI tool, and
+        their agent calls <code>continue_thread</code>. The relay writes down every use of the grant. See{" "}
+        <Link href="/docs/sync">Sync</Link>. There is no shared context for several users yet.
       </p>
 
       <h2>Seeing what you have</h2>

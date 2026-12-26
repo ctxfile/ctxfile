@@ -26,6 +26,22 @@ describe("the site of a free program", () => {
     ]);
   });
 
+  it("keeps the old tier out of names in the code too", () => {
+    expect(naming(/proGold|["']pro["']/)).toEqual([]);
+  });
+
+  it("promises a keychain only together with what happens where there is none", () => {
+    const claims = text.filter(({ file, content }) => file !== "app/changelog/page.tsx" && file.startsWith("app/") && /keychain/.test(content));
+    expect(claims.length).toBeGreaterThan(3);
+    for (const { file, content } of claims) expect(content, file).toMatch(/only\s+(you|your\s+user)\s+can\s+read/);
+  });
+
+  it("presents what the relay does already as something to use now", () => {
+    const threads = text.find(({ file }) => file === "app/docs/threads/page.tsx");
+    expect(threads?.content).toContain("ctxfile-relay grants issue");
+    expect(threads?.content).not.toMatch(/will be shareable|second beat/);
+  });
+
   it("calls nothing a paid tier", () => {
     expect(naming(/\b(Pro|Sync|Team|Enterprise|paid) tier\b|free core|licensed (tool|feature)|activation code/i)).toEqual(["app/changelog/page.tsx"]);
   });

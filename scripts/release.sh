@@ -106,7 +106,7 @@ else
   fi
 fi
 if confirm "Deploy the relay ($relay_version) to Fly?"; then
-  flyctl deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile -a "$FLY_APP"
+  flyctl deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile -a "$FLY_APP" --env CTXFILE_RELAY_PUBLIC_URL=https://sync.ctxfile.dev
   echo "  Wraps still under the old key file, if any:"
   flyctl ssh console -a "$FLY_APP" -C "node /app/packages/relay/dist/cli.js keyring status"
   if confirm "Move every wrap onto the new key (keyring rewrap)?"; then
