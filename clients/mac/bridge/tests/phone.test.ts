@@ -226,6 +226,28 @@ it("stays muted until this phone lifts it, also after a drop", async () => {
   expect(kit.voice.session.audio).toHaveBeenCalledTimes(1);
 });
 
+it("doesn't pick a conversation up again with another voice service", async () => {
+  const quiet = { ...kit.voice.provider, id: "quiet", label: "Quiet", needsKey: false, typed: true };
+  const other = stationKit({ providers: { quiet, scripted: kit.voice.provider } });
+  other.station.configure({ provider: "quiet", key: "" });
+  await channel.close();
+  channel = await openChannel(other.station, { key, name: "Studio", port: channel.port, host: "127.0.0.1" });
+  const item = phone({ retries: [300] });
+  await joined(item);
+  item.remote.send({ type: "start" });
+  await vi.waitFor(() => expect(kit.voice.opened).toHaveLength(1));
+  kit.voice.events.ready();
+  await vi.waitFor(() => expect(item.remote.talking).toBe(true));
+  item.sockets.at(-1)?.terminate();
+  await vi.waitFor(() => expect(item.state().link).toBe("looking"));
+  other.station.configure({ provider: "scripted", key: "key" });
+  await joined(item);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(kit.voice.opened).toHaveLength(1);
+  expect(item.remote.talking).toBe(false);
+  other.station.close();
+});
+
 it("says so when the code is no longer valid, and tries again when asked", async () => {
   const item = phone({ key: newKey() });
   await vi.waitFor(() => expect(item.state().link).toBe("refused"));

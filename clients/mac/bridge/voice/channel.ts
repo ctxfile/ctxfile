@@ -9,11 +9,11 @@ import { agentIDs, pairingLink, PROTOCOL, workKinds, type ScreenFrame, type Stat
 import type { Station } from "./station.js";
 
 export const commandFrame = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("start") }),
+  z.strictObject({ type: z.literal("start"), provider: z.string().max(40).optional() }),
   z.strictObject({ type: z.literal("stop") }),
   z.strictObject({ type: z.literal("mute"), on: z.boolean() }),
   z.strictObject({ type: z.literal("interrupt") }),
-  z.strictObject({ type: z.literal("text"), text: z.string().max(6000) }),
+  z.strictObject({ type: z.literal("text"), text: z.string().max(6000), provider: z.string().max(40).optional() }),
   z.strictObject({ type: z.literal("cancel"), job: z.string().max(40) }),
   z.strictObject({ type: z.literal("finish"), job: z.string().max(40) }),
   z.strictObject({ type: z.literal("prefer"), kind: z.enum(workKinds), agent: z.enum([...agentIDs, "ask"]).optional() }),
