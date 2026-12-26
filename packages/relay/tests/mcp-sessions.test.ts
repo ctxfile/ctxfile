@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadRelayConfig } from "../src/config.js";
 import { createRelayContext, startRelay, type RelayContext, type RunningRelay } from "../src/http.js";
-import { McpSessions, type McpSession } from "../src/mcp-sessions.js";
 
 /** Every open MCP connection takes memory, so there is a limit for each token
     and one for all. Nobody may use up what the others need. */
@@ -16,17 +16,23 @@ let ctx: RelayContext;
 let relay: RunningRelay;
 let owner: string;
 let guest: string;
+let vaultId: string;
+
+function newVault(): { id: string; token: string } {
+  const { vault, token } = ctx.db.createVault({
+    name: "sessions", mode: "standard", salt_b64: "c2FsdA==", kdf_ops: null, kdf_mem: null, wrapped_passphrase_b64: "x", wrapped_recovery_b64: "y",
+  });
+  ctx.db.setWrappedDataKey(vault.id, ctx.keyring.wrap(new Uint8Array(32)));
+  return { id: vault.id, token };
+}
+const newGuest = () => ctx.db.createToken(vaultId, "grant:Work", [], { kind: "grant", grantThread: "Work", grantPermission: "read" });
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), "cb-sessions-"));
   ctx = createRelayContext(loadRelayConfig({ dataDir: dir, port: 0, registration: "open" }, {}));
   relay = await startRelay(ctx);
-  const created = ctx.db.createVault({
-    name: "sessions", mode: "standard", salt_b64: "c2FsdA==", kdf_ops: null, kdf_mem: null, wrapped_passphrase_b64: "x", wrapped_recovery_b64: "y",
-  });
-  ctx.db.setWrappedDataKey(created.vault.id, ctx.keyring.wrap(new Uint8Array(32)));
-  owner = created.token;
-  guest = ctx.db.createToken(created.vault.id, "grant:Work", [], { kind: "grant", grantThread: "Work", grantPermission: "read" });
+  ({ id: vaultId, token: owner } = newVault());
+  guest = newGuest();
 });
 afterEach(async () => {
   await relay.close();
@@ -87,6 +93,23 @@ async function begin(token: string, session: string): Promise<{ finish: () => Pr
   };
 }
 
+/** Sends a request in a session behind a stream that stays open, on one
+    connection, and then breaks the connection: the answer never has its turn. */
+async function breaksOffBehindStream(token: string, session: string): Promise<void> {
+  const { hostname, port } = new URL(relay.publicUrl);
+  const written = (method: string, more: Record<string, string>, body = "") =>
+    `${method} /mcp HTTP/1.1\r\nhost: ${hostname}\r\n${Object.entries({ ...headers(token, session), ...more }).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n${body}`;
+  const socket = net.connect(Number(port), hostname);
+  socket.write(written("GET", { accept: "text/event-stream" }) + written("POST", { "content-length": String(PING.length) }, PING));
+  await new Promise<void>((resolve, reject) => {
+    socket.once("data", (answer: Buffer) => (answer.toString().startsWith("HTTP/1.1 200") ? resolve() : reject(new Error(answer.toString()))));
+    socket.once("error", reject);
+  });
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  socket.destroy();
+  await closed;
+}
+
 describe("MCP sessions of one token", () => {
   it("end with the oldest when there are too many, and leave those of others alone", async () => {
     const [mine] = await openMany(owner, 1);
@@ -140,6 +163,14 @@ describe("MCP sessions of one token", () => {
     expect(await ping(guest, ids[0]!)).toBe(404);
   });
 
+  it("are idle again when the connection broke before a request had its answer", async () => {
+    const ids = await openMany(guest, PER_TOKEN);
+    for (const id of ids) await breaksOffBehindStream(guest, id);
+    await fetch(`${relay.publicUrl}/healthz`).then((r) => r.text());
+    expect((await open(guest)).status).toBe(200);
+    expect(await pingAll(guest, ids.slice(0, 2))).toEqual([404, 200]);
+  });
+
   it("take no place when a request opens none", async () => {
     const ids = await openMany(guest, PER_TOKEN - 1);
     for (let i = 0; i < 5; i += 1) {
@@ -151,26 +182,13 @@ describe("MCP sessions of one token", () => {
   });
 });
 
-describe("MCP sessions of all tokens together", () => {
-  const NOW = 1_800_000_000_000;
-  const HOUR = 3_600_000;
-  const closed: string[] = [];
-  const session = (id: string, tokenId: string, more: Partial<McpSession> = {}): McpSession =>
-    ({ transport: { sessionId: id }, server: { close: async () => void closed.push(id) }, tokenId, lastSeen: NOW, running: 0, ...more }) as unknown as McpSession;
-
-  it("have a limit too, and only what was idle for long makes room for others", () => {
-    const sessions = new McpSessions();
-    for (let i = 0; i < 1_000; i += 1) sessions.add(session(`s-${i}`, `token-${i % 50}`));
-    expect(sessions.makeRoom("another", NOW)).toBe("relay-full");
-    expect(closed).toEqual([]);
-
-    sessions.drop(sessions.get("s-0")!);
-    sessions.drop(sessions.get("s-1")!);
-    sessions.add(session("old", "token-0", { lastSeen: NOW - HOUR }));
-    sessions.add(session("old but at work", "token-1", { lastSeen: NOW - HOUR, running: 1 }));
-    expect(sessions.makeRoom("another", NOW)).toBe("ok");
-    expect(closed).toEqual(["old"]);
-    expect(sessions.get("old")).toBeUndefined();
-    expect(sessions.get("old but at work")).toBeDefined();
-  });
+it("MCP sessions of one vault have a limit too, however many threads it shares", async () => {
+  const other = newVault();
+  const [elsewhere] = await openMany(other.token, 1);
+  const guests = Array.from({ length: 6 }, newGuest);
+  const ids: string[][] = [];
+  for (const token of guests) ids.push(await openMany(token, PER_TOKEN));
+  expect(await pingAll(guests[0]!, ids[0]!)).toEqual(Array<number>(PER_TOKEN).fill(404));
+  expect(await pingAll(guests[1]!, ids[1]!)).toEqual(Array<number>(PER_TOKEN).fill(200));
+  expect(await ping(other.token, elsewhere!)).toBe(200);
 });

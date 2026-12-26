@@ -193,21 +193,6 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   const overBlobLimit = (tokenId: string, now: number): boolean =>
     !withinWindow(blobWriteTimestamps, tokenId, now, 60_000, BLOB_WRITES_PER_MINUTE, true);
 
-  /** Lets a session answer a request. While it does, the session is not idle. */
-  const answer = async (session: McpSession, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    session.lastSeen = Date.now();
-    if (req.method !== "GET") {
-      session.running += 1;
-      res.once("close", () => {
-        session.running -= 1;
-        session.lastSeen = Date.now();
-        // What came was no request to open a session.
-        if (session.transport.sessionId === undefined) sessions.drop(session);
-      });
-    }
-    await session.transport.handleRequest(req, res);
-  };
-
   const clientAddr = (req: http.IncomingMessage): string => req.socket.remoteAddress ?? "unknown";
 
   // Sweep idle MCP sessions so init-without-close cannot pin memory forever.
@@ -660,16 +645,17 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
           json(res, 401, { error: "session was opened with a different token" });
           return;
         }
-        await answer(entry, req, res);
+        await sessions.answer(entry, req, res);
         return;
       }
       if (method !== "POST") {
         json(res, 400, { error: "missing mcp-session-id; initialize with a POST first" });
         return;
       }
-      const room = sessions.makeRoom(token.id);
-      if (room === "token-busy") {
-        json(res, 429, { error: "too many requests are running with this token; try again when one is done" });
+      const room = sessions.makeRoom({ tokenId: token.id, vaultId: vault.id });
+      if (room === "token-busy" || room === "vault-busy") {
+        const where = room === "token-busy" ? "with this token" : "in this vault";
+        json(res, 429, { error: `too many requests are running ${where}; try again when one is done` });
         return;
       }
       if (room === "relay-full") {
@@ -698,6 +684,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
           onTaskWritten: (task) => ctx.onTaskWritten?.(vault, task),
         }),
         tokenId: token.id,
+        vaultId: vault.id,
         lastSeen: Date.now(),
         running: 0,
       };
@@ -705,7 +692,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
       sessions.add(entry);
       entry.transport.onclose = () => sessions.drop(entry);
       await entry.server.connect(entry.transport);
-      await answer(entry, req, res);
+      await sessions.answer(entry, req, res);
       return;
     }
 
