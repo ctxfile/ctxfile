@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 /**
  * Scripted replay of what `distill_playbook` does: saved sessions go in, one
  * reusable prompt with placeholders comes out, and the result is served to
- * every connected client as a native MCP prompt. The shape mirrors the real
+ * tools on this computer as a native MCP prompt. The shape mirrors the real
  * product (the playbook fixture is the one shipped in the dashboard demo).
  */
 

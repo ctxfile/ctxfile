@@ -74,7 +74,7 @@ export function SessionTools({ access, first = false, onSaved, onServerGone }: S
           </label>
         ))}
       </div>
-      <p className="setup-note">Only chats about this project are read, secrets are removed, and the originals are never changed.</p>
+      <p className="setup-note">Only chats about this project are used, secrets are removed, and the originals are never changed.</p>
       {error !== null && (
         <div className="banner banner-err" role="alert">
           <Icon name="alert" size={15} />

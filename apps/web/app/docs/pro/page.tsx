@@ -40,7 +40,7 @@ ctxfile sessions on codex cursor       # these two, next to those that are on
 ctxfile sessions off --everywhere      # stop, for every project without its own choice`}</code>
       </pre>
       <p>
-        The Sessions page in the dashboard does the same. Only chats about this project are read, secrets are
+        The Sessions page in the dashboard does the same. Only chats about this project are used, secrets are
         removed, and the originals are never changed. <Link href="/docs/connectors#sessions">Connectors</Link>{" "}
         lists what is read for each tool. You can also ask an agent to{" "}
         <Link href="/docs/ingest">save its own summary</Link>.
