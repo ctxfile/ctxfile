@@ -121,6 +121,9 @@ struct VoiceKeys: Sendable {
     /// The provider whose key macOS wouldn't hand over. Not asked for again until the user starts.
     @ObservationIgnored private var refused: String?
     @ObservationIgnored private var use: VoiceUse?
+    /// Count what the hardware and the recognizer were asked to do. They fail later, when it may be about something else by now.
+    @ObservationIgnored private var sounds = 0
+    @ObservationIgnored private var hearings = 0
     @ObservationIgnored private var awake: (options: ProcessInfo.ActivityOptions, token: any NSObjectProtocol)?
 
     init(sound: any VoiceSound = VoiceAudio(), names: (any NameListening)? = VoiceModel.listener, launch: @escaping () throws -> any VoiceConnection = VoiceStation.bundled,
@@ -311,6 +314,7 @@ struct VoiceKeys: Sendable {
         sound.mute(muted)
         if wanted != use {
             use = wanted
+            sounds += 1
             if let wanted { start(wanted) } else { sound.stop() }
         }
         let options: ProcessInfo.ActivityOptions? =
@@ -322,21 +326,21 @@ struct VoiceKeys: Sendable {
     }
 
     private func start(_ wanted: VoiceUse) {
-        let connection = connection, names = names, route = route
+        let connection = connection, names = names, route = route, mine = sounds
         sound.start(wanted) { data in
             route.withLock {
                 if $0.name { names?.hear(data) }
                 if $0.station { connection?.send(VoiceCommand.audio(data)) }
             }
         } failed: { [weak self] in
-            Task { @MainActor in self?.lostSound() }
+            Task { @MainActor in self?.lostSound(mine) }
         }
     }
 
-    private func lostSound() {
+    private func lostSound(_ start: Int) {
+        guard start == sounds else { return }
         problem = "Couldn’t use the microphone or speaker. Check them in System Settings, Sound."
         deaf = true
-        use = nil
         connection?.send(VoiceCommand.stop)
         adjust()
     }
@@ -348,23 +352,31 @@ struct VoiceKeys: Sendable {
     private func listen(for wanted: Listening?) {
         guard let names, wanted != listening else { return }
         listening = wanted
+        hearings += 1
+        let mine = hearings
         guard let wanted else { return names.stop() }
         names.start(wanted.matcher, practicing: wanted.practicing) { [weak self] event in
-            Task { @MainActor in self?.noticed(event) }
+            Task { @MainActor in self?.noticed(event, mine) }
         } failed: { [weak self] in
-            Task { @MainActor in
-                self?.problem = "This Mac can’t listen for a name right now. Try again when it’s online, so macOS can get its speech files."
-                self?.deaf = true
-                self?.adjust()
-            }
+            Task { @MainActor in self?.lostName(mine) }
         }
     }
 
-    private func noticed(_ event: NameEvent) {
+    private func lostName(_ start: Int) {
+        guard start == hearings else { return }
+        problem = "This Mac can’t listen for a name right now. Try again when it’s online, so macOS can get its speech files."
+        deaf = true
+        adjust()
+    }
+
+    private func noticed(_ event: NameEvent, _ start: Int) {
+        // Someone who asked for quiet gets it, however late that comes. A call is about what was remembered back then.
+        if case .rest(let how) = event { return rest(how) }
+        guard start == hearings else { return }
         switch event {
         case .called(let at):
             if listening?.practicing == true { connection?.send(VoiceCommand.called) } else if waiting || state?.announcing == true { answer(at) }
-        case .rest(let how): rest(how)
+        case .rest: break
         case .almost(let said):
             guard listening?.practicing == true, matcher.resembles(said) else { return }
             connection?.send(VoiceCommand.called)

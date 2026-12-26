@@ -33,7 +33,7 @@ final class FakeConnection: VoiceConnection {
 
 final class FakeSound: VoiceSound {
     enum Event: Equatable { case start(VoiceUse), stop, play(Int), flush, mute(Bool) }
-    private struct Memory { var events: [Event] = [], capture: (@Sendable (Data) -> Void)?, failed: (@Sendable () -> Void)? }
+    private struct Memory { var events: [Event] = [], capture: (@Sendable (Data) -> Void)?, failed: [@Sendable () -> Void] = [] }
     private let memory = OSAllocatedUnfairLock(initialState: Memory())
     var levels: VoiceLevels { VoiceLevels(you: 0.5, voice: 0.25) }
     /// Muting repeats with every state, so it is left out unless it is on.
@@ -49,13 +49,14 @@ final class FakeSound: VoiceSound {
         }
     }
     func hear(_ data: Data) { memory.withLock { $0.capture }?(data) }
-    func fail() { memory.withLock { $0.failed }?() }
+    /// "earlier": of a start that something else has replaced since.
+    func fail(earlier: Int = 0) { memory.withLock { $0.failed.dropLast(earlier).last }?() }
     func mute(_ on: Bool) { memory.withLock { $0.events.append(.mute(on)) } }
     func start(_ use: VoiceUse, capture: @escaping @Sendable (Data) -> Void, failed: @escaping @Sendable () -> Void) {
         memory.withLock {
             $0.events.append(.start(use))
             $0.capture = use == .playing ? nil : capture
-            $0.failed = failed
+            $0.failed.append(failed)
         }
     }
     func stop() { memory.withLock { $0.events.append(.stop) } }
@@ -65,19 +66,21 @@ final class FakeSound: VoiceSound {
 
 final class FakeNames: NameListening {
     private struct Memory {
-        var matcher: NameMatcher?, practicing = false, heard: (@Sendable (NameEvent) -> Void)?, failed: (@Sendable () -> Void)?, audio = Data()
+        var matcher: NameMatcher?, practicing = false, heard: (@Sendable (NameEvent) -> Void)?, audio = Data()
+        /// Also of earlier starts, because what they say can come late.
+        var failed: [@Sendable () -> Void] = []
     }
     private let memory = OSAllocatedUnfairLock(initialState: Memory())
     var matcher: NameMatcher? { memory.withLock { $0.matcher } }
     var practicing: Bool { memory.withLock { $0.practicing } }
     func start(_ matcher: NameMatcher, practicing: Bool, heard: @escaping @Sendable (NameEvent) -> Void, failed: @escaping @Sendable () -> Void) {
-        memory.withLock { $0 = Memory(matcher: matcher, practicing: practicing, heard: heard, failed: failed) }
+        memory.withLock { $0 = Memory(matcher: matcher, practicing: practicing, heard: heard, failed: $0.failed + [failed]) }
     }
     func hear(_ data: Data) { memory.withLock { $0.audio.append(data) } }
     func audio(from: Int) -> Data { memory.withLock { Data($0.audio.dropFirst(from)) } }
-    func stop() { memory.withLock { $0 = Memory() } }
+    func stop() { memory.withLock { $0 = Memory(failed: $0.failed) } }
     func say(_ event: NameEvent) { memory.withLock { $0.heard }?(event) }
-    func fail() { memory.withLock { $0.failed }?() }
+    func fail(earlier: Int = 0) { memory.withLock { $0.failed.dropLast(earlier).last }?() }
 }
 
 /// Lets what was handed to the main actor happen.

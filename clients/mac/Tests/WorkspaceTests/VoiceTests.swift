@@ -1042,6 +1042,35 @@ func theSoundHardwareAcceptsOurSetup(listening: Bool) throws {
     #expect(!kit.model.waiting && kit.model.problem != nil)
 }
 
+@Test @MainActor func aLateFailureOfAnEarlierStartChangesNothing() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    await kit.model.begin()
+    kit.model.receive(try state("speaking", floor: "mac"))
+    // They end it while the hardware is still failing to switch to both ways.
+    kit.model.receive(try state())
+    #expect(kit.sound.uses == [.waiting, .talking, .waiting])
+    kit.sound.fail(earlier: 1)
+    await settle()
+    #expect(kit.model.waiting && kit.model.problem == nil && kit.connection.sent.last?.contains("stop") == false)
+    // The same when nothing should be on any more.
+    await kit.model.attend(false)
+    kit.sound.fail()
+    kit.names.fail()
+    await settle()
+    #expect(kit.model.problem == nil)
+
+    await kit.model.attend(true)
+    kit.names.fail(earlier: 1)
+    await settle()
+    #expect(kit.model.waiting && kit.model.problem == nil)
+    // The one that counts still does, and leaves nothing running.
+    kit.sound.fail()
+    await settle()
+    #expect(!kit.model.waiting && kit.model.problem != nil && kit.sound.uses.last == .some(nil))
+}
+
 @Test @MainActor func aSpokenLookReachesTheApp() throws {
     let kit = try Kit()
     var looks: [Look] = []
