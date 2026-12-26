@@ -29,7 +29,7 @@ export interface ConsultProps {
 
 const SUGGESTIONS = [
   "What is the riskiest part of the current diff, and why?",
-  "Summarise what changed since the last snapshot in three bullets.",
+  "Summarise what is not committed yet in three bullets.",
   "Which key file would you refactor first, and how?",
 ];
 
@@ -57,7 +57,7 @@ export function Consult({ capability, settings, providers, onSettingsAllowed, on
         <header className="view-header">
           <div>
             <h1>Consult</h1>
-            <p className="view-sub">One question, several models, your live context attached.</p>
+            <p className="view-sub">One question, several models, each with this project's key files and git state.</p>
           </div>
         </header>
         {capability.status === "needs_ok" && settings !== null ? (
@@ -145,7 +145,9 @@ export function Consult({ capability, settings, providers, onSettingsAllowed, on
       <header className="view-header">
         <div>
           <h1>Consult</h1>
-          <p className="view-sub">One question, several models, your live context attached automatically.</p>
+          <p className="view-sub">
+            One question, several models. Each gets this project&apos;s key files and git state, as they are now. Your chats and memory stay here.
+          </p>
         </div>
         {providers.length > 0 && (
           <div className="header-actions provider-chips">
@@ -164,7 +166,7 @@ export function Consult({ capability, settings, providers, onSettingsAllowed, on
         <textarea
           ref={textareaRef}
           className="composer-input"
-          placeholder="Ask your configured providers about the current project context…"
+          placeholder="Ask your models about this project…"
           aria-label="Consult question"
           rows={3}
           value={question}
@@ -179,7 +181,7 @@ export function Consult({ capability, settings, providers, onSettingsAllowed, on
         <div className="composer-bar">
           <span className="composer-hint">
             <kbd>⌘</kbd>
-            <kbd>↵</kbd> to ask · context from the latest snapshot is attached
+            <kbd>↵</kbd> to ask
           </span>
           <span className="composer-actions">
             {streaming && (
