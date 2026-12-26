@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -177,6 +177,43 @@ describe("what the user allows from the terminal", () => {
       await runCleanup(["--yes"], deps());
       expect(output()).toContain("Nothing left");
       await expect(runCleanup(["--all"], deps())).rejects.toThrow('unknown option "--all"');
+    });
+
+    it("removes only what the add-on wrote from its folder, and names what stays", async () => {
+      seed();
+      const manifest = JSON.stringify({ name: "ctxfile-pro-install" });
+      for (const folder of ["pro", "pro-staging-a1B2c3", "pro-staging-a1B2c3-previous"]) {
+        mkdirSync(inHome(`${folder}/node_modules/@ctxfile/pro/dist`), { recursive: true });
+        for (const name of ["package.json", "package-lock.json"]) writeFileSync(inHome(`${folder}/${name}`), manifest);
+        writeFileSync(inHome(`${folder}/ctxfile-pro.tgz`), "x");
+      }
+      mkdirSync(inHome("pro/voice notes"));
+      const mine = ["pro/voice notes/a.wav", "pro/playbook.md", "pro-staging-notes.md"];
+      for (const name of mine) writeFileSync(inHome(name), "mine");
+      await runCleanup([], deps());
+      expect(output()).toContain(inHome("pro/node_modules"));
+      expect(output()).toContain(inHome("pro/playbook.md"));
+
+      said = [];
+      await runCleanup(["--yes"], deps());
+      for (const name of mine) expect(existsSync(inHome(name))).toBe(true);
+      expect(readdirSync(inHome("pro")).sort()).toEqual(["playbook.md", "voice notes"]);
+      for (const name of ["pro-staging-a1B2c3", "pro-staging-a1B2c3-previous"]) expect(existsSync(inHome(name))).toBe(false);
+      expect(output()).toMatch(/not from ctxfile[^]*voice notes/);
+
+      said = [];
+      await runCleanup(["--yes"], deps());
+      expect(output()).toContain("Nothing left");
+      expect(existsSync(inHome("pro/playbook.md"))).toBe(true);
+    });
+
+    it("leaves a project of the user's that happens to lie there", async () => {
+      mkdirSync(inHome("pro/node_modules/express"), { recursive: true });
+      for (const name of ["package.json", "package-lock.json"]) writeFileSync(inHome(`pro/${name}`), JSON.stringify({ name: "my-tool" }));
+      writeFileSync(inHome("pro/node_modules/express/index.js"), "x");
+      await runCleanup(["--yes"], deps());
+      expect(readdirSync(inHome("pro")).sort()).toEqual(["node_modules", "package-lock.json", "package.json"]);
+      expect(existsSync(inHome("pro/node_modules/express/index.js"))).toBe(true);
     });
   });
 });
