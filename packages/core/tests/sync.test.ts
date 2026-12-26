@@ -410,6 +410,29 @@ describe("titles in any script", () => {
     expect(threads.find(({ title }) => title === "Plan")).toMatchObject({ id: plan.id, lastActiveAt: new Date(5_000).toISOString(), private: false });
   });
 
+  it("stay frozen and private when the other of the two was opened up later", () => {
+    const strict = { title: "Überraschung", private: 1, private_at: 0, frozen: 3_000, unfrozen: 0, at: 9_000 };
+    const twin = { title: "überraschung", private: 0, private_at: 5_000, frozen: 0, unfrozen: 7_000, at: 8_000 };
+    const db = new Database(file());
+    for (const row of [strict, twin])
+      db.prepare(
+        "INSERT INTO threads (root, title, created_at, last_active, private, private_at, tasks_frozen_at, tasks_unfrozen_at) VALUES (@root, @title, 1000, @at, @private, @private_at, @frozen, @unfrozen)"
+      ).run({ root, ...row });
+    db.close();
+    store.close();
+    store = new IngestStore(file());
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+    // What the vault may still say about either of them doesn't change that.
+    const say = (payload: Record<string, unknown>) => ({ naturalId: "", version: 8_500, deleted: false, payload: new TextEncoder().encode(JSON.stringify(payload)) });
+    store.importSyncEntries(root, [
+      say({ kind: "thread", title: "überraschung", status: "active", tags: [], created_at: 1_000, last_active: 8_500, deleted: false, private: false, private_at: 8_500 }),
+      say({ kind: "task_freeze", thread: "überraschung", frozen_at: 0, unfrozen_at: 7_000 }),
+    ]);
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+  });
+
   it("can still be used by a build that knows nothing about this", () => {
     store.ensureThread(root, "Überraschung", 1_000);
     const db = new Database(file());

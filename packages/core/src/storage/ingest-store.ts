@@ -273,7 +273,10 @@ export class IngestStore {
         this.db
           .prepare(
             `UPDATE threads SET (created_at, last_active, deleted, private, private_at, tasks_frozen_at, tasks_unfrozen_at) =
-               (SELECT MIN(created_at), MAX(last_active) + 1, MIN(deleted), MAX(private), MAX(private_at), MAX(tasks_frozen_at), MAX(tasks_unfrozen_at)
+               (SELECT MIN(created_at), MAX(last_active) + 1, MIN(deleted), MAX(private),
+                       MAX(CASE WHEN private_at > 0 THEN private_at WHEN private = 1 THEN last_active ELSE 0 END),
+                       MAX(MAX(tasks_frozen_at), MAX(tasks_frozen_at > tasks_unfrozen_at) * (MAX(tasks_unfrozen_at) + 1)),
+                       MAX(tasks_unfrozen_at)
                 FROM threads WHERE root = ? AND folded(title) = folded(?))
              WHERE id = ?`
           )
