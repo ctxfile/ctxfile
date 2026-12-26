@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "ctxfile",
+    "slug": "ctxfile-phone",
+    "scheme": "ctxfile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#DDE4EE",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "bundleIdentifier": "dev.ctxfile.phone",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "ctxfile connects to your computer over your own network.",
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "dev.ctxfile.phone",
+      "allowBackup": false,
+      "adaptiveIcon": { "foregroundImage": "./assets/icon-front.png", "backgroundImage": "./assets/icon-back.png" }
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-secure-store",
+      "react-native-webgpu",
+      ["expo-splash-screen", { "backgroundColor": "#DDE4EE", "image": "./assets/splash.png", "imageWidth": 160, "dark": { "backgroundColor": "#0A1226", "image": "./assets/splash.png" } }],
+      ["expo-camera", { "cameraPermission": "ctxfile uses the camera to scan the code on your computer.", "recordAudioAndroid": false }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true, "minSdkVersion": 31 } }],
+      [
+        "react-native-audio-api",
+        {
+          "iosMicrophonePermission": "ctxfile sends your voice to your computer while you talk to your agents.",
+          "iosBackgroundMode": true,
+          "androidPermissions": ["android.permission.MODIFY_AUDIO_SETTINGS", "android.permission.RECORD_AUDIO", "android.permission.INTERNET"],
+          "androidForegroundService": false,
+          "androidFSTypes": [],
+          "androidFSStopWithTask": true
+        }
+      ]
+    ]
+  }
+}

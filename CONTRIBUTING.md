@@ -16,6 +16,8 @@ npm run build && npm test
 
 Node ≥ 20 (≥ 22 on Windows) and the `git` binary are required. CI runs on Node 20/22/24 × macOS/Linux/Windows. The repo is npm workspaces: `packages/core` (the `ctxfile` npm package), `packages/relay` (`@ctxfile/relay`), `packages/dashboard` + `packages/ui-kit` (the local UI), `apps/web` (the site).
 
+The Mac and phone apps live in `clients/mac` with their own packages and checks, so you need neither Swift nor a Mac to work on the rest. Their steps are in [clients/mac/README.md](clients/mac/README.md#build-from-source).
+
 Run the full gate before opening a PR. It is the same gate CI runs:
 
 ```bash

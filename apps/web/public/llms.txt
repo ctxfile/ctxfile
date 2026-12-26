@@ -2,7 +2,7 @@
 
 > Switch agents. Keep the thread. ctxfile lets agents share project decisions, tasks and next steps through an Apache-2.0 MCP server. In the Mac preview you can choose a lead, invite assistants and switch leads between turns. The local server makes no network calls by default. Connected agents can send results to model providers. The separate open-source Mac workspace is in local preview. Check the Mac page for release status.
 
-Use manual MCP setup with ctxfile 0.6.0 or later. Use `npx -y ctxfile@latest demo` (0.7.2+) to try a simulated handoff and `ctxfile connect` (0.7.0+) for guided setup. The MCP Registry identifier is `dev.ctxfile/ctxfile`. Pro is a separate paid extension.
+Use manual MCP setup with ctxfile 0.6.0 or later. Use `npx -y ctxfile@latest demo` (0.7.2+) to try a simulated handoff and `ctxfile connect` (0.7.0+) for guided setup. The MCP Registry identifier is `dev.ctxfile/ctxfile`. Every feature is free and open source.
 
 ## Docs
 
@@ -16,15 +16,16 @@ Use manual MCP setup with ctxfile 0.6.0 or later. Use `npx -y ctxfile@latest dem
 - [Agent setup instructions](https://ctxfile.dev/setup.md): step-by-step for an AI agent setting ctxfile up for its user
 - [Web chats](https://ctxfile.dev/docs/webchat) for compatible remote MCP clients and manual exports. Provider chat histories are separate from the Mac workspace.
 - [Local models](https://ctxfile.dev/docs/local-models): Ollama setup, local summaries and consult, a fully local agent with OpenCode, which models support tool calling
-- [Playbooks](https://ctxfile.dev/docs/playbooks): reusable prompts an AI distills from your own sessions (Pro)
-- [Memory import](https://ctxfile.dev/docs/memory): move what ChatGPT, Grok, Claude, or any assistant knows about you into ctxfile (`ingest_memory`), at global or project scope; instructions and identity wait for your approval; free core
+- [Playbooks](https://ctxfile.dev/docs/playbooks): reusable prompts an AI distills from your own sessions
+- [Memory import](https://ctxfile.dev/docs/memory): move what ChatGPT, Grok, Claude, or any assistant knows about you into ctxfile (`ingest_memory`), at global or project scope; instructions and identity wait for your approval
 - [Threads and handoff](https://ctxfile.dev/docs/threads): durable cross-provider work identity, handoff packages, grants
 - [Sync and roaming](https://ctxfile.dev/docs/sync): the encrypted vault, standard vs strict mode, self-hosting the relay
 - [The .ctxfile convention](https://ctxfile.dev/convention): the versioned context artifact for tool authors
 - [Privacy](https://ctxfile.dev/docs/privacy): zero network by default, secret redaction, denied paths
 - [Security overview](https://ctxfile.dev/security): the CISO one-pager
 - [Make it automatic](https://ctxfile.dev/docs/automatic): the Behavior Layer, an installable skill (`ctxfile init`) that teaches an agent when to checkpoint; renders to a portable SKILL.md for Claude Code, OpenCode, OpenClaw, and Hermes, a Cursor rule, and GEMINI.md / AGENTS.md blocks
-- [Pricing](https://ctxfile.dev/pricing): Free (Apache-2.0), Pro $12/mo; hosted Sync and Team on a waitlist (self-hosting the Sync relay is free)
+- [Pricing](https://ctxfile.dev/pricing): free, Apache-2.0, no account or license; the Sync relay is self-hosted
+- [Turn features on](https://ctxfile.dev/docs/pro): what session history, memory, consult, playbooks and voice need before they work
 
 ## Supported clients (MCP server, `npm install -g ctxfile`)
 
@@ -62,9 +63,9 @@ Use a Standard vault with authenticated HTTPS and a client that supports the rel
 
 ## MCP tools exposed
 
-- Free core from 0.6.0 includes `get_context`, `save_session`, `continue_thread`, `list_threads`, `ingest_context` and `ingest_memory`.
+- Core from 0.6.0 includes `get_context`, `save_session`, `continue_thread`, `list_threads`, `ingest_context` and `ingest_memory`.
 - Core 0.7.0 adds `post_task`, `list_tasks` and `update_task`.
-- Pro adds: `remember`, `recall`, `forget`, `consult`, `distill_playbook`, `list_playbooks`, `get_playbook`, `rm_playbook`, `transcribe_voice`
+- Core 0.8.0 adds, over stdio only: `remember`, `recall`, `forget`, `consult`, `distill_playbook`, `list_playbooks`, `get_playbook`, `rm_playbook`, `transcribe_voice`
 
 ## Guides
 

@@ -9,7 +9,7 @@ import { filterScope } from "../src/engine/build.js";
 import type { SnapshotService } from "../src/engine/service.js";
 import type { ContextObject } from "../src/engine/types.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
-import { readTasksSwitch } from "../src/storage/task-store.js";
+import { readTasksSwitch, writeTasksSwitch } from "../src/storage/task-store.js";
 import { postTaskSchema, updateTaskSchema, type TaskActor, type TaskRecord } from "../src/tasks.js";
 import { generateToken } from "../src/ui/security.js";
 import { createUiServer, listenOnAvailablePort, type TaskListResponse } from "../src/ui/server.js";
@@ -61,8 +61,6 @@ async function start(withStore = true): Promise<void> {
   server = createUiServer({
     config,
     service: stubService(config.root),
-    pro: null,
-    proActive: false,
     token,
     ingest: withStore ? store : null,
     now: () => NOW,
@@ -430,6 +428,18 @@ describe("ui task routes: freeze and switch", () => {
     expect(await readJson(await postJson("/api/internal/tasks/switch", { off: false }))).toEqual({ off: false });
     expect(readTasksSwitch(config.cacheDir).off).toBe(false);
     expect((await postJson("/api/internal/tasks/switch", { off: "no" })).status).toBe(400);
+  });
+
+  it("says so when tasks stay off through a stop in a data folder the user hasn't agreed to", async () => {
+    const named = path.join(dir, "named");
+    writeTasksSwitch(named, { off: true });
+    config = { ...config, askedCacheDir: named };
+    await start();
+    const answer = await postJson("/api/internal/tasks/switch", { off: false });
+    expect(answer.status).toBe(409);
+    expect((await readJson<{ error: string }>(answer)).error).toContain("Run 'ctxfile allow'");
+    expect((await readJson<TaskListResponse>(await api("/api/internal/tasks"))).off).toBe(true);
+    expect(readTasksSwitch(named).off).toBe(true);
   });
 });
 

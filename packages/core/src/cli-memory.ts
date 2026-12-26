@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.js";
-import { formatIngestErrors, ingestInputSchema } from "./ingest.js";
+import { formatIngestErrors, ingestInputSchema, type ThreadSummary } from "./ingest.js";
 import {
   describeMemoryImport,
   extractJsonPayload,
@@ -15,6 +15,7 @@ import {
 } from "./memory.js";
 import { IngestStore } from "./storage/ingest-store.js";
 import type { MemoryListScope } from "./storage/memory-store.js";
+import { singleLine } from "./tasks.js";
 
 /**
  * `ctxfile memory ...` and `ctxfile ingest import`: the paste doors for chat
@@ -118,8 +119,15 @@ function formatRecord(r: MemoryRecord): string {
   const flags = [r.status === "pending" ? "[pending]" : null, r.verbatim ? "verbatim" : null, r.origin]
     .filter(Boolean)
     .join(" ");
-  const text = r.text.replace(/\s+/g, " ");
-  return `#${r.id}  ${r.scope.padEnd(7)}  ${r.category.padEnd(11)}  ${flags}  ${r.date ?? "unknown"}  ${text.length > 100 ? `${text.slice(0, 99)}…` : text}  (${r.sources.join(", ")})\n`;
+  const text = singleLine(r.text);
+  return `#${r.id}  ${r.scope.padEnd(7)}  ${r.category.padEnd(11)}  ${flags}  ${r.date ?? "unknown"}  ${text.length > 100 ? `${text.slice(0, 99)}…` : text}  (${singleLine(r.sources.join(", "))})\n`;
+}
+
+type ListedThread = Pick<ThreadSummary, "id" | "title" | "private" | "sessionCount" | "lastActiveAt" | "lastHarness">;
+
+export function formatThread(t: ListedThread): string {
+  const via = t.lastHarness ? `  via ${singleLine(t.lastHarness)}` : "";
+  return `#${t.id}  "${singleLine(t.title)}"${t.private ? "  [private]" : ""}  ${t.sessionCount} session${t.sessionCount === 1 ? "" : "s"}  last active ${t.lastActiveAt}${via}\n`;
 }
 
 function withStore<T>(args: MemoryArgs, fn: (store: IngestStore, root: string) => T): T {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, ServerGoneError } from "../lib/api";
 import { formatDateTime, formatRelative } from "../lib/format";
 import {
@@ -55,18 +55,23 @@ export function summarizeImport(result: MemoryImportSummary): string {
 }
 
 export interface ImportedMemoryProps {
+  /** The entry to open at. */
+  focus?: number;
   onServerGone: () => void;
 }
 
-/** Free (core) imported memory: what assistants exported about the user,
+/** Imported memory: what assistants exported about the user,
     at global and project scope, with the approval queue for instructions. */
-export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
+export function ImportedMemory({ focus, onServerGone }: ImportedMemoryProps) {
   const [data, setData] = useState<ImportedMemoryList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("global");
   const [confirming, setConfirming] = useState<ImportedMemoryRecord | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const { toast } = useToast();
+  /** The entry still to go to. Only once: after that the page is the user's. */
+  const wanted = useRef(focus);
+  const wantedRow = useRef<HTMLLIElement>(null);
 
   const load = useCallback((): void => {
     api
@@ -98,6 +103,17 @@ export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
       ),
     [visible]
   );
+
+  useEffect(() => {
+    const entry = data?.entries.find(({ id }) => id === wanted.current);
+    if (entry === undefined) return;
+    setTab(entry.status === "pending" ? "pending" : entry.scope);
+    // Not there yet when it is on another tab, which is what this waits for.
+    if (wantedRow.current === null) return;
+    wanted.current = undefined;
+    wantedRow.current.focus({ preventScroll: true });
+    wantedRow.current.scrollIntoView({ block: "center" });
+  }, [data, tab]);
 
   const approve = (entry: ImportedMemoryRecord): void => {
     api
@@ -139,7 +155,7 @@ export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
           <h2 id="imported-memory-title" className="section-heading">
             Imported memory
           </h2>
-          <p className="view-sub">What ChatGPT, Claude, Grok and your other assistants know about you, reviewed here. Free.</p>
+          <p className="view-sub">What ChatGPT, Claude, Grok and your other assistants know about you, reviewed here.</p>
         </div>
         <div className="header-actions">
           {pendingCount > 0 && (
@@ -198,7 +214,7 @@ export function ImportedMemory({ onServerGone }: ImportedMemoryProps) {
             </h3>
             <ul className="memory-list">
               {list.map((entry) => (
-                <li key={entry.id} className="memory-row">
+                <li key={entry.id} ref={entry.id === focus ? wantedRow : undefined} className="memory-row" tabIndex={entry.id === focus ? -1 : undefined}>
                   <div className="memory-content">
                     <p>{entry.text}</p>
                   </div>

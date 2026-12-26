@@ -1,11 +1,10 @@
-export type PillStatus = "ok" | "skipped" | "error" | "running" | "locked" | "pending";
+export type PillStatus = "ok" | "skipped" | "error" | "running" | "pending";
 
 const LABELS: Record<PillStatus, string> = {
   ok: "ok",
   skipped: "skipped",
   error: "error",
   running: "running",
-  locked: "pro",
   pending: "pending",
 };
 

@@ -16,7 +16,7 @@ import {
 } from "ctxfile";
 import type { KeyProvider } from "./keyring.js";
 import type { RelayDb, VaultRow } from "./store.js";
-import { readTask, unwrapDataKey } from "./vault-view.js";
+import { isThreadPrivate, readTask, unwrapDataKey } from "./vault-view.js";
 
 /**
  * Push: wake an agent the moment a task is approved for it, instead of
@@ -411,20 +411,22 @@ export class PushService {
       const payload = parseSyncPayload(await decryptBlob(unwrapDataKey(this.keyring, vault), blob.data, blobId));
       if (payload?.kind !== "task") return;
       const task = parseTaskRecord(payload);
-      if (task) this.onTask(vault, task);
+      if (task) await this.onTask(vault, task);
     } catch {
       // Not decryptable or not a task: nothing to push.
     }
   }
 
   /** Enqueues the events this task state calls for (idempotent per event). */
-  onTask(vault: VaultRow, raw: TaskRecord): void {
+  async onTask(vault: VaultRow, raw: TaskRecord): Promise<void> {
     if (vault.mode !== "standard") return;
     const now = this.now();
     const task = normalizeTask(raw, now);
     const keys = this.db.approverKeyIds(vault.id);
     const targets = this.listTargets(vault.id).filter((t) => t.disabled === 0);
     if (targets.length === 0) return;
+    // An event names the thread and the task; a private thread's never leave.
+    if (await isThreadPrivate(this.db, this.keyring, vault, task.thread)) return;
     const enqueue = (targetId: string, id: string, type: PushEventType): void => {
       this.db.db
         .prepare(
@@ -530,6 +532,10 @@ export class PushService {
     }
     if (row.event_type === "task.effect_decided" && (!task || task.state !== "claimed")) {
       finish("skipped", "task no longer claimed");
+      return false;
+    }
+    if (task && (await isThreadPrivate(this.db, this.keyring, vault, task.thread))) {
+      finish("skipped", "the thread is private now");
       return false;
     }
     if (target.kind === "claude-code-routine" && this.recentFires(target.id, now) >= ROUTINE_FIRES_PER_HOUR) {

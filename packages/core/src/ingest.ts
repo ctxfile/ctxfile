@@ -8,7 +8,7 @@ import { truncateToTokens } from "./engine/tokens.js";
  * of ctxfile reverse-engineering a harness's storage, the client surface's
  * own agent formats its session per this published schema and calls
  * `ingest_context` (bulk/agent door) or `save_session` (conversational door).
- * The prompt is the adapter. Parsers stay the invisible default (Pro); ingest
+ * The prompt is the adapter. Parsers are automatic once the user turns them on; ingest
  * is the universal floor for every harness, including ones not written yet.
  *
  * Schema v2 adds threads (durable identities that outlive any one provider's
@@ -28,7 +28,7 @@ export const INGEST_SCHEMA_VERSION = "2";
     thread/handoff fields, so nothing published ever breaks. */
 const ACCEPTED_SCHEMA_VERSIONS = ["1", "2"] as const;
 
-/** Dev harnesses with automatic (Pro) parsers, plus hosted chat surfaces
+/** Dev harnesses with automatic parsers, plus hosted chat surfaces
     that reach ctxfile over HTTP. Any other client surface is "custom:<name>". */
 const KNOWN_HARNESSES = [
   "claude-code",
@@ -304,7 +304,8 @@ export interface ThreadSummary {
   title: string;
   status: string;
   tags: string[];
-  /** Private threads are excluded from behavior-layer auto-capture (§4.1). */
+  /** Private threads stay on this computer: no automatic saves (§4.1), no
+      vault, no HTTP client, no snapshot. Here they are found by name only. */
   private: boolean;
   createdAt: string;
   lastActiveAt: string;
@@ -323,7 +324,16 @@ const MATCH_THRESHOLD = 0.45;
 const AMBIGUITY_MARGIN = 0.15;
 
 function normalizeTitle(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
+const WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
+/** Whether the query names it, from the start of a word: "campaigns" names
+    "campaign", but "quiz" doesn't name "ui". */
+function names(query: string, title: string): boolean {
+  if (!title) return false;
+  return WITHOUT_SPACES.test(title) ? query.includes(title) : ` ${query}`.includes(` ${title}`);
 }
 
 /** Deterministic fuzzy score in [0, 1]: exact 1, containment 0.85, tag hit
@@ -334,12 +344,12 @@ export function scoreThreadMatch(query: string, thread: Pick<ThreadSummary, "tit
   const title = normalizeTitle(thread.title);
   if (q === title) return 1;
   let score = 0;
-  if (title.includes(q) || q.includes(title)) score = 0.85;
+  if (title.includes(q) || names(q, title)) score = 0.85;
   for (const tag of thread.tags) {
     const t = normalizeTitle(tag);
     if (!t) continue;
     if (t === q) score = Math.max(score, 0.8);
-    else if (t.includes(q) || q.includes(t)) score = Math.max(score, 0.6);
+    else if (t.includes(q) || names(q, t)) score = Math.max(score, 0.6);
   }
   const queryTokens = new Set(q.split(" "));
   const titleTokens = new Set(title.split(" "));
@@ -354,19 +364,22 @@ export function scoreThreadMatch(query: string, thread: Pick<ThreadSummary, "tit
 
 /** The "you know what I mean" rules: named thread fuzzy-matches; no name
     defaults to the most recently active (and the caller says so); a genuine
-    tie returns the shortlist to ask with. */
+    tie returns the shortlist to ask with. A private thread is found by its own
+    name only, never by a guess. */
 export function resolveThread(query: string | undefined, threads: ThreadSummary[]): ThreadResolution {
-  if (threads.length === 0) return { kind: "none" };
   if (!query?.trim()) {
-    const byRecency = [...threads].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
-    return { kind: "resolved", thread: byRecency[0] as ThreadSummary, assumed: true };
+    const [latest] = threads.filter((thread) => !thread.private).sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+    return latest ? { kind: "resolved", thread: latest, assumed: true } : { kind: "none" };
   }
+  const exact = threads.find(({ title }) => title.toLowerCase() === query.trim().toLowerCase());
+  if (exact) return { kind: "resolved", thread: exact, assumed: false };
   const scored = threads
     .map((thread) => ({ thread, score: scoreThreadMatch(query, thread) }))
+    .filter(({ thread, score }) => !thread.private || score === 1)
     .sort((a, b) => b.score - a.score || b.thread.lastActiveAt.localeCompare(a.thread.lastActiveAt));
-  const top = scored[0] as { thread: ThreadSummary; score: number };
-  if (top.score < MATCH_THRESHOLD) return { kind: "none" };
-  if (top.score === 1) return { kind: "resolved", thread: top.thread, assumed: false };
+  const [top] = scored;
+  if (!top || top.score < MATCH_THRESHOLD) return { kind: "none" };
+  if (top.score === 1 && scored[1]?.score !== 1) return { kind: "resolved", thread: top.thread, assumed: false };
   const contenders = scored.filter((s) => s.score >= MATCH_THRESHOLD && top.score - s.score < AMBIGUITY_MARGIN);
   if (contenders.length > 1) {
     return { kind: "ambiguous", candidates: contenders.slice(0, 4).map((s) => s.thread) };

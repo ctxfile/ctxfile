@@ -4,13 +4,18 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createNotionConnector, type FetchLike } from "../src/connectors/notion.js";
+import { allowSettings, settingsRequest } from "../src/permissions.js";
 import { TokenBudget } from "../src/engine/tokens.js";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "cb-notion-"));
 writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["page1"] } }));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const configWithToken = () => loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+const configWithToken = () => {
+  const config = loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+  allowSettings(config, settingsRequest(config)!.hash);
+  return config;
+};
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -162,6 +167,18 @@ describe("createNotionConnector", () => {
     expect(result.notionPages![0]!.content).toContain("[REDACTED:");
   });
 
+  it("leaves no piece of a secret where a long page is cut", async () => {
+    for (const before of [9_560, 9_570, 9_580]) {
+      const text = `${"a ".repeat(before / 2)}ghp_abcdefghijklmnopqrstuvwxyz0123456789 ${"b ".repeat(20_000)}`;
+      const fetchImpl: FetchLike = async (url) =>
+        String(url).includes("/pages/")
+          ? jsonResponse(pageBody)
+          : jsonResponse({ results: [{ id: "b1", type: "paragraph", has_children: false, paragraph: { rich_text: richText(text) } }], has_more: false, next_cursor: null });
+      const { notionPages } = await createNotionConnector({ fetchImpl, minIntervalMs: 0 }).snapshot({ config: configWithToken(), budget: new TokenBudget(50_000) });
+      expect(notionPages![0]!.content).not.toMatch(/ghp_[a-z]/);
+    }
+  });
+
   it("redacts secrets in page titles", async () => {
     const secretTitlePage = {
       ...pageBody,
@@ -182,7 +199,7 @@ describe("createNotionConnector", () => {
   it("isolates a failing page without losing the others", async () => {
     const twoPageConfig = () => {
       writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ notion: { pageIds: ["bad", "page1"] } }));
-      return loadConfig({ root: dir, env: { NOTION_TOKEN: "ntn_testtoken" } });
+      return configWithToken();
     };
     const fetchImpl: FetchLike = async (url) => {
       const u = String(url);

@@ -1,0 +1,44 @@
+{
+  "keyByte": 7,
+  "memory.db": {
+    "table": "memories",
+    "schema": [
+      "CREATE TABLE memories (\n        id TEXT PRIMARY KEY,\n        agent_id TEXT NOT NULL,\n        kind TEXT NOT NULL,\n        blob TEXT NOT NULL,\n        provenance TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )",
+      "CREATE INDEX idx_memories_agent ON memories (agent_id, created_at DESC)"
+    ],
+    "rows": [
+      {
+        "id": "678d7dcc-edf4-4c9a-b592-2a82789acd83",
+        "agent_id": "claude",
+        "kind": "decision",
+        "blob": "{\"iv\":\"M/pIfEeNWbo1FKIE\",\"tag\":\"mrmkUjfjbC7EJ52bC0ybvg==\",\"ciphertext\":\"SmTtleYHehZEqV5GHjJGy47p+zAur/YHvWUvDNyDVZILdPY=\"}",
+        "provenance": "mcp:remember-tool",
+        "created_at": "2026-12-25T20:43:37.360Z"
+      },
+      {
+        "id": "c8180871-c842-4d9f-8063-82765217f86d",
+        "agent_id": "codex",
+        "kind": "preference",
+        "blob": "{\"iv\":\"Dm+1KyM2/yqOQ7EE\",\"tag\":\"C8/h/xDoOy0kn9Ntbygimg==\",\"ciphertext\":\"T4X0Fi3oyz7SWkCr0X+9+i3YKAx1su926FA=\"}",
+        "provenance": "mcp:remember-tool",
+        "created_at": "2026-12-25T20:43:37.361Z"
+      }
+    ]
+  },
+  "playbooks.db": {
+    "table": "playbooks",
+    "schema": [
+      "CREATE TABLE playbooks (\n        id TEXT PRIMARY KEY,\n        title TEXT NOT NULL,\n        blob TEXT NOT NULL,\n        provenance TEXT NOT NULL,\n        created_at TEXT NOT NULL\n      )",
+      "CREATE INDEX idx_playbooks_created ON playbooks (created_at DESC)"
+    ],
+    "rows": [
+      {
+        "id": "250ede5d-ce8b-4362-adf8-6ddb6b777bd0",
+        "title": "Ship a release",
+        "blob": "{\"iv\":\"vWBZSnqQkQhTnxV6\",\"tag\":\"LzigRcFWdHTTk8zBp9yrNQ==\",\"ciphertext\":\"ZP50cZUiIyQw4QD4tRP8YfuBPdrPvZhlhjjgnd/gdRNrynBbXNvqMhmlYObpdpazINgNS4Un2n+vgpw=\"}",
+        "provenance": "distilled by ollama/qwen3:4b from 2 session(s)",
+        "created_at": "2026-12-25T20:43:37.363Z"
+      }
+    ]
+  }
+}

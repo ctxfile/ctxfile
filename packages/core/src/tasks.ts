@@ -80,6 +80,11 @@ export const TASK_AGENT_ACTIONS = [
 ] as const;
 export type TaskAgentAction = (typeof TASK_AGENT_ACTIONS)[number];
 
+/** What an agent can't do any more once the user froze the thread. Giving a task back or ending it stays possible. */
+export function isStoppedByFreeze(action: TaskAgentAction): boolean {
+  return action === "claim" || action === "renew" || action === "request_approval";
+}
+
 export type ProposalMode = "ask" | "require_approval";
 
 export const DEFAULT_TASK_TTL_DAYS = 7;
@@ -87,6 +92,7 @@ export const MAX_TASK_TTL_DAYS = 30;
 export const TASK_LEASE_MS = 30 * 60_000;
 export const MAX_OPEN_TASKS_PER_THREAD = 10;
 export const MAX_OPEN_TASKS_PER_PROJECT = 50;
+export const FROZEN_REASON = "thread frozen by the user";
 const HISTORY_CAP = 20;
 const DAY_MS = 86_400_000;
 
@@ -378,6 +384,19 @@ export function isOpenState(state: TaskState): boolean {
   return OPEN_TASK_STATES.includes(state);
 }
 
+/** One yes allows an effect once, to the agent that asked. After a new claim
+    nobody knows whether it was done, so an earlier yes counts no more. */
+function isForThisClaim(task: TaskRecord, decision: EffectDecision): boolean {
+  return task.lease !== null && decision.at >= task.lease.claimed_at;
+}
+
+/** When the user allowed exactly the effect that is waiting now, for an
+    earlier claim: it may already have been done. Null when they never did. */
+export function approvedBefore(task: TaskRecord): number | null {
+  const same = task.effect_decisions.filter((d) => d.decision === "approved" && d.effect_hash === task.pending_effect?.effect_hash);
+  return same.length > 0 ? Math.max(...same.map(({ at }) => at)) : null;
+}
+
 /** Capabilities the assignee may use without asking again: granted ones for
     an approved task, read-only ones for a human-posted task. Side effects are
     never in this list; they always need a per-effect yes. */
@@ -475,6 +494,12 @@ export function normalizeTask(task: TaskRecord, now: number): TaskRecord {
   return task;
 }
 
+/** Ends an open task because the user froze its thread. As of the freeze, so
+    that every device that learns of it ends the task in the same way. */
+export function endFrozenTask(task: TaskRecord, frozenAt: number): TaskRecord {
+  return bump(task, frozenAt, "cancel", "system:freeze", { state: "canceled", lease: null, pending_effect: null, reason: FROZEN_REASON });
+}
+
 export interface AgentContext {
   now: number;
   harness: string;
@@ -527,9 +552,11 @@ export function applyAgentAction(task: TaskRecord, input: UpdateTaskInput, ctx: 
       if (current.state === "proposed" && ctx.proposals === "require_approval") {
         return fail("forbidden", `task ${current.task_id} is an unapproved proposal and this project requires the user to approve proposals first (dashboard or 'ctxfile tasks approve'). Tell the user.`);
       }
+      // Later than every decision so far, also if the user's device has a clock that is ahead.
+      const claimedAt = Math.max(now, ...current.effect_decisions.map(({ at }) => at + 1));
       const next = bump(current, now, "claim", actor, {
         state: "claimed",
-        lease: { harness: ctx.harness, session_id: ctx.sessionId, claimed_at: now, expires_at: now + leaseMs },
+        lease: { harness: ctx.harness, session_id: ctx.sessionId, claimed_at: claimedAt, expires_at: now + leaseMs },
       });
       return {
         ok: true,
@@ -574,8 +601,8 @@ export function applyAgentAction(task: TaskRecord, input: UpdateTaskInput, ctx: 
         return fail("forbidden", `task ${current.task_id} did not request ${capability}; the poster must post a new task that includes it`);
       }
       const hash = effectHash(current.task_id, input.effect);
-      const decided = current.effect_decisions.find((d) => d.effect_hash === hash);
-      if (decided) {
+      const decided = [...current.effect_decisions].reverse().find((d) => d.effect_hash === hash);
+      if (decided && (decided.decision === "denied" || isForThisClaim(current, decided))) {
         return {
           ok: true,
           task: current,
@@ -593,7 +620,9 @@ export function applyAgentAction(task: TaskRecord, input: UpdateTaskInput, ctx: 
           // Awaiting a human can take a while; the lease covers the wait.
           lease: { ...(current.lease as TaskLease), expires_at: Math.max((current.lease as TaskLease).expires_at, now + leaseMs) },
         }),
-        note: "Waiting for the user to approve this exact effect in the ctxfile dashboard or CLI. Do not perform it until list_tasks shows it approved.",
+        note:
+          "Waiting for the user to approve this exact effect in the ctxfile dashboard or CLI. Do not perform it until list_tasks shows it approved." +
+          (decided ? " The user approved exactly this once before, for an earlier claim, so it may already have been done. Tell the user, and check first if you can." : ""),
       };
     }
     case "complete": {
@@ -738,7 +767,9 @@ export function applyHumanAction(task: TaskRecord, action: HumanAction, ctx: Hum
         return fail("conflict", `the effect task ${current.task_id} is waiting on changed since you looked at it; review it again`);
       }
       const decisionKind = action.kind === "approve_effect" ? "approved" : "denied";
-      const base = { effect_hash: effect.effect_hash, decision: decisionKind as "approved" | "denied", at: now };
+      // Never before the claim it is for, also if this device has a clock that is behind.
+      const at = Math.max(now, current.lease?.claimed_at ?? now);
+      const base = { effect_hash: effect.effect_hash, decision: decisionKind as "approved" | "denied", at };
       const decision: EffectDecision = {
         ...base,
         capability: effect.capability,
@@ -786,6 +817,31 @@ export function sanitizeTaskText(text: string): string {
   return text
     .replace(/[\u2028\u2029\u0085]/g, "\n")
     .replace(INVISIBLE_CHARACTERS, "");
+}
+
+/** Four of them that some writing needs, one at a time: they join letters of
+    scripts other than Latin, and build or choose emoji. */
+const JOINERS = /[\u200C\u200D\uFE0E\uFE0F]/u;
+const NEEDED_JOINERS = new RegExp(
+  [
+    /(?<=(?![\p{Script=Latin}\uFE0E\uFE0F])[\p{L}\p{M}])[\u200C\u200D](?![\u200C\u200D\uFE0E\uFE0F])/u,
+    /(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/u,
+    /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F](?![\uFE0E\uFE0F])/u,
+    /(?<=[0-9#*])\uFE0F(?=\u20E3)/u,
+  ]
+    .map(({ source }) => source)
+    .join("|"),
+  "gu"
+);
+
+/** Like sanitizeTaskText, for text that is kept as its author wrote it: words
+    and emoji stay whole, and nothing in it is hidden from a person. */
+export function visibleText(text: string): string {
+  const plain = text
+    .replace(/[\u2028\u2029\u0085]/g, "\n")
+    .replace(INVISIBLE_CHARACTERS, (character) => (JOINERS.test(character) ? character : ""));
+  const needed = new Set(Array.from(plain.matchAll(NEEDED_JOINERS), ({ index }) => index));
+  return plain.replace(new RegExp(JOINERS, "gu"), (character, index: number) => (needed.has(index) ? character : ""));
 }
 
 /** One line of agent-written text: sanitized, every run of whitespace
@@ -857,7 +913,11 @@ export function renderTaskForAgent(task: TaskRecord, now: number): string {
     lines.push(`Awaiting the user's decision on: ${task.pending_effect.capability} · ${singleLine(task.pending_effect.summary)}`);
   }
   for (const d of task.effect_decisions.slice(-5)) {
-    lines.push(`Effect ${d.decision} by the user ${iso(d.at)}: ${d.capability} · ${singleLine(d.summary)}`);
+    const isUsed = d.decision === "approved" && isOpenState(task.state) && !isForThisClaim(task, d);
+    lines.push(
+      `Effect ${d.decision} by the user ${iso(d.at)}: ${d.capability} · ${singleLine(d.summary)}` +
+        (isUsed ? " (for an earlier claim: it may already have been done, so ask again before doing it)" : "")
+    );
   }
   if (task.input_artifacts.length > 0) {
     lines.push("Input artifacts (data):", ...task.input_artifacts.map((a) => `- ${singleLine(a.ref)}: ${singleLine(a.role)}`));
@@ -945,7 +1005,9 @@ export function parseTaskRecord(value: unknown): TaskRecord | null {
   const updatedAt = num(v.updated_at);
   const createdAt = num(v.created_at);
   const expiresAt = num(v.expires_at);
-  if (!taskId || !thread || !title || instructions === null || !assignee || !state || !origin) return null;
+  // An id is shown and logged as it is, so it can hold nothing but an id.
+  if (!taskId || !/^[\w-]+$/.test(taskId)) return null;
+  if (!thread || !title || instructions === null || !assignee || !state || !origin) return null;
   if (updatedAt === null || createdAt === null || expiresAt === null) return null;
   if (!Array.isArray(v.capabilities) || !v.capabilities.every(isCapability)) return null;
   const postedBy = isRecord(v.posted_by) ? v.posted_by : {};

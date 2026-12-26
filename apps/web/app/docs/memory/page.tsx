@@ -255,9 +255,8 @@ ctxfile memory export [--format md|json] [--scope global|project|all]`}</pre>
       <h2>What this is not</h2>
       <ul>
         <li>
-          Not Pro&apos;s encrypted memory (<code>remember</code> / <code>recall</code>). Imported memory is a free
-          core feature with its own store; see <Link href="/docs/pro">Pro</Link> for the encrypted, recall-driven
-          kind.
+          Not the encrypted memory your agents write with <code>remember</code> and <code>recall</code>. Imported
+          memory has its own store. See <Link href="/docs/pro#encrypted-memory">Encrypted memory</Link>.
         </li>
         <li>Not a scraper: ctxfile never reads another product&apos;s storage. The assistant exports what it knows.</li>
       </ul>

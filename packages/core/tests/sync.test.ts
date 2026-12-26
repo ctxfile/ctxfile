@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ingestInputSchema, type IngestInput } from "../src/ingest.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SyncClient, type RelayStore, type SyncBlobMeta } from "../src/sync/client.js";
@@ -266,12 +267,183 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
 
   it("a thread's private flag syncs across devices (M2)", async () => {
     storeA.ingest(rootA, input("priv-1", "Sensitive HR matter.", "claude", "HR review"), 20_000, "save_session");
+    // Only a thread the other computer already has is worth a mark there.
+    await clientA.sync();
+    await clientB.pull();
     const threadId = storeA.listThreads(rootA).find((t) => t.title === "HR review")?.id as number;
     expect(storeA.setThreadPrivate(rootA, threadId, true)).toBe(true);
     await clientA.sync();
     await clientB.pull();
     const remote = storeB.listThreads(rootB).find((t) => t.title === "HR review");
     expect(remote?.private).toBe(true);
+  });
+
+  describe("the private mark, apart from what else happens in the thread", () => {
+    const thread = (store: IngestStore, root: string, title: string) => store.listThreads(root).find((t) => t.title === title);
+    const mark = (store: IngestStore, root: string, title: string, isPrivate: boolean, now: number) =>
+      expect(store.setThreadPrivate(root, thread(store, root, title)?.id as number, isPrivate, now)).toBe(true);
+    async function shared(title: string) {
+      storeA.ingest(rootA, input(`${title}-1`, "Started.", "claude", title), 30_000, "save_session");
+      await clientA.sync();
+      await clientB.sync();
+    }
+
+    it("outlives newer activity on a device that doesn't know about it yet", async () => {
+      await shared("Offer");
+      mark(storeA, rootA, "Offer", true, 31_000);
+      storeB.ingest(rootB, input("Offer-2", "Went on.", "claude", "Offer"), 32_000, "save_session");
+      await clientA.sync();
+      await clientB.sync();
+      expect(thread(storeB, rootB, "Offer")).toMatchObject({ private: true, lastActiveAt: new Date(32_000).toISOString() });
+      await clientA.sync();
+      // What B added to the thread, which is private now, stays on B.
+      expect(thread(storeA, rootA, "Offer")).toMatchObject({ private: true, sessionCount: 1 });
+      expect(thread(storeB, rootB, "Offer")).toMatchObject({ private: true, sessionCount: 2 });
+      expect(await clientB.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+      expect(await clientA.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+    });
+
+    it("comes back to the relay when an older build has overwritten it there", async () => {
+      await shared("Budget");
+      mark(storeA, rootA, "Budget", true, 31_000);
+      await clientA.sync();
+      const entry = storeA.exportSyncEntries(rootA).find(({ naturalId }) => naturalId === "thread:budget");
+      const payload = JSON.parse(new TextDecoder().decode(entry?.payload)) as Record<string, unknown>;
+      delete payload.private_at;
+      const stale = { ...payload, private: false, last_active: 33_000 };
+      expect(storeA.importSyncEntries(rootA, [{ naturalId: "", version: 33_000, deleted: false, payload: new TextEncoder().encode(JSON.stringify(stale)) }])).toBe(1);
+      expect(thread(storeA, rootA, "Budget")?.private).toBe(true);
+      // Newer than what the older build wrote, so it goes out again.
+      expect(storeA.exportSyncEntries(rootA).find(({ naturalId }) => naturalId === "thread:budget")?.version).toBeGreaterThan(33_000);
+    });
+
+    it("goes away again everywhere once the thread is no longer private", async () => {
+      await shared("Launch");
+      mark(storeA, rootA, "Launch", true, 31_000);
+      await clientA.sync();
+      await clientB.sync();
+      mark(storeB, rootB, "Launch", false, 32_000);
+      storeA.ingest(rootA, input("Launch-2", "Went on.", "claude", "Launch"), 33_000, "save_session");
+      await clientB.sync();
+      await clientA.sync();
+      await clientB.sync();
+      expect([thread(storeA, rootA, "Launch")?.private, thread(storeB, rootB, "Launch")?.private]).toEqual([false, false]);
+    });
+
+    it("keeps a mark made before marks had their own time", () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cb-mark-"));
+      const file = path.join(dir, "ingest.db");
+      const first = new IngestStore(file);
+      first.ingest("/p", input("old", "Before.", "claude", "Old"), 1_000, "save_session");
+      first.setThreadPrivate("/p", thread(first, "/p", "Old")?.id as number, true, 2_000);
+      first.close();
+      const db = new Database(file);
+      db.exec("ALTER TABLE threads DROP COLUMN private_at");
+      db.close();
+      const store = new IngestStore(file);
+      try {
+        const payload = { kind: "thread", title: "Old", status: "active", tags: [], created_at: 1_000, last_active: 9_000, deleted: false, private: false, private_at: 0 };
+        store.importSyncEntries("/p", [{ naturalId: "", version: 9_000, deleted: false, payload: new TextEncoder().encode(JSON.stringify(payload)) }]);
+        expect(thread(store, "/p", "Old")?.private).toBe(true);
+      } finally {
+        store.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+});
+
+describe("titles in any script", () => {
+  let dir: string;
+  let store: IngestStore;
+  const root = "/p";
+  const file = () => path.join(dir, "ingest.db");
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "cb-titles-"));
+    store = new IngestStore(file());
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("are one thread when only the case of a letter differs, whatever the letter", () => {
+    const { id } = store.ensureThread(root, "Überraschung", 1_000);
+    expect(store.ingest(root, input("a", "More.", "claude", "überraschung"), 2_000, "save_session").threadId).toBe(id);
+    store.setThreadPrivate(root, id, true, 3_000);
+    expect(["Überraschung", "ÜBERRASCHUNG", "überraschung"].map((title) => store.threadIsPrivate(root, title))).toEqual([true, true, true]);
+    expect(store.listThreads(root)).toHaveLength(1);
+    expect(store.tasks.freezeThread(root, "ÜBERRASCHUNG", true, { now: 4_000, via: "cli" })).toBe(0);
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+  });
+
+  it("stay private when an older build has already made two threads of them", () => {
+    store.setThreadPrivate(root, store.ensureThread(root, "Überraschung", 1_000).id, true, 2_000);
+    const db = new Database(file());
+    db.prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)").run(root, "überraschung", 5_000, 5_000);
+    db.close();
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+    // Both have the same place in the vault, and the last one is what is kept there.
+    const last = store.exportSyncEntries(root).filter(({ naturalId }) => naturalId === "thread:überraschung").at(-1);
+    expect(JSON.parse(new TextDecoder().decode(last?.payload))).toMatchObject({ private: true });
+    expect(store.ensureThread(root, "überraschung", 6_000).title).toBe("Überraschung");
+  });
+
+  it("become one thread again when the store opens, as strict as the stricter of the two", () => {
+    const day = { now: 3_000, via: "cli" } as const;
+    store.ingest(root, input("a", "Bought a cake.", "claude", "Überraschung"), 1_000, "save_session");
+    store.setThreadPrivate(root, store.listThreads(root)[0]?.id as number, true, 2_000);
+    // What an older build leaves behind: a twin of its own, frozen, with an entry in it.
+    store.ingest(root, input("b", "Hid the cake.", "claude", "twin"), 4_000, "save_session");
+    store.tasks.freezeThread(root, "twin", true, day);
+    const plan = store.ensureThread(root, "Plan", 5_000);
+    const db = new Database(file());
+    db.exec("UPDATE threads SET title = 'überraschung' WHERE title = 'twin'");
+    db.close();
+    store.close();
+    store = new IngestStore(file());
+
+    const threads = store.listThreads(root);
+    expect(threads.map(({ title }) => title).sort()).toEqual(["Plan", "Überraschung"]);
+    const merged = threads.find(({ title }) => title === "Überraschung");
+    expect(merged).toMatchObject({ private: true, sessionCount: 2, createdAt: new Date(1_000).toISOString() });
+    expect(store.threadSessions(root, merged?.id as number).map(({ sessionId }) => sessionId)).toEqual(["a", "b"]);
+    expect(store.tasks.isFrozen(root, "ÜBERRASCHUNG")).toBe(true);
+    expect(JSON.stringify(store.mapRows(6_000, (task) => task))).not.toMatch(/cake|berraschung/);
+    // Newer than either was, so it replaces both in the vault.
+    expect(store.exportSyncEntries(root).filter(({ naturalId }) => naturalId === "thread:überraschung").map(({ version }) => version)).toEqual([4_001]);
+    expect(threads.find(({ title }) => title === "Plan")).toMatchObject({ id: plan.id, lastActiveAt: new Date(5_000).toISOString(), private: false });
+  });
+
+  it("stay frozen and private when the other of the two was opened up later", () => {
+    const strict = { title: "Überraschung", private: 1, private_at: 0, frozen: 3_000, unfrozen: 0, at: 9_000 };
+    const twin = { title: "überraschung", private: 0, private_at: 5_000, frozen: 0, unfrozen: 7_000, at: 8_000 };
+    const db = new Database(file());
+    for (const row of [strict, twin])
+      db.prepare(
+        "INSERT INTO threads (root, title, created_at, last_active, private, private_at, tasks_frozen_at, tasks_unfrozen_at) VALUES (@root, @title, 1000, @at, @private, @private_at, @frozen, @unfrozen)"
+      ).run({ root, ...row });
+    db.close();
+    store.close();
+    store = new IngestStore(file());
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+    // What the vault may still say about either of them doesn't change that.
+    const say = (payload: Record<string, unknown>) => ({ naturalId: "", version: 8_500, deleted: false, payload: new TextEncoder().encode(JSON.stringify(payload)) });
+    store.importSyncEntries(root, [
+      say({ kind: "thread", title: "überraschung", status: "active", tags: [], created_at: 1_000, last_active: 8_500, deleted: false, private: false, private_at: 8_500 }),
+      say({ kind: "task_freeze", thread: "überraschung", frozen_at: 0, unfrozen_at: 7_000 }),
+    ]);
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+  });
+
+  it("can still be used by a build that knows nothing about this", () => {
+    store.ensureThread(root, "Überraschung", 1_000);
+    const db = new Database(file());
+    db.prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)").run(root, "Plan", 2_000, 2_000);
+    expect(db.prepare("SELECT title FROM threads WHERE root = ? AND lower(title) = lower(?)").get(root, "PLAN")).toEqual({ title: "Plan" });
+    db.close();
   });
 });
 

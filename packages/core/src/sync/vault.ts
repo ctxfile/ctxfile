@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SyncClient } from "./client.js";
@@ -15,6 +15,7 @@ import {
   type KdfParams,
 } from "./crypto.js";
 import { HttpRelayStore } from "./http-relay.js";
+import { refusalOf } from "./refusal.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 
 /**
@@ -43,10 +44,15 @@ export interface VaultMeta {
   mode: "standard" | "strict";
   salt_b64: string;
   kdf: { ops_limit: number; mem_limit: number };
-  wrapped_passphrase_b64: string;
-  /** Present on device-token reads; used by 'ctxfile vault recover'. */
+  /** The wraps are for full device tokens only; a relay leaves them out for others. */
+  wrapped_passphrase_b64?: string;
+  /** Used by 'ctxfile vault recover'. */
   wrapped_recovery_b64?: string;
 }
+
+const LIMITED_TOKEN =
+  "this token was made for limited use, and only a token with full access can open the vault; " +
+  "the relay's operator makes one with 'ctxfile-relay tokens create' without --scopes";
 
 /** Minimum vault passphrase length. Raised past a throwaway value because the
     KDF salt and parameters are stored as vault metadata: a weak passphrase is
@@ -76,8 +82,82 @@ export function loadVaultConfig(configPath = DEFAULT_VAULT_CONFIG_PATH): VaultCo
 
 export function saveVaultConfig(config: VaultConfig, configPath = DEFAULT_VAULT_CONFIG_PATH): void {
   mkdirSync(path.dirname(configPath), { recursive: true });
-  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-  chmodSync(configPath, 0o600);
+  // The token opens the vault: nobody else may read it, not even before the
+  // file is in place. A link stays, and what it points to is replaced.
+  writePrivately(existsSync(configPath) ? realpathSync(configPath) : configPath, config);
+}
+
+function writePrivately(target: string, content: object): void {
+  const draft = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(draft, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(draft, target);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+}
+
+/** What is kept of a vault that is not finished: the word by which the relay
+    knows that the next run is the same one, so that a broken connection does not
+    cost the invite. It holds no key, token or invite. */
+interface PendingVault {
+  requestId: string;
+  relayUrl: string;
+  /** The run that is at work, if one is. */
+  pid?: number;
+  since?: number;
+}
+
+/** After this long a run is over, whatever program has its number by then. */
+const LONGEST_RUN_MS = 10 * 60_000;
+
+function readPending(file: string): PendingVault | null {
+  try {
+    const kept = JSON.parse(readFileSync(file, "utf8")) as Partial<PendingVault> | null;
+    const { requestId, relayUrl, pid, since } = kept ?? {};
+    return typeof requestId === "string" && typeof relayUrl === "string" ? { requestId, relayUrl, pid, since } : null;
+  } catch {
+    return null; // Missing or damaged: this run is the first.
+  }
+}
+
+function isAtWork({ pid, since }: PendingVault): boolean {
+  if (typeof pid !== "number" || typeof since !== "number" || Math.abs(Date.now() - since) > LONGEST_RUN_MS) return false;
+  try {
+    process.kill(pid, 0); // Signal 0 only asks whether it is there.
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Does the work of one run, under the same word as the run before when that one did not get to its end. */
+async function asOneRequest<T>(configPath: string, relayUrl: string, work: (requestId: string) => Promise<T>): Promise<T> {
+  const file = `${configPath}.pending`;
+  const before = readPending(file);
+  if (before && isAtWork(before)) throw new Error("another 'ctxfile vault create' is running; wait until it is done");
+  const requestId = before?.relayUrl === relayUrl ? before.requestId : randomBytes(24).toString("hex");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writePrivately(file, { requestId, relayUrl, pid: process.pid, since: Date.now() } satisfies PendingVault);
+  let done = false;
+  try {
+    const result = await work(requestId);
+    done = true;
+    return result;
+  } finally {
+    if (done) rmSync(file, { force: true });
+    else writePrivately(file, { requestId, relayUrl } satisfies PendingVault);
+  }
+}
+
+/** Waits for the relay. That the connection failed is said in words a person can act on. */
+async function reach<T>(relayUrl: string, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`the relay at ${relayUrl} could not be reached, or the connection broke; check the address and run the same command again`, { cause: error });
+  }
 }
 
 async function relayRequest(
@@ -88,11 +168,8 @@ async function relayRequest(
 ): Promise<Response> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (init.token) headers.authorization = `Bearer ${init.token}`;
-  const response = await fetchImpl(`${relayUrl.replace(/\/+$/, "")}${route}`, { ...init, headers });
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay ${route} failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  const response = await reach(relayUrl, fetchImpl(`${relayUrl.replace(/\/+$/, "")}${route}`, { ...init, headers }));
+  if (!response.ok) throw await refusalOf(response, route);
   return response;
 }
 
@@ -102,12 +179,21 @@ export interface CreateVaultOptions {
   mode: "standard" | "strict";
   passphrase: string;
   kdf?: KdfParams;
+  /** The operator's one-time code, for a relay that is not open to everyone. */
+  invite?: string;
   configPath?: string;
   fetchImpl?: typeof fetch;
 }
 
+/** Creates a vault. With an invite, a run that broke off is finished by the
+    next one: the relay then puts a new vault in place of the one nobody used. */
 export async function createVault(options: CreateVaultOptions): Promise<{ config: VaultConfig; recoveryCode: string }> {
   assertPassphraseStrength(options.passphrase);
+  if (!options.invite) return requestVault(options);
+  return asOneRequest(options.configPath ?? DEFAULT_VAULT_CONFIG_PATH, options.relayUrl, (requestId) => requestVault(options, requestId));
+}
+
+async function requestVault(options: CreateVaultOptions, requestId?: string): Promise<{ config: VaultConfig; recoveryCode: string }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const salt = await generateSalt();
   // Buffer is a Uint8Array; copy into a plain one for libsodium friendliness.
@@ -120,6 +206,7 @@ export async function createVault(options: CreateVaultOptions): Promise<{ config
 
   const createResponse = await relayRequest(fetchImpl, options.relayUrl, "/v1/vaults", {
     method: "POST",
+    token: options.invite,
     body: JSON.stringify({
       name: options.name,
       mode: options.mode,
@@ -127,9 +214,10 @@ export async function createVault(options: CreateVaultOptions): Promise<{ config
       kdf: options.kdf ? { ops_limit: options.kdf.opsLimit, mem_limit: options.kdf.memLimit } : undefined,
       wrapped_passphrase_b64: await toBase64(wrappedPassphrase),
       wrapped_recovery_b64: await toBase64(wrappedRecovery),
+      request_id: requestId,
     }),
   });
-  const created = (await createResponse.json()) as { vault_id: string; token: string };
+  const created = await reach(options.relayUrl, createResponse.json() as Promise<{ vault_id: string; token: string }>);
 
   if (options.mode === "standard") {
     // The one moment the data key transits (over TLS in production): the
@@ -196,9 +284,7 @@ export async function recoverVault(options: RecoverVaultOptions): Promise<{ conf
   assertPassphraseStrength(options.newPassphrase);
   const fetchImpl = options.fetchImpl ?? fetch;
   const meta = await fetchVaultMeta(fetchImpl, options.relayUrl, options.token);
-  if (!meta.wrapped_recovery_b64) {
-    throw new Error("relay did not return a recovery wrap for this token (a device token is required to recover)");
-  }
+  if (!meta.wrapped_recovery_b64) throw new Error(LIMITED_TOKEN);
   const salt = await fromBase64(meta.salt_b64);
   const kdf: KdfParams | undefined = meta.kdf ? { opsLimit: meta.kdf.ops_limit, memLimit: meta.kdf.mem_limit } : undefined;
   const recoveryWrap = await fromBase64(meta.wrapped_recovery_b64);
@@ -243,10 +329,11 @@ export async function recoverVault(options: RecoverVaultOptions): Promise<{ conf
 
 export async function fetchVaultMeta(fetchImpl: typeof fetch, relayUrl: string, token: string): Promise<VaultMeta> {
   const response = await relayRequest(fetchImpl, relayUrl, "/v1/vaults/me", { token });
-  return (await response.json()) as VaultMeta;
+  return reach(relayUrl, response.json() as Promise<VaultMeta>);
 }
 
 async function unlockWithMeta(meta: VaultMeta, passphrase: string): Promise<Uint8Array> {
+  if (!meta.wrapped_passphrase_b64) throw new Error(LIMITED_TOKEN);
   const salt = await fromBase64(meta.salt_b64);
   const wrapped = await fromBase64(meta.wrapped_passphrase_b64);
   const kdf: KdfParams | undefined = meta.kdf ? { opsLimit: meta.kdf.ops_limit, memLimit: meta.kdf.mem_limit } : undefined;
@@ -277,10 +364,7 @@ export async function enrollApprovalKey(
     body: JSON.stringify({ key_id: key.keyId, public_key_b64: key.publicKey }),
   });
   if (response.status === 404) return false;
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay /v1/vaults/approver-keys failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/approver-keys");
   return true;
 }
 
@@ -292,7 +376,7 @@ export async function fetchApproverKeyIds(config: VaultConfig, fetchImpl: typeof
     headers: { authorization: `Bearer ${config.token}` },
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`relay /v1/vaults/approver-keys failed: ${response.status}`);
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/approver-keys");
   const body = (await response.json()) as { keys?: { key_id?: unknown }[] };
   return (body.keys ?? []).map((k) => k.key_id).filter((id): id is string => typeof id === "string");
 }
@@ -307,10 +391,7 @@ export async function deleteVault(config: VaultConfig, fetchImpl: typeof fetch =
     headers: { authorization: `Bearer ${config.token}`, "x-ctxfile-confirm-delete": config.vaultId },
   });
   if (response.status === 404 || response.status === 405) return false;
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(`relay /v1/vaults/me DELETE failed: ${response.status} ${body.slice(0, 200)}`);
-  }
+  if (!response.ok) throw await refusalOf(response, "/v1/vaults/me");
   return true;
 }
 

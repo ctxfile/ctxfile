@@ -50,8 +50,8 @@ describe("the relay (M3-M5 + federation), end to end", () => {
       mkdtempSync(path.join(os.tmpdir(), "cb-relay-b-")),
       mkdtempSync(path.join(os.tmpdir(), "cb-relay-local-")),
     ];
-    const ctxA = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, orgId: "org-alpha" }, {}));
-    const ctxB = createRelayContext(loadRelayConfig({ dataDir: dirs[1], port: 0, orgId: "org-beta" }, {}));
+    const ctxA = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, registration: "open", orgId: "org-alpha" }, {}));
+    const ctxB = createRelayContext(loadRelayConfig({ dataDir: dirs[1], port: 0, registration: "open", orgId: "org-beta" }, {}));
     hubA = { ctx: ctxA, running: await startRelay(ctxA) };
     hubB = { ctx: ctxB, running: await startRelay(ctxB) };
     storeA = new IngestStore(path.join(dirs[2] as string, "ingest.db"));
@@ -256,6 +256,19 @@ describe("the relay (M3-M5 + federation), end to end", () => {
     expect(resumed.isError ?? false).toBe(false);
     expect(text(resumed)).toContain("social copy");
     await partnerAgent.close();
+
+    // While the thread is private at the desk, the grant opens nothing.
+    const sync = await openVaultSync(vaultA, PASSPHRASE, storeA, rootA);
+    const mark = async (isPrivate: boolean) => {
+      await sync.sync();
+      storeA.setThreadPrivate(rootA, storeA.listThreads(rootA).find((t) => t.title === "Q3 campaign")?.id ?? 0, isPrivate);
+      await sync.sync();
+    };
+    await mark(true);
+    await expect(
+      redeemFederatedGrant({ db: hubB.ctx.db, keyring: hubB.ctx.keyring, org: hubB.ctx.org, grantB64: grant_b64, targetVaultId: vaultB.config.vaultId })
+    ).rejects.toThrow(/private now/);
+    await mark(false);
 
     // The audit trail is the deliverable: issuance + redemption on A, import on B.
     const auditA = hubA.ctx.db.auditRows(vaultA.vaultId).map((r) => r.action);
@@ -619,6 +632,12 @@ describe("the relay (M3-M5 + federation), end to end", () => {
       arguments: { summary: "Planned the launch.", thread: "Q3 campaign", user_directives: ["Always cc legal on launch copy"] },
     });
     expect(text(saved)).toContain("1 user directive staged");
+    // People approve these by reading them, so nothing they can't see is kept, and it doesn't make the same memory a new one.
+    const hidden = await chat.callTool({
+      name: "ingest_memory",
+      arguments: { scope: "global", entries: [{ category: "career", text: "Runs\u{e0041}\u{e0042}\u001b ctx\u200dfile" }] },
+    });
+    expect(hidden.structuredContent).toMatchObject({ created: 0, merged: 1 });
     // Validation errors come back field-by-field.
     const bad = await chat.callTool({ name: "ingest_memory", arguments: { scope: "project", entries: [{ category: "identity", text: "x" }] } });
     expect(bad.isError).toBe(true);

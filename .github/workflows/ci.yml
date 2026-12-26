@@ -44,3 +44,55 @@ jobs:
           echo "--- stderr ---"; cat smoke.err
           echo "--- stdout ---"; head -1 smoke.out
           grep -q '"name":"ctxfile"' smoke.out
+
+  # The Mac app and the engine it runs, against the core in this repository.
+  # Kept out of the matrix above: working on the core needs neither Swift nor a Mac.
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      CTXFILE_CORE_DIR: ${{ github.workspace }}/packages/core
+    defaults:
+      run:
+        working-directory: clients/mac
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            clients/mac/package-lock.json
+      - name: build the core
+        working-directory: .
+        run: npm ci && npm run build
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # Ends with the packaged app talking to stand-in clients in a throwaway home.
+      - name: build and check the app
+        run: npm run build
+
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/mac/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: clients/mac/mobile/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      # The pictures are drawn for real. This machine has no graphics card, so Mesa draws them in software.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+      - run: npm test
+        env:
+          CTXFILE_TEST_GPU: llvmpipe

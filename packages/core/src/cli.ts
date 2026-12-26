@@ -1,29 +1,19 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readActivationCode } from "./activation-code.js";
 import { loadConfig, type ResolvedConfig } from "./config.js";
-import {
-  buildExportEnvelope,
-  EXPORT_PROFILES,
-  renderExportMarkdown,
-  type ExportProfile,
-} from "./export.js";
+import { EXPORT_PROFILES, type ExportProfile } from "./export.js";
 import { installHook, uninstallHook } from "./hooks.js";
-import { loadProModule } from "./plugin.js";
 import { IngestStore } from "./storage/ingest-store.js";
 import {
   BEHAVIOR_HARNESSES,
-  clearBehaviorState,
   detectHarnesses,
   installBehavior,
-  readBehaviorState,
   renderBehavior,
   uninstallBehavior,
-  writeBehaviorState,
   type BehaviorHarness,
 } from "./behavior.js";
 import { createRuntime } from "./runtime.js";
@@ -42,12 +32,15 @@ import {
   recoverVault,
 } from "./sync/vault.js";
 import { sendPingIfDue } from "./telemetry.js";
-import { storeLicenseKey } from "./license-store.js";
-import { installedProVersion, installPro, readActivatedCredential } from "./pro-install.js";
 import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelative } from "./vault-detect.js";
-import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
+import { ACCESS_USAGE, explainRetiredCommand, runAllow, runCleanup, runSessions } from "./cli-access.js";
+import { allowVault, serveAsks, settingsAllowed } from "./permissions.js";
+import { UserError } from "./user-error.js";
+import { formatThread, MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
+import { forgetConsent, pauseCapture, remainingPause, resumeCapture, setConsent } from "./switches.js";
+import { runExport } from "./cli-export.js";
 import { CONNECT_USAGE, runConnect } from "./cli-connect.js";
 import { generateToken } from "./ui/security.js";
 import { createUiServer, DEFAULT_UI_PORT, listenOnAvailablePort } from "./ui/server.js";
@@ -70,8 +63,9 @@ Usage: ctxfile [options]
        ctxfile tasks [list|show|post|approve|reject|cancel|approve-effect|deny-effect|freeze|off|on|status] [options]
        ctxfile vault create|join|recover|status|delete [options]
        ctxfile sync [options]
-       ctxfile activate [<key>] [--no-install]
-       ctxfile pro install|status
+       ctxfile sessions [on|off] [<tool>...] [--everywhere]
+       ctxfile allow
+       ctxfile cleanup [--yes]
 
 Options:
   --root <dir>      Project root to snapshot (default: current directory)
@@ -79,16 +73,9 @@ Options:
   --version         Print version and exit
   --help            Print this help and exit
 
-serve options (Pro; the HTTP door: same tools over Streamable HTTP):
+serve options (the HTTP door: same tools over Streamable HTTP):
   --port <n>        Port to listen on (default: 4949, or serve.port in .ctxfile.json)
   --host <h>        Bind address (default: 127.0.0.1; non-loopback requires serve.tokens)
-
-activate / pro (the paid add-on, https://ctxfile.dev/pricing):
-  activate          Ask for the activation code from your Pro email (hidden, or piped
-                    in), store it, then download and install Pro (--no-install only
-                    stores it). A <key> argument works too, but stays in shell history
-  pro install       Download and install the latest Pro again (update or repair)
-  pro status        Show the installed Pro version and whether it is active
 
 ui options:
   --port <n>        Local dashboard port (default: 4747; next 10 tried if busy)
@@ -109,6 +96,7 @@ ingest (agent-reported sessions via ingest_context / save_session):
 
 ${MEMORY_USAGE}
 ${TASKS_USAGE}
+${ACCESS_USAGE}
 connect (register ctxfile in your MCP clients):
 ${CONNECT_USAGE.replace(/^/gm, "  ")}
 
@@ -132,6 +120,7 @@ threads:
 vault (the encrypted Sync vault on a relay; passphrase via CTXFILE_VAULT_PASSPHRASE):
   create            --relay <url> --name <n> [--mode standard|strict]
                     Creates the vault, prints the ONE-TIME recovery code
+                    (the relay operator's invite via CTXFILE_VAULT_INVITE)
   join              --relay <url> --token <t>  Adds this device to a vault
   recover           Reset a lost passphrase using the recovery code (device
                     token required; recovery code via CTXFILE_VAULT_RECOVERY_CODE,
@@ -250,54 +239,15 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-async function activate(argv: string[]): Promise<void> {
-  const key =
-    argv.find((arg) => !arg.startsWith("--")) ??
-    (await readActivationCode({ input: process.stdin, output: process.stderr }));
-  const { filePath, detail } = storeLicenseKey(key);
-  console.error(`license stored at ${filePath} (${detail}); signature is verified when the server starts`);
-  if (argv.includes("--no-install") || readActivatedCredential() === null) return;
-  try {
-    await downloadPro();
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`your code is saved, but Pro is not installed yet: ${reason}. Try again with: ctxfile pro install`);
-  }
-}
-
-async function downloadPro(): Promise<void> {
-  const credential = readActivatedCredential();
-  if (credential === null) {
-    throw new Error("no subscription is activated on this machine; run 'ctxfile activate' and paste the code from your Pro email first");
-  }
-  console.error("ctxfile: downloading Pro...");
-  const { version, dir } = await installPro(credential);
-  console.error(`ctxfile: Pro ${version} installed in ${dir}. Restart your AI tools to start using it.`);
-}
-
-async function runPro(argv: string[]): Promise<void> {
-  if (argv[0] === "install") return downloadPro();
-  if (argv[0] !== "status") throw new Error('pro requires "install" or "status" (see --help)');
-  const pro = await loadProModule();
-  if (pro === null) {
-    console.error("ctxfile: Pro is not installed (see https://ctxfile.dev/docs/pro)");
-    return;
-  }
-  const version = installedProVersion();
-  console.error(`ctxfile: Pro ${version ?? "(linked package)"} is installed; ${pro.licenseStatus() ?? "active"}`);
-}
-
 async function runUi(args: CliArgs): Promise<void> {
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
+  const runtime = createRuntime(config);
   const token = generateToken();
   const staticDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "ui-dist");
   const server = createUiServer({
     config,
     service: runtime.service,
-    pro: runtime.pro,
-    proActive: runtime.proActive,
+    stores: runtime.stores,
     token,
     staticDir: existsSync(staticDir) ? staticDir : undefined,
     memory: runtime.ingest?.memory ?? null,
@@ -332,19 +282,8 @@ function openBrowser(url: string): void {
     can reach this project's context. Loopback-only unless tokens exist. */
 async function runServe(args: CliArgs): Promise<void> {
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
-  // The transport lives in the open core (auditable); the convenience of
-  // running it is Pro, per the pricing ladder. Everything stays free on stdio.
-  if (!runtime.proActive) {
-    if (runtime.pro === null && readActivatedCredential() !== null) {
-      throw new Error("ctxfile serve needs Pro, which is activated but not installed here. Run: ctxfile pro install");
-    }
-    throw new Error(
-      "ctxfile serve requires an active Pro license ('ctxfile activate <key>', https://ctxfile.dev/pricing). " +
-        "Every tool, threads, memory and tasks included, stays free over stdio."
-    );
-  }
+  // The chats of other tools stay on this computer, whatever the user allowed here.
+  const runtime = createRuntime(config, { sessions: false });
   const tokens: ResolvedServeToken[] = [];
   for (const spec of config.serve.tokens) {
     const value = process.env[spec.tokenEnv]?.trim();
@@ -356,6 +295,10 @@ async function runServe(args: CliArgs): Promise<void> {
   }
   if (config.serve.tokens.length > 0 && tokens.length === 0) {
     throw new Error("serve.tokens is configured but no token env vars are set; refusing to start unauthenticated");
+  }
+  // A project you cloned could open itself to the network, or take a value anyone can guess for a token.
+  if (serveAsks(config).length > 0 && !settingsAllowed(config)) {
+    throw new UserError("this project's settings decide who may connect, and that needs your OK. Run 'ctxfile allow' in this project first");
   }
   const host = args.host ?? config.serve.host;
   const port = args.port ?? config.serve.port;
@@ -403,12 +346,26 @@ async function maybeOfferVault(config: ResolvedConfig, configPath: string, nonIn
     console.error(
       `ctxfile: vault connected in .ctxfile.json${excludes.length > 0 ? ` (excluded by default: ${excludes.join(", ")})` : ""}. Tune include/exclude there any time.`
     );
+    if (!allowVault(config, loadConfig({ root: config.root, configPath }), { path: vaultPath, exclude: excludes })) {
+      console.error("ctxfile: this project's settings ask for more than that. Run 'ctxfile allow' to look at it and to turn the vault on.");
+    }
   } else if (result === "exists") {
     console.error("ctxfile: .ctxfile.json already has a vaults entry; left untouched.");
   } else {
     console.error(
       `ctxfile: .ctxfile.json could not be parsed; add manually:\n  "vaults": [{ "path": "${tildeRelative(vaultPath)}" }]`
     );
+  }
+}
+
+/** Says why one tool's files can't be written, so the others still get theirs. */
+function unlessRefused<T>(work: () => T): T | null {
+  try {
+    return work();
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error;
+    console.error(`ctxfile: ${error.message}`);
+    return null;
   }
 }
 
@@ -421,12 +378,12 @@ async function runInit(argv: string[]): Promise<void> {
     // Every file-writing harness, whether or not its directory still exists.
     let removed = 0;
     for (const harness of ["claude-code", "cursor", "opencode", "gemini", "agents-md"] as const) {
-      const result = uninstallBehavior(harness, config.root);
-      if (result.action === "absent") continue;
+      const result = unlessRefused(() => uninstallBehavior(harness, config.root));
+      if (result === null || result.action === "absent") continue;
       removed += 1;
       console.error(`ctxfile: ${harness} behaviors ${result.action}: ${result.target}`);
     }
-    const hadState = clearBehaviorState(config.cacheDir);
+    const hadState = forgetConsent(config);
     if (removed === 0 && !hadState) {
       console.error("ctxfile: nothing to uninstall (no behavior files or consent found for this project).");
       return;
@@ -484,11 +441,7 @@ async function runInit(argv: string[]): Promise<void> {
     throw new Error("non-interactive shell: pass --yes (enable auto-capture) or --no-auto");
   }
 
-  writeBehaviorState(config.cacheDir, {
-    autoCapture: consent,
-    paused: false,
-    consentAt: new Date().toISOString(),
-  });
+  setConsent(config, consent, new Date().toISOString());
   if (!consent) {
     console.error("ctxfile: auto-capture stays OFF (recorded). Agents save only when you ask.");
     console.error("  Change your mind any time: ctxfile init --yes");
@@ -500,30 +453,30 @@ async function runInit(argv: string[]): Promise<void> {
     console.error("ctxfile: auto-capture enabled; no harness directories detected in this project.");
   }
   for (const { harness, reason } of detected) {
-    const result = installBehavior(harness, config.root);
-    if (result.action === "printed") {
+    const result = unlessRefused(() => installBehavior(harness, config.root));
+    if (result === null) {
+      console.error(`ctxfile: nothing was written for ${harness}. To add it by hand: ctxfile init --print ${harness}`);
+    } else if (result.action === "printed") {
       console.error(`ctxfile: ${harness} detected (${reason}); paste block via: ctxfile init --print ${harness}`);
     } else {
       console.error(`ctxfile: ${harness} behaviors ${result.action}: ${result.target} (${reason})`);
     }
   }
   console.error("ctxfile: for any other harness: ctxfile init --print generic");
-  console.error("ctxfile: auto-capture ON. Every save is announced; 'ctxfile pause' stops it; 'ctxfile ingest list' reviews it.");
+  console.error(
+    `ctxfile: ${remainingPause(config) ?? "auto-capture ON. Every save is announced; 'ctxfile pause' stops it; 'ctxfile ingest list' reviews it."}`
+  );
 }
 
 function runPauseResume(paused: boolean, argv: string[]): void {
   const args = parseArgs(argv);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const state = readBehaviorState(config.cacheDir);
-  writeBehaviorState(config.cacheDir, {
-    ...state,
-    paused,
-    pausedAt: paused ? new Date().toISOString() : undefined,
-  });
+  if (paused) pauseCapture(config, new Date().toISOString());
+  else resumeCapture(config);
   console.error(
     paused
       ? "ctxfile: auto-capture paused everywhere ('ctxfile resume' to re-enable; manual saves still work)"
-      : "ctxfile: auto-capture resumed"
+      : `ctxfile: ${remainingPause(config) ?? "auto-capture resumed"}`
   );
 }
 
@@ -554,8 +507,7 @@ async function requireRecoveryCode(): Promise<string> {
 
 /** The Sync vault client: create/join a vault on a relay, then `ctxfile sync`
     moves this project's sessions and threads through it, encrypted before
-    upload. Free to use against a self-hosted relay; the hosted vault at
-    sync.ctxfile.dev is the paid Sync tier, enforced server-side. */
+    upload. */
 async function runVault(argv: string[]): Promise<void> {
   const sub = argv[0];
   const args = parseArgs(argv.slice(1));
@@ -567,6 +519,7 @@ async function runVault(argv: string[]): Promise<void> {
       name: args.name,
       mode: args.mode ?? "standard",
       passphrase,
+      invite: process.env.CTXFILE_VAULT_INVITE?.trim(),
     });
     console.error(`ctxfile: vault "${config.name}" created (${config.mode}) at ${config.relayUrl}`);
     console.error(`  config: ${DEFAULT_VAULT_CONFIG_PATH} (mode 600; the token inside is a secret)`);
@@ -679,6 +632,16 @@ async function runSync(argv: string[]): Promise<void> {
         `ctxfile: ${result.conflicts} task change${result.conflicts === 1 ? "" : "s"} lost a race to another device; that device's version now applies here`
       );
     }
+    if (result.unreadable !== undefined) {
+      console.error(
+        `ctxfile: ${result.unreadable} record${result.unreadable === 1 ? "" : "s"} in the vault could not be read and ${result.unreadable === 1 ? "was" : "were"} left out (damaged, or encrypted with another key)`
+      );
+    }
+    if (result.tooLarge !== undefined) {
+      console.error(
+        `ctxfile: ${result.tooLarge} record${result.tooLarge === 1 ? "" : "s"} stayed on this computer because this relay doesn't take ${result.tooLarge === 1 ? "one" : "any"} that large (a newer @ctxfile/relay takes every saved conversation)`
+      );
+    }
   } finally {
     store.close();
   }
@@ -699,8 +662,8 @@ function runThreads(argv: string[]): void {
       console.error(
         changed
           ? off
-            ? `ctxfile: thread #${id} is public again (auto-capture included)`
-            : `ctxfile: thread #${id} is now private (excluded from auto-capture; manual saves still work)`
+            ? `ctxfile: thread #${id} is public again (auto-capture and sync include it, with everything saved in the meantime)`
+            : `ctxfile: thread #${id} is now private (it stays on this computer, and only manual saves go into it)`
           : `ctxfile: no thread #${id} for this project`
       );
     } finally {
@@ -718,63 +681,9 @@ function runThreads(argv: string[]): void {
       console.error("ctxfile: no threads for this project yet (save_session with a thread name starts one)");
       return;
     }
-    for (const t of threads) {
-      process.stdout.write(
-        `#${t.id}  "${t.title}"${t.private ? "  [private]" : ""}  ${t.sessionCount} session${t.sessionCount === 1 ? "" : "s"}  last active ${t.lastActiveAt}${
-          t.lastHarness ? `  via ${t.lastHarness}` : ""
-        }\n`
-      );
-    }
+    for (const thread of threads) process.stdout.write(formatThread(thread));
   } finally {
     store.close();
-  }
-}
-
-const FULL_PROFILE_WARNING = `ctxfile: WARNING — profile "full" includes session digests, Notion content,
-ctxfile: personal vault notes, and file bodies. Committing it to a repository
-ctxfile: shares private working notes with everyone who can clone it. Keep it
-ctxfile: out of version control unless that is exactly what you intend.`;
-
-async function runExport(args: CliArgs): Promise<void> {
-  const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const profile = args.profile ?? config.export.profile;
-  const pro = await loadProModule();
-  const runtime = createRuntime(config, { pro });
-  // Always rebuild: an export is an explicit act and must reflect the working
-  // tree as it is now, not a cache from up to cacheMaxAgeMs ago.
-  const ctx = await runtime.service.rebuild();
-  const envelope = buildExportEnvelope(ctx, { profile, customSections: config.export.include });
-
-  if (profile === "full") console.error(FULL_PROFILE_WARNING);
-
-  if (args.stdout) {
-    process.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
-    return;
-  }
-
-  const outDir = path.join(config.root, ".ctxfile");
-  mkdirSync(outDir, { recursive: true });
-  const jsonPath = path.join(outDir, "context.json");
-  const mdPath = path.join(outDir, "context.md");
-  writeFileSync(jsonPath, `${JSON.stringify(envelope, null, 2)}\n`, "utf8");
-  writeFileSync(mdPath, renderExportMarkdown(envelope), "utf8");
-  console.error(`ctxfile export (${profile}) wrote:`);
-  console.error(`  ${jsonPath}`);
-  console.error(`  ${mdPath}`);
-
-  if (profile === "full" && !gitignoreCovers(config.root)) {
-    console.error(`ctxfile: consider adding ".ctxfile/" to .gitignore before committing.`);
-  }
-}
-
-/** True when .gitignore already mentions the .ctxfile directory. */
-function gitignoreCovers(root: string): boolean {
-  try {
-    return readFileSync(path.join(root, ".gitignore"), "utf8")
-      .split("\n")
-      .some((line) => line.trim().replace(/\/$/, "") === ".ctxfile");
-  } catch {
-    return false;
   }
 }
 
@@ -863,12 +772,20 @@ async function main(): Promise<void> {
     await runDemo(demoCall);
     return;
   }
-  if (argv[0] === "activate") {
-    await activate(argv.slice(1));
+  if (argv[0] === "activate" || argv[0] === "pro") {
+    explainRetiredCommand();
     return;
   }
-  if (argv[0] === "pro") {
-    await runPro(argv.slice(1));
+  if (argv[0] === "sessions") {
+    await runSessions(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "allow") {
+    await runAllow(argv.slice(1));
+    return;
+  }
+  if (argv[0] === "cleanup") {
+    await runCleanup(argv.slice(1));
     return;
   }
   if (argv[0] === "ingest" && argv[1] === "import") {
@@ -929,8 +846,7 @@ async function main(): Promise<void> {
   }
   const args = parseArgs(argv);
   const config = loadConfig({ root: args.root, configPath: args.configPath });
-  const pro = await loadProModule();
-  const server = createServer(config, { pro });
+  const server = createServer(config);
   await server.connect(new StdioServerTransport());
   // stdout is reserved for JSON-RPC; all diagnostics go to stderr.
   console.error(`ctxfile v${VERSION} serving ${config.root} over stdio`);

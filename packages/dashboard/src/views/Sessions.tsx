@@ -1,35 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ServerGoneError } from "../lib/api";
+import { api, ServerGoneError, userMessage } from "../lib/api";
 import { formatDayLabel, formatDuration, formatRelative } from "../lib/format";
 import { useCopy } from "../lib/hooks";
 import { looksLikeMarkdown } from "../lib/markdown";
-import type { ProFeatures, SessionDigest } from "../lib/types";
+import type { SessionAccess, SessionDigest } from "../lib/types";
 import { CodeBlock } from "../components/CodeBlock";
 import { EmptyState } from "../components/EmptyState";
 import { Icon, sourceIcon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { ProLock } from "../components/ProLock";
 import { SearchInput } from "../components/SearchInput";
+import { SessionTools } from "../components/SessionTools";
+import { Sheet } from "../components/Sheet";
 import { ViewSkeleton } from "../components/Skeleton";
-
-const FIXTURE_SESSIONS: SessionDigest[] = [
-  {
-    source: "claude-code",
-    sessionId: "a1b2c3d4",
-    startedAt: "2026-07-10T09:12:00Z",
-    lastActiveAt: "2026-07-10T11:48:00Z",
-    turnCount: 42,
-    digest: "Refactored the snapshot cache invalidation; fixed a fingerprint mismatch and added tests…",
-  },
-  {
-    source: "cursor",
-    sessionId: "e5f6a7b8",
-    startedAt: "2026-07-09T15:02:00Z",
-    lastActiveAt: "2026-07-09T16:30:00Z",
-    turnCount: 18,
-    digest: "Explored the license verification flow and wired the activation CLI command…",
-  },
-];
 
 const SYNC_PROMPT =
   "Summarize this session, then call the ctxfile ingest_context tool:\n" +
@@ -38,39 +20,50 @@ const SYNC_PROMPT =
   "On a validation error, fix the listed fields and retry once.";
 
 export interface SessionsProps {
-  features: ProFeatures;
+  access: SessionAccess;
+  onAccessChanged: () => void;
   onServerGone: () => void;
 }
 
-export function Sessions({ features, onServerGone }: SessionsProps) {
+export function Sessions({ access, onAccessChanged, onServerGone }: SessionsProps) {
   const [sessions, setSessions] = useState<SessionDigest[] | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(features.sessions);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Counts up to read the chats again after the choice changed. */
+  const [reads, setReads] = useState(0);
+  /** The choice can also change in a terminal, which only the next state tells. */
+  const toolsOn = access.on.join();
 
   useEffect(() => {
-    if (!features.sessions) return;
     let cancelled = false;
+    // What is on the page may come from a tool that is off now.
+    setSessions(null);
+    setSummary(null);
+    setLoading(true);
     api
       .context("full")
       .then((ctx) => {
         if (cancelled) return;
         setSessions(ctx.sessions ?? []);
         setSummary(ctx.sessionSummary);
+        setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ServerGoneError) onServerGone();
-        setError(err instanceof Error ? err.message : "failed to load sessions");
+        setError(userMessage(err, "Could not load the sessions. Try again."));
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [features.sessions, onServerGone]);
+  }, [reads, toolsOn, onServerGone]);
 
   const sources = useMemo(() => {
     const counts = new Map<string, number>();
@@ -78,52 +71,52 @@ export function Sessions({ features, onServerGone }: SessionsProps) {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [sessions]);
 
+  /** The filter counts only while its button is there. */
+  const only = sources.length > 1 && sources.some(([name]) => name === source) ? source : null;
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (sessions ?? [])
-      .filter((s) => source === null || s.source === source)
+      .filter((s) => only === null || s.source === only)
       .filter((s) => q === "" || s.digest.toLowerCase().includes(q) || s.source.toLowerCase().includes(q) || s.sessionId.includes(q))
       .sort((a, b) => Date.parse(b.lastActiveAt ?? b.startedAt ?? "") - Date.parse(a.lastActiveAt ?? a.startedAt ?? ""));
-  }, [sessions, query, source]);
+  }, [sessions, query, only]);
 
-  if (!features.sessions) {
-    return (
-      <div className="view">
-        <header className="view-header">
-          <div>
-            <h1>Sessions</h1>
-            <p className="view-sub">What your agents were doing, tool by tool.</p>
-          </div>
-        </header>
-        <ProLock
-          feature="sessions"
-          pitch="See what your AI agents were working on: session digests from eight tools, redacted and local."
-          bullets={[
-            "Claude Code, Cursor, Codex, OpenCode, Gemini CLI, Aider, OpenClaw, Hermes",
-            "Redacted before anything is displayed",
-            "Read-only copies, never touches live sessions",
-          ]}
-        >
-          <SessionTimeline sessions={FIXTURE_SESSIONS} />
-        </ProLock>
-      </div>
-    );
-  }
+  const openChoice = (): void => {
+    setNotice(null);
+    setChoosing(true);
+    onAccessChanged(); // so that it shows how it stands now, not when the page was loaded
+  };
 
-  if (loading && sessions === null) return <ViewSkeleton title="Sessions" />;
+  const accessSaved = (changed: string | null): void => {
+    setChoosing(false);
+    setNotice(changed);
+    setReads((count) => count + 1);
+    onAccessChanged();
+  };
+  const reading = access.on.length > 0;
+
+  // An open choice stays: it may be what made the chats load again.
+  if (loading && !choosing) return <ViewSkeleton title="Sessions" />;
 
   return (
     <div className="view">
       <header className="view-header">
         <div>
           <h1>Sessions</h1>
-          <p className="view-sub">Digests of recent agent sessions, grouped by day.</p>
+          <p className="view-sub">What your AI tools worked on in this project, grouped by day.</p>
         </div>
-        {(sessions?.length ?? 0) > 0 && (
-          <div className="header-actions">
+        <div className="header-actions">
+          {(sessions?.length ?? 0) > 0 && (
             <SearchInput value={query} onChange={setQuery} placeholder="Search digests…" ariaLabel="Search sessions" slashShortcut />
-          </div>
-        )}
+          )}
+          {reading && (
+            <button type="button" className="btn" onClick={openChoice}>
+              <Icon name="settings" size={14} />
+              Choose tools
+            </button>
+          )}
+        </div>
       </header>
 
       {error !== null && (
@@ -133,21 +126,35 @@ export function Sessions({ features, onServerGone }: SessionsProps) {
         </div>
       )}
 
-      {error === null && (sessions === null || sessions.length === 0) && <SyncFallback />}
+      {notice !== null && (
+        <div className="banner banner-warn" role="status">
+          <Icon name="info" size={15} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {!reading && (
+        <section className="panel setup-panel" aria-label="Chats of your other tools">
+          <h2 className="setup-title">Let ctxfile read the chats you had about this project</h2>
+          <SessionTools access={access} first onSaved={accessSaved} onServerGone={onServerGone} />
+        </section>
+      )}
+
+      {reading && sessions !== null && sessions.length === 0 && <SyncFallback />}
 
       {sessions !== null && sessions.length > 0 && (
         <>
           {sources.length > 1 && (
             <div className="filter-row" role="group" aria-label="Filter by source">
-              <button type="button" className={`filter-chip${source === null ? " is-on" : ""}`} onClick={() => setSource(null)}>
+              <button type="button" className={`filter-chip${only === null ? " is-on" : ""}`} onClick={() => setSource(null)}>
                 All <span className="num">{sessions.length}</span>
               </button>
               {sources.map(([name, count]) => (
                 <button
                   key={name}
                   type="button"
-                  className={`filter-chip${source === name ? " is-on" : ""}`}
-                  onClick={() => setSource(source === name ? null : name)}
+                  className={`filter-chip${only === name ? " is-on" : ""}`}
+                  onClick={() => setSource(only === name ? null : name)}
                 >
                   <Icon name={sourceIcon(name)} size={12} />
                   {name} <span className="num">{count}</span>
@@ -175,6 +182,12 @@ export function Sessions({ features, onServerGone }: SessionsProps) {
           )}
         </>
       )}
+
+      {choosing && (
+        <Sheet title="Whose chats may ctxfile read?" size="md" onClose={() => setChoosing(false)}>
+          <SessionTools access={access} onSaved={accessSaved} onServerGone={onServerGone} />
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -188,8 +201,7 @@ function SyncFallback() {
         title="No sessions captured yet"
         body={
           <>
-            Parsers cover Claude Code, Cursor, Codex, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes; sessions appear after the next
-            snapshot that finds them. On any other harness, or if these look stale, paste the sync prompt into your agent.
+            None of the tools you turned on has a chat about this project yet. For any other tool, paste this prompt into it.
           </>
         }
         action={

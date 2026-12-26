@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -35,7 +35,6 @@ describe("task tools over MCP (Grok posts, ChatGPT picks it up)", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "cb-task-tools-"));
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache") }));
     config = loadConfig({ root: dir, env: {} });
     store = new IngestStore(path.join(config.cacheDir, "ingest.db"));
   });
@@ -176,7 +175,6 @@ describe("ctxfile tasks (the human side)", () => {
 
   beforeAll(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "cb-tasks-cli-"));
-    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir: path.join(dir, "cache") }));
     config = loadConfig({ root: dir, env: {} });
   });
 
@@ -208,6 +206,40 @@ describe("ctxfile tasks (the human side)", () => {
     const id = postProposal();
     await expect(runTasks(["approve", id, "--root", dir])).rejects.toThrow(/interactive terminal/);
     expect(read(id)?.state).toBe("proposed");
+  });
+
+  it("prints nothing of a synced task that could change what the terminal shows", async () => {
+    const id = postProposal();
+    const task = read(id)!;
+    const trick = (text: string) => `${text}\u001b[2J\u001b]0;x\u0007\u202e`;
+    const db = new IngestStore(path.join(config.cacheDir, "ingest.db"));
+    try {
+      const tricky = {
+        ...task,
+        kind: "task" as const,
+        task_id: "t_tricky",
+        title: trick("Title"),
+        instructions: trick("Do it."),
+        thread: trick("CLI"),
+        assignee: trick("codex"),
+        posted_by: { ...task.posted_by, harness: trick("grok"), door: trick("mcp") },
+        state: "claimed" as const,
+        lease: { harness: trick("codex"), session_id: null, claimed_at: task.created_at, expires_at: task.expires_at },
+        input_artifacts: [{ ref: trick("a.ts"), role: trick("source") }],
+        reason: trick("because"),
+        history: [{ at: task.created_at, action: trick("post"), state: "proposed" as const, actor: trick("agent:grok") }],
+      };
+      expect(db.tasks.applySyncPayload(config.root, { ...tricky, task_id: trick("t_tricky") })).toBe(0);
+      expect(db.tasks.applySyncPayload(config.root, tricky)).toBe(1);
+    } finally {
+      db.close();
+    }
+    out.length = 0;
+    await runTasks(["list", "--root", dir], deps(true));
+    await runTasks(["show", "t_tricky", "--root", dir], deps(true));
+    const printed = out.join("\n");
+    for (const part of ["t_tricky", "agent:grok", "a.ts", "because"]) expect(printed).toContain(part);
+    expect(printed).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u202e]/);
   });
 
   it("approves with a signature only after a yes", async () => {

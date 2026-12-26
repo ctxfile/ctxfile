@@ -1,46 +1,49 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ApiError, ServerGoneError } from "../lib/api";
+import { ServerGoneError, userMessage } from "../lib/api";
 import { formatDuration } from "../lib/format";
 import { useCopy } from "../lib/hooks";
 import { parseJsonData, streamSse } from "../lib/sse";
-import type { ProFeatures } from "../lib/types";
+import type { Capability, SettingsRequest } from "../lib/types";
+import { AllowSettings } from "../components/AllowSettings";
+import { EmptyState } from "../components/EmptyState";
 import { Icon, sourceIcon } from "../components/Icon";
-import { JsonView } from "../components/JsonView";
 import { Markdown } from "../components/Markdown";
-import { ProLock } from "../components/ProLock";
-
-interface StreamedEvent {
-  event: string;
-  data: unknown;
-}
 
 interface ProviderColumn {
   provider: string;
-  chunks: string[];
-  done: boolean;
+  /** null until the model settled. */
+  answer: string | null;
+  /** Why there is no answer, as the rest of a sentence that starts with "This model". */
+  error: string | null;
   startedAt: number;
   finishedAt: number | null;
 }
 
 export interface ConsultProps {
-  features: ProFeatures;
+  capability: Capability;
+  settings: SettingsRequest | null;
   providers: { type: string; model: string | null }[];
+  onSettingsAllowed: () => void;
   onServerGone: () => void;
 }
 
 const SUGGESTIONS = [
   "What is the riskiest part of the current diff, and why?",
-  "Summarise what changed since the last snapshot in three bullets.",
+  "Summarise what is not committed yet in three bullets.",
   "Which key file would you refactor first, and how?",
 ];
 
-export function Consult({ features, providers, onServerGone }: ConsultProps) {
+const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** The comparison without the answers it repeats: those are on the page already. */
+const comparison = (diff: string): string => (diff.split("\n\nAnswers side-by-side:")[0] ?? diff).trim();
+
+export function Consult({ capability, settings, providers, onSettingsAllowed, onServerGone }: ConsultProps) {
   const [question, setQuestion] = useState("");
   const [columns, setColumns] = useState<Record<string, ProviderColumn>>({});
-  const [extras, setExtras] = useState<StreamedEvent[]>([]);
+  const [agreement, setAgreement] = useState<string | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [showEvents, setShowEvents] = useState(false);
   const [lastQuestion, setLastQuestion] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -48,46 +51,68 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  if (!features.consult) {
+  if (capability.status !== "ready") {
     return (
       <div className="view">
         <header className="view-header">
           <div>
             <h1>Consult</h1>
-            <p className="view-sub">One question, several models, your live context attached.</p>
+            <p className="view-sub">One question, several models, each with this project's key files and git state.</p>
           </div>
         </header>
-        <ProLock
-          feature="consult"
-          pitch="Ask multiple model providers the same question over your live project context; answers stream side by side."
-          bullets={["Multiple providers, one question", "Live project context attached automatically", "Answers stream in side-by-side columns"]}
-        >
-          <div className="consult-columns">
-            <div className="panel consult-col">
-              <div className="panel-title mono">anthropic</div>
-              <p>The cache invalidation bug is in the fingerprint comparison…</p>
-            </div>
-            <div className="panel consult-col">
-              <div className="panel-title mono">openai</div>
-              <p>Consider hashing the resolved config instead of individual fields…</p>
-            </div>
+        {capability.status === "needs_ok" && settings !== null ? (
+          <AllowSettings request={settings} onAllowed={onSettingsAllowed} onServerGone={onServerGone} />
+        ) : (
+          <div className="panel">
+            <EmptyState icon="consult" title="No model to ask yet" body={capability.detail} />
           </div>
-        </ProLock>
+        )}
       </div>
     );
   }
 
+  /** Whoever hasn't answered by now won't. */
+  const settle = (reason: string): void => {
+    setStreaming(false);
+    setColumns((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).map(([name, col]) => [name, col.finishedAt === null ? { ...col, error: reason, finishedAt: Date.now() } : col])
+      )
+    );
+  };
+
   const stop = (): void => {
     abortRef.current?.abort();
-    setStreaming(false);
-    setColumns((prev) => Object.fromEntries(Object.entries(prev).map(([k, col]) => [k, { ...col, done: true, finishedAt: col.finishedAt ?? Date.now() }])));
+    settle("stopped");
+  };
+
+  const receive = (event: string, data: Record<string, unknown>): void => {
+    const provider = text(data["provider"]);
+    if (event === "provider:start" && provider !== null) {
+      setColumns((prev) => ({ ...prev, [provider]: { provider, answer: null, error: null, startedAt: Date.now(), finishedAt: null } }));
+    } else if (event === "provider:answer" && provider !== null) {
+      setColumns((prev) => ({
+        ...prev,
+        [provider]: {
+          provider,
+          answer: text(data["answer"]),
+          error: text(data["error"]),
+          startedAt: prev[provider]?.startedAt ?? Date.now(),
+          finishedAt: Date.now(),
+        },
+      }));
+    } else if (event === "diff") {
+      setAgreement(comparison(text(data["diff"]) ?? ""));
+    } else if (event === "error") {
+      setNotice(text(data["message"]) ?? "The models could not be asked. Try again.");
+    }
   };
 
   const submit = (): void => {
     const q = question.trim();
     if (q === "" || streaming) return;
     setColumns({});
-    setExtras([]);
+    setAgreement(null);
     setNotice(null);
     setStreaming(true);
     setLastQuestion(q);
@@ -98,47 +123,18 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
       body: { question: q },
       signal: controller.signal,
       onEvent: (frame) => {
-        const data: unknown = parseJsonData(frame) ?? frame.data;
-        const record = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
-        const provider =
-          typeof record["provider"] === "string" ? record["provider"] : typeof record["type"] === "string" ? record["type"] : null;
-        const text =
-          typeof record["text"] === "string"
-            ? record["text"]
-            : typeof record["chunk"] === "string"
-              ? record["chunk"]
-              : typeof record["content"] === "string"
-                ? record["content"]
-                : null;
-        if (provider !== null && text !== null) {
-          setColumns((prev) => {
-            const col = prev[provider] ?? { provider, chunks: [], done: false, startedAt: Date.now(), finishedAt: null };
-            return { ...prev, [provider]: { ...col, chunks: [...col.chunks, text] } };
-          });
-        } else if (provider !== null && (frame.event === "provider:done" || frame.event === "done")) {
-          setColumns((prev) => {
-            const col = prev[provider];
-            return col ? { ...prev, [provider]: { ...col, done: true, finishedAt: Date.now() } } : prev;
-          });
-        } else {
-          // Unknown/auxiliary events (diffs, comparisons, …) render generically below.
-          setExtras((prev) => [...prev, { event: frame.event, data }]);
-        }
+        const data: unknown = parseJsonData(frame);
+        if (!controller.signal.aborted && typeof data === "object" && data !== null) receive(frame.event, data as Record<string, unknown>);
       },
     })
-      .then(() => setStreaming(false))
+      .then(() => {
+        if (!controller.signal.aborted) settle("could not answer");
+      })
       .catch((err: unknown) => {
-        setStreaming(false);
         if (controller.signal.aborted) return;
-        if (err instanceof ServerGoneError) {
-          onServerGone();
-          return;
-        }
-        if (err instanceof ApiError && err.status === 501) {
-          setNotice("Consult streaming isn't available in this Pro build.");
-        } else {
-          setNotice(err instanceof Error ? err.message : "consult failed");
-        }
+        settle("could not answer");
+        if (err instanceof ServerGoneError) onServerGone();
+        else setNotice(userMessage(err, "The question could not be sent. Try again."));
       });
   };
 
@@ -149,12 +145,14 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
       <header className="view-header">
         <div>
           <h1>Consult</h1>
-          <p className="view-sub">One question, several models, your live context attached automatically.</p>
+          <p className="view-sub">
+            One question, several models. Each gets this project&apos;s key files and git state, as they are now. Your chats and memory stay here.
+          </p>
         </div>
         {providers.length > 0 && (
           <div className="header-actions provider-chips">
-            {providers.map((p) => (
-              <span key={`${p.type}-${p.model ?? ""}`} className="chip mono">
+            {providers.map((p, index) => (
+              <span key={index} className="chip mono">
                 <Icon name={sourceIcon(p.type)} size={12} />
                 {p.type}
                 {p.model !== null ? <span className="chip-dim"> · {p.model}</span> : ""}
@@ -168,7 +166,7 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
         <textarea
           ref={textareaRef}
           className="composer-input"
-          placeholder="Ask your configured providers about the current project context…"
+          placeholder="Ask your models about this project…"
           aria-label="Consult question"
           rows={3}
           value={question}
@@ -183,7 +181,7 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
         <div className="composer-bar">
           <span className="composer-hint">
             <kbd>⌘</kbd>
-            <kbd>↵</kbd> to ask · context from the latest snapshot is attached
+            <kbd>↵</kbd> to ask
           </span>
           <span className="composer-actions">
             {streaming && (
@@ -194,7 +192,7 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
             )}
             <button type="button" className="btn btn-primary" onClick={submit} disabled={streaming || question.trim() === ""}>
               <Icon name={streaming ? "refresh" : "consult"} size={14} className={streaming ? "spin" : undefined} />
-              {streaming ? "Streaming…" : "Ask"}
+              {streaming ? "Asking…" : "Ask"}
             </button>
           </span>
         </div>
@@ -236,40 +234,41 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
       {columnList.length > 0 && (
         <div className="consult-columns" style={{ "--cols": Math.min(3, columnList.length) } as CSSProperties}>
           {columnList.map((col) => {
-            const answer = col.chunks.join("");
-            const elapsed = (col.finishedAt ?? Date.now()) - col.startedAt;
+            const done = col.finishedAt !== null;
             return (
-              <article key={col.provider} className={`panel consult-col${col.done ? " is-done" : " is-streaming"}`}>
+              <article key={col.provider} className={`panel consult-col${done ? " is-done" : " is-streaming"}`}>
                 <div className="panel-title">
                   <span className="git-col-title mono">
                     <Icon name={sourceIcon(col.provider)} size={13} />
                     {col.provider}
                   </span>
                   <span className="panel-title-right">
-                    <span className="panel-title-meta num">{formatDuration(elapsed)}</span>
-                    {col.done ? (
-                      <span className="chip chip-ok">
-                        <span className="led" aria-hidden="true" /> done
-                      </span>
-                    ) : (
-                      <span className="chip chip-accent">
-                        <span className="led led-running" aria-hidden="true" /> streaming
-                      </span>
+                    {col.finishedAt !== null && <span className="panel-title-meta num">{formatDuration(col.finishedAt - col.startedAt)}</span>}
+                    <span className={`chip${!done ? " chip-accent" : col.answer !== null ? " chip-ok" : ""}`}>
+                      <span className={`led${done ? "" : " led-running"}`} aria-hidden="true" />{" "}
+                      {!done ? "asking" : col.answer !== null ? "answered" : "no answer"}
+                    </span>
+                    {col.answer !== null && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => copy(col.provider, col.answer ?? "")}
+                        aria-label={`Copy ${col.provider} answer`}
+                        data-tip={copiedId === col.provider ? "Copied" : "Copy"}
+                      >
+                        <Icon name={copiedId === col.provider ? "check" : "copy"} size={13} />
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => copy(col.provider, answer)}
-                      aria-label={`Copy ${col.provider} answer`}
-                      data-tip={copiedId === col.provider ? "Copied" : "Copy"}
-                    >
-                      <Icon name={copiedId === col.provider ? "check" : "copy"} size={13} />
-                    </button>
                   </span>
                 </div>
                 <div className="consult-answer">
-                  {answer === "" ? <span className="muted">Waiting for the first token…</span> : <Markdown source={answer} />}
-                  {!col.done && <span className="caret" aria-hidden="true" />}
+                  {col.answer !== null ? (
+                    <Markdown source={col.answer} />
+                  ) : (
+                    <span className="muted">
+                      {!done ? "Waiting for the answer…" : col.error === "stopped" ? "Stopped before an answer came." : `This model ${col.error ?? "could not answer"}.`}
+                    </span>
+                  )}
                 </div>
               </article>
             );
@@ -277,26 +276,9 @@ export function Consult({ features, providers, onServerGone }: ConsultProps) {
         </div>
       )}
 
-      {extras.length > 0 && (
-        <section className="panel">
-          <button type="button" className="panel-title panel-title-btn" onClick={() => setShowEvents((v) => !v)} aria-expanded={showEvents}>
-            <span>
-              Stream events <span className="panel-title-meta num">{extras.length}</span>
-            </span>
-            <Icon name="chevron-down" size={14} className={showEvents ? "is-open" : undefined} />
-          </button>
-          {showEvents && (
-            <ul className="event-list">
-              {extras.map((extra, index) => (
-                <li key={index} className="event-row">
-                  <span className="chip mono">{extra.event}</span>
-                  <div className="event-data">
-                    {typeof extra.data === "string" ? <pre className="mono">{extra.data}</pre> : <JsonView value={extra.data} defaultDepth={1} />}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+      {agreement !== null && agreement !== "" && (
+        <section className="panel" aria-label="How the answers compare">
+          <Markdown source={agreement} compact />
         </section>
       )}
     </div>

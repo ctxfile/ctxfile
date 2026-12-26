@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./Icon";
 export interface PaletteCommand {
   id: string;
   label: string;
-  /** Right-aligned hint: a shortcut or a tag such as "pro". */
+  /** Right-aligned hint: a shortcut. */
   hint?: string;
   group?: string;
   icon?: IconName;
@@ -145,7 +145,7 @@ export function CommandPalette({ commands, onClose }: CommandPaletteProps) {
                       <Highlighted text={entry.command.label} indices={entry.indices} />
                     </span>
                     {entry.command.hint !== undefined && (
-                      <kbd className={`palette-hint${entry.command.hint === "pro" ? " palette-hint-pro" : ""}`}>
+                      <kbd className="palette-hint">
                         {entry.command.hint}
                       </kbd>
                     )}

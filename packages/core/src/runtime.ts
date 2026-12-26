@@ -5,9 +5,11 @@ import { gitConnector } from "./connectors/git.js";
 import { createNotionConnector } from "./connectors/notion.js";
 import { createOllamaSummarizer } from "./connectors/ollama.js";
 import type { Connector, Summarizer } from "./connectors/types.js";
+import { createSessionConnectors } from "./connectors/sessions/index.js";
 import { createVaultConnectors } from "./connectors/vault.js";
 import { createSnapshotService, type SnapshotService } from "./engine/service.js";
-import type { ProModule } from "./plugin.js";
+import { getOrCreateKey } from "./memory/keychain.js";
+import { openEncryptedStores, type EncryptedStores } from "./memory/stores.js";
 import { SnapshotCache } from "./storage/cache.js";
 import { IngestStore } from "./storage/ingest-store.js";
 
@@ -16,10 +18,14 @@ export interface RuntimeOptions {
   cache?: SnapshotCache | null;
   connectors?: Connector[];
   summarizer?: Summarizer | null;
-  /** Commercial Pro module, loaded via loadProModule(). */
-  pro?: ProModule | null;
   /** Store for agent-reported sessions; pass null to disable (tests). */
   ingest?: IngestStore | null;
+  /** False leaves out the chats of other tools whatever the user allowed: they never go out over HTTP. */
+  sessions?: boolean;
+  /** Encrypted memory and playbooks; opened on first use. */
+  stores?: EncryptedStores;
+  /** Where the user's permissions are kept (tests). */
+  homedir?: string;
 }
 
 export interface Runtime {
@@ -28,25 +34,18 @@ export interface Runtime {
   cache: SnapshotCache | null;
   ingest: IngestStore | null;
   service: SnapshotService;
-  pro: ProModule | null;
-  proActive: boolean;
+  stores: EncryptedStores;
 }
 
 export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = {}): Runtime {
-  const pro = options.pro ?? null;
-  pro?.init?.(config);
-  const proActive = pro !== null && pro.licenseStatus() === null;
-  if (pro && !proActive) {
-    console.error(`ctxfile: pro module "${pro.name}" inactive: ${pro.licenseStatus()}`);
-  }
   const connectors = options.connectors ?? [
     fileConnector,
     gitConnector,
-    createNotionConnector(),
-    ...createVaultConnectors(config),
-    ...(proActive ? (pro.connectors ?? []) : []),
+    createNotionConnector({ homedir: options.homedir }),
+    ...createVaultConnectors(config, options.homedir),
+    ...(options.sessions === false ? [] : createSessionConnectors(options.homedir)),
   ];
-  const summarizer = options.summarizer === undefined ? createOllamaSummarizer() : options.summarizer;
+  const summarizer = options.summarizer === undefined ? createOllamaSummarizer({ homedir: options.homedir }) : options.summarizer;
   const cache =
     options.cache === undefined ? new SnapshotCache(path.join(config.cacheDir, "cache.db")) : options.cache;
   // Follows the cache switch: cache: null (tests) implies no ingest store
@@ -57,6 +56,7 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
       : options.cache === null
         ? null
         : new IngestStore(path.join(config.cacheDir, "ingest.db"));
-  const service = createSnapshotService(config, { cache, connectors, summarizer, ingest });
-  return { connectors, summarizer, cache, ingest, service, pro, proActive };
+  const service = createSnapshotService(config, { cache, connectors, summarizer, ingest, homedir: options.homedir });
+  const stores = options.stores ?? openEncryptedStores(config.cacheDir, (request) => getOrCreateKey({ ...request, homedir: options.homedir }));
+  return { connectors, summarizer, cache, ingest, service, stores };
 }

@@ -12,10 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0" /></a>
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-2025--11--25-black" alt="MCP" /></a>
   <a href="https://github.com/ctxfile/ctxfile/stargazers"><img src="https://img.shields.io/github/stars/ctxfile/ctxfile?style=social" alt="GitHub stars" /></a>
-</p>
-
-<p align="center">
-  <a href="https://glama.ai/mcp/servers/ctxfile/ctxfile"><img src="https://glama.ai/mcp/servers/ctxfile/ctxfile/badge" alt="ctxfile MCP server on Glama" /></a>
+  <a href="https://glama.ai/mcp/servers/ctxfile/ctxfile"><img src="https://glama.ai/mcp/servers/ctxfile/ctxfile/badges/score.svg" alt="ctxfile MCP server on Glama" /></a>
 </p>
 
 <p align="center">
@@ -27,13 +24,29 @@
   <a href="https://ctxfile.dev/security">Security</a>
 </p>
 
+<p align="center">
+  <a href="clients/mac/README.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/voice-dark.webp" />
+    <img src=".github/images/voice-light.webp" alt="ctxfile for Mac in voice mode. Claude and Grok work out together where a cart cache should live, while ctxfile says how far they are." width="100%" />
+  </picture></a>
+</p>
+
 ---
 
-**Start in Claude Code. Resume in Codex or Cursor.** ctxfile is a local, open-source MCP server. Save a summary of a coding session, including decisions and next steps. A second tool can read that thread alongside the current project files and Git state. Local handoffs are free and require no account.
+**Start in Claude Code. Resume in Codex or Cursor.** ctxfile is a local, open-source MCP server. Save a summary of a coding session, including decisions and next steps. A second tool can read that thread alongside the current project files and Git state. Everything is free and requires no account.
 
 [Try the interactive example](https://ctxfile.dev/#handoff) · [Connect your tools](https://ctxfile.dev/#install) · [Privacy](https://ctxfile.dev/docs/privacy)
 
-**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app needs no Pro license. Check the Mac page for installer availability.
+**Working in one conversation?** [ctxfile for Mac](https://ctxfile.dev/mac) is a separate SwiftUI app in local preview. Use the [provider clients](https://ctxfile.dev/docs/providers) to [switch leads](https://ctxfile.dev/docs/lead), invite reviewers and follow an MCP thread. Workspace turns may have no matching provider chat. The app is free and open source. Check the Mac page for installer availability.
+
+<p align="center">
+  <a href="clients/mac/README.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/memory-dark.webp" />
+    <img src=".github/images/memory-light.webp" alt="Left, shared memory as a 3D map in ctxfile for Mac, with projects, threads and the agents that added to them. Right, the phone app showing the same conversation and the same map." width="100%" />
+  </picture></a>
+</p>
+
+<p align="center"><sub>Talk to your agents and walk through what they remember, on your Mac or your phone. Both apps are previews you <a href="clients/mac/README.md#build-from-source">build from source</a>. The pictures show sample projects.</sub></p>
 
 ## Quickstart
 
@@ -104,7 +117,9 @@ This is the part we care about most, so it goes first:
 - **No telemetry by default.** The optional weekly ping reports an install ID, version, OS and aggregate usage counts.
 - Network connectors (Notion, local Ollama summarization, Sync) activate only when you explicitly configure them.
 
-The full model, including what Pro and Sync add and what they can never see, is documented at [ctxfile.dev/security](https://ctxfile.dev/security).
+- Your chats in other tools are read only after `ctxfile sessions on`. Whatever a project's settings name beyond the project, such as model providers, programs or note folders, waits for `ctxfile allow`. Only a model on this computer that needs no key works without it.
+
+The full model, including what Sync adds and what a relay can never see, is documented at [ctxfile.dev/security](https://ctxfile.dev/security).
 
 ## What it does
 
@@ -127,11 +142,16 @@ The full model, including what Pro and Sync add and what they can never see, is 
 | [`packages/core`](packages/core) | `ctxfile` on npm: the MCP server, snapshot engine, threads, ingest, export, Sync client, dashboard host | Apache-2.0 |
 | [`packages/relay`](packages/relay) | `@ctxfile/relay` on npm: the self-hostable Sync relay and team hub (encrypted vaults, `/mcp` endpoint, federation, audit log). One Docker image | Apache-2.0 |
 | [`packages/dashboard`](packages/dashboard) + [`packages/ui-kit`](packages/ui-kit) | The local instrument UI served by `ctxfile ui` | Apache-2.0 |
+| [`clients/mac`](clients/mac) | The Mac app with its agent engine and voice mode, and the [phone app](clients/mac/mobile). Built on its own, outside the root workspaces | Apache-2.0 |
 | [`apps/web`](apps/web) | [ctxfile.dev](https://ctxfile.dev): site and docs | Apache-2.0 |
 
-## Open core, honestly
+## Free, all of it
 
-Everything in this repo is Apache-2.0 and works standalone, forever. The paid [Pro](https://ctxfile.dev/pricing) add-on (a separate, closed package) adds session connectors that read your recent sessions from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, encrypted cross-session memory, multi-provider [consult](https://ctxfile.dev/docs/pro) (Anthropic, **OpenRouter** for hundreds of models on one key, any OpenAI-compatible endpoint, or local Ollama), AI-distilled prompt [Playbooks](https://ctxfile.dev/docs/playbooks), and local voice capture. The license is an Ed25519-signed key verified on your machine; Pro contacts our license server only to renew it and to download Pro, and never sends your code or context. Pro funds the open-source work.
+Everything is in this repo, under Apache-2.0. There is no paid version, no license key and no closed add-on. That includes the session connectors for **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, encrypted cross-session memory, multi-provider [consult](https://ctxfile.dev/docs/pro#consult), AI-distilled prompt [Playbooks](https://ctxfile.dev/docs/playbooks), local voice notes, and the relay.
+
+What you may still pay others for: your assistant subscriptions, API use when you add a provider key, and a server if you host the relay. Models on your own computer cost nothing per request.
+
+Had the paid version? Update, then run `ctxfile cleanup` to see the license files you can remove. Your memory and playbooks work as before.
 
 ## Contributing
 

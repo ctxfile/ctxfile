@@ -7,15 +7,16 @@
  */
 
 import { VERSION } from "../../../core/src/version";
+import { demoMap } from "./demoMap";
 import type {
   ConnectorStatus,
   ContextObject,
   ContextScope,
+  Capabilities,
   DashboardState,
   ConnectedClients,
   HandoffStats,
   ImportedMemory,
-  LicenseState,
   MemoryEntry,
   MemoryImportSummary,
   PlaybookEntry,
@@ -25,17 +26,29 @@ import type {
 } from "../lib/types";
 
 const START = Date.now();
+const ROOT = "/Users/you/projects/acme-checkout";
 const iso = (msAgo: number): string => new Date(START - msAgo).toISOString();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-const LICENSE: LicenseState = {
-  installed: true,
-  active: true,
-  status: "active",
-  features: { sessions: true, memory: true, consult: true, voice: false },
-  licenseInfo: { tier: "pro", expiresAt: iso(-200 * DAY), customerId: null },
+const TOOLS = ["claude-code", "cursor", "codex", "opencode", "gemini", "aider", "openclaw", "hermes"];
+let toolsOn = ["claude-code", "cursor", "codex"];
+
+const CAPABILITIES: Omit<Capabilities, "sessions"> = {
+  memory: { status: "ready", detail: "Encrypted on this computer." },
+  playbooks: { status: "ready", detail: "A model you set up turns saved sessions into prompts." },
+  consult: { status: "ready", detail: "2 of 2 models can be asked." },
+  voice: { status: "missing", detail: "Install whisper.cpp to turn voice notes into text on this computer." },
+};
+
+const SETTINGS_REQUEST = {
+  hash: "d".repeat(64),
+  asks: [
+    "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
+    "send this project's content, with the key in OPENROUTER_API_KEY, to https://openrouter.ai/api/v1",
+  ],
+  allowed: true, restart: false,
 };
 
 const CONNECTORS: ConnectorStatus[] = [
@@ -59,24 +72,31 @@ const RECENT = Array.from({ length: 14 }, (_, i) => ({
 function state(): DashboardState {
   return {
     version: VERSION,
-    root: "/Users/you/projects/acme-checkout",
-    license: LICENSE,
+    root: ROOT,
+    capabilities: {
+      ...CAPABILITIES,
+      sessions:
+        toolsOn.length > 0
+          ? { status: "ready", detail: `Reading this project's chats from ${toolsOn.length} tools.` }
+          : { status: "off", detail: "ctxfile reads the chats of your other tools only after you turn it on." },
+    },
+    permissions: { sessions: { tools: TOOLS, on: toolsOn }, settings: SETTINGS_REQUEST },
     config: {
       tokenBudget: TOKEN_BUDGET,
       maxFileTokens: 4_000,
       cacheMaxAgeMs: 30 * MIN,
       include: [],
       exclude: [],
-      notion: { configured: false, pageCount: 0 },
-      ollama: { summarize: true, model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434" },
+      notion: { configured: false, pageCount: 0, status: "off" },
+      ollama: { summarize: true, model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434", remote: false, status: "ready" },
       consult: {
         providers: [
-          { type: "anthropic", model: "claude-sonnet-5" },
-          { type: "openrouter", model: "openrouter/auto" },
+          { type: "anthropic", model: "claude-sonnet-5", remote: true, status: "ready" },
+          { type: "openrouter", model: "openrouter/auto", remote: true, status: "ready" },
         ],
       },
       voice: { configured: false },
-      telemetry: { enabled: false },
+      telemetry: { enabled: false, status: "off" },
     },
     latest: { generatedAt: latestGeneratedAt, tokensUsed: TOKENS_USED, tokenBudget: TOKEN_BUDGET, connectors: CONNECTORS },
     recent: RECENT,
@@ -304,7 +324,7 @@ function context(scope: ContextScope): ContextObject {
       name: "acme-checkout",
       version: VERSION,
       generatedAt: latestGeneratedAt,
-      root: "/Users/you/projects/acme-checkout",
+      root: ROOT,
       tokenBudget: TOKEN_BUDGET,
       tokensUsed: TOKENS_USED,
       connectors: CONNECTORS,
@@ -432,26 +452,20 @@ const ANSWERS: Record<string, string> = {
 function consultStream(question: string): Response {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode(":ok\n\n"));
-      const providers = Object.keys(ANSWERS);
-      let pending = providers.length;
-      providers.forEach((provider, index) => {
-        const text = (ANSWERS[provider] ?? "").replace("{question}", question);
-        const words = text.split(/(?<=\s)/);
-        let i = 0;
-        const tick = (): void => {
-          if (i >= words.length) {
-            controller.enqueue(encoder.encode(sseFrame("provider:done", { provider })));
-            pending -= 1;
-            if (pending === 0) controller.close();
-            return;
-          }
-          const chunk = words.slice(i, i + 3).join("");
-          i += 3;
-          controller.enqueue(encoder.encode(sseFrame("chunk", { provider, text: chunk })));
-          setTimeout(tick, 28 + index * 12);
-        };
-        setTimeout(tick, 300 + index * 500);
+      const send = (event: string, data: unknown): void => controller.enqueue(encoder.encode(sseFrame(event, data)));
+      const answers = Object.entries(ANSWERS).map(([provider, text]) => ({ provider, answer: text.replace("{question}", question), error: null }));
+      for (const { provider } of answers) send("provider:start", { provider });
+      answers.forEach((answer, index) => {
+        setTimeout(
+          () => {
+            send("provider:answer", answer);
+            if (index < answers.length - 1) return;
+            send("diff", { diff: `Consulted ${answers.length} provider(s): ${answers.length} answered, 0 failed.`, answers });
+            send("done", {});
+            controller.close();
+          },
+          900 + index * 700
+        );
       });
     },
   });
@@ -686,6 +700,7 @@ let demoTasks: TaskView[] = [
       details: PUSH_DIFF,
       requested_at: iso(4 * MIN),
       effect_hash: DEMO_HASH(3),
+      approved_before: null,
     },
     content_hash: DEMO_HASH(4),
     created_at: iso(4 * HOUR),
@@ -870,6 +885,9 @@ async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     memory = memory.filter((e) => e.id !== id);
     return json({ forgotten: memory.length < before });
   }
+  if (path === "/api/internal/map" && method === "GET") {
+    return json(demoMap({ root: ROOT, facts: imported, tasks: demoTasks, start: START }));
+  }
   if (path === "/api/internal/playbooks" && method === "GET") return json({ entries: playbooks });
   if (path.startsWith("/api/internal/playbooks/") && method === "DELETE") {
     const id = decodeURIComponent(path.slice("/api/internal/playbooks/".length));
@@ -877,10 +895,12 @@ async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     playbooks = playbooks.filter((e) => e.id !== id);
     return json({ removed: playbooks.length < before });
   }
-  if (path === "/api/internal/license" && method === "GET") return json(LICENSE);
-  if (path === "/api/internal/license" && method === "POST") {
-    return json({ stored: true, detail: "Demo mode: keys are not stored here", restartRequired: false });
+  if (path === "/api/internal/permissions/sessions" && method === "POST") {
+    const { on = [], off = TOOLS } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { on?: string[]; off?: string[] };
+    toolsOn = TOOLS.filter((tool) => on.includes(tool) || (toolsOn.includes(tool) && !off.includes(tool)));
+    return json({ on: toolsOn });
   }
+  if (path === "/api/internal/permissions/settings" && method === "POST") return json({ allowed: true });
   if (path === "/api/internal/consult" && method === "POST") {
     let question = "";
     try {

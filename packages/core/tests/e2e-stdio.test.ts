@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ContextObject } from "../src/engine/types.js";
 
@@ -22,6 +22,7 @@ if (!CLI_BUILT) {
 
 describe.skipIf(!CLI_BUILT)("stdio E2E (built cli.js over a real transport)", () => {
   let dir: string;
+  let home: string;
   let client: Client;
 
   beforeAll(async () => {
@@ -37,9 +38,12 @@ describe.skipIf(!CLI_BUILT)("stdio E2E (built cli.js over a real transport)", ()
     execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" });
     execFileSync("git", ["commit", "-m", "fixture commit"], { cwd: dir, stdio: "pipe" });
 
+    // A home of its own: nothing the developer has set up may help or hinder.
+    home = mkdtempSync(path.join(os.tmpdir(), "cb-e2e-home-"));
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI_PATH, "--root", dir],
+      env: { ...getDefaultEnvironment(), HOME: home, USERPROFILE: home },
     });
     client = new Client({ name: "e2e-stdio-client", version: "0.0.0" });
     await client.connect(transport);
@@ -48,7 +52,38 @@ describe.skipIf(!CLI_BUILT)("stdio E2E (built cli.js over a real transport)", ()
   afterAll(async () => {
     await client?.close();
     rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }, E2E_TIMEOUT);
+
+  it(
+    "advertises the complete local tool set without activation",
+    async () => {
+      const { tools } = await client.listTools();
+      const names = tools.map((tool) => tool.name);
+      const required = [
+        "get_context",
+        "save_session",
+        "continue_thread",
+        "post_task",
+        "remember",
+        "recall",
+        "forget",
+        "distill_playbook",
+        "list_playbooks",
+        "get_playbook",
+        "rm_playbook",
+        "consult",
+        "transcribe_voice",
+      ];
+      expect(names).toEqual(expect.arrayContaining(required));
+      expect(new Set(names).size).toBe(names.length);
+    },
+    E2E_TIMEOUT
+  );
+
+  it("creates no encryption key and no encrypted store just by starting", () => {
+    expect(["memory.key", "memory.db", "playbooks.db"].filter((name) => existsSync(path.join(home, ".ctxfile", name)))).toEqual([]);
+  });
 
   it(
     "lists the get_context tool",

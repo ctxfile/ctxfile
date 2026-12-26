@@ -1,6 +1,7 @@
 import { verifyTaskApproval } from "../approval-keys.js";
 import {
   A2A_TASK_STATE,
+  approvedBefore,
   isOpenState,
   isSideEffect,
   isTaskApproved,
@@ -46,6 +47,9 @@ export interface TaskViewEffect {
   requested_at: string;
   /** What an effect decision binds to; the dashboard echoes it back. */
   effect_hash: string;
+  /** When the user approved exactly this for an earlier claim, so that it may
+      already have been done; null when they never did. */
+  approved_before: string | null;
 }
 
 export interface TaskViewDecision {
@@ -135,6 +139,7 @@ export function taskView(task: TaskRecord, now: number, threadFrozen: boolean): 
   const approved = isTaskApproved(task, now);
   const approval = task.approval;
   const effect = task.pending_effect;
+  const before = approvedBefore(task);
   return {
     task_id: task.task_id,
     thread: line(task.thread),
@@ -179,6 +184,7 @@ export function taskView(task: TaskRecord, now: number, threadFrozen: boolean): 
           details: clean(effect.details),
           requested_at: iso(effect.requested_at),
           effect_hash: effect.effect_hash,
+          approved_before: before === null ? null : iso(before),
         }
       : null,
     effect_decisions: task.effect_decisions.map((d) => ({

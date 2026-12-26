@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["ES2023"], "module": "NodeNext", "moduleResolution": "NodeNext",
+    "strict": true, "noUncheckedIndexedAccess": true, "skipLibCheck": true,
+    "paths": { "ctxfile": ["../../packages/core/dist/index.d.ts"] },
+    "types": ["node"], "noEmit": true, "noUnusedLocals": true
+  },
+  "include": ["bridge/**/*.ts", "shared/**/*.ts"]
+}

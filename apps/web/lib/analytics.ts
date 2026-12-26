@@ -36,7 +36,6 @@ const EVENT_KEYS: Record<string, string> = {
   "Setup command copied": "setup-copied",
   "Extension downloaded": "extension-downloaded",
   "Demo opened": "demo-opened",
-  "Pricing CTA": "pricing-cta",
   "Post read": "post-read",
   "Post CTA": "post-cta",
 };

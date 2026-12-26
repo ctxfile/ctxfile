@@ -58,12 +58,11 @@ describe("SnapshotService", () => {
 });
 
 describe("createRuntime", () => {
-  it("honors overrides and defaults pro to inactive", () => {
+  it("honors overrides", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cb-rt-"));
     try {
       const config = loadConfig({ root: dir });
       const rt = createRuntime(config, { cache: null, connectors: [], summarizer: null });
-      expect(rt.proActive).toBe(false);
       expect(rt.cache).toBeNull();
       expect(rt.connectors).toEqual([]);
     } finally {

@@ -61,15 +61,25 @@ export {
   type RenderedBehavior,
   type UninstallResult,
 } from "./behavior.js";
-export { inspectLicenseKey } from "./license-inspect.js";
+export { capabilities, type Capabilities, type Capability, type CapabilityName, type CapabilityStatus } from "./capabilities.js";
+export { createSessionConnectors } from "./connectors/sessions/index.js";
+export { consult, type ConsultAnswer, type ConsultOptions, type ConsultResult } from "./consult/consult.js";
+export { providersFromConfig, type Provider } from "./consult/providers.js";
+export { KeyUnavailableError } from "./memory/keychain.js";
+export { EncryptedMemoryStore, type MemoryEntry } from "./memory/store.js";
+export { openEncryptedStores, type EncryptedStores } from "./memory/stores.js";
 export {
-  loadProModule,
-  type ProLicenseInfo,
-  type ProMemoryEntry,
-  type ProModule,
-  type ProUiApi,
-  type ProUiFeatures,
-} from "./plugin.js";
+  allowSettings,
+  SESSION_SOURCES,
+  sessionSources,
+  setSessionSources,
+  settingsAllowed,
+  settingsRequest,
+  type SessionSource,
+  type SettingsRequest,
+} from "./permissions.js";
+export { PlaybookLibrary, type PlaybookEntry } from "./prompts/library.js";
+export { transcribeAudio } from "./voice/transcribe.js";
 export {
   formatIngestErrors,
   inferHarnessFromClientName,
@@ -117,6 +127,7 @@ export {
   formatTaskErrors,
   grantedCapabilities,
   isOpenState,
+  isStoppedByFreeze,
   isSideEffect,
   isTaskApproved,
   listTasksSchema,
@@ -134,6 +145,7 @@ export {
   sanitizeTaskText,
   SIDE_EFFECT_CAPABILITIES,
   singleLine,
+  visibleText,
   summarizeTask,
   TASK_AGENT_ACTIONS,
   TASK_CAPABILITIES,
@@ -197,8 +209,10 @@ export {
   verifyTaskApproval,
   type ApprovalKey,
 } from "./approval-keys.js";
+export { CLOSED_GIT_ENV, closedGit, type RunGit } from "./project-git.js";
 export {
   buildContextMemory,
+  cleanMemoryText,
   describeDirectives,
   describeMemoryImport,
   extractJsonPayload,
@@ -227,6 +241,8 @@ export {
 } from "./memory.js";
 export { MemoryStore, type MemoryListScope, type MemoryListStatus } from "./storage/memory-store.js";
 export {
+  RecordTooLargeError,
+  RelayBusyError,
   RelayConflictError,
   SyncClient,
   type LocalBlobSource,

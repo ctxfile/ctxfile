@@ -1,3 +1,4 @@
+import { refusalOf } from "./refusal.js";
 import type { VaultConfig } from "./vault.js";
 
 /**
@@ -33,12 +34,11 @@ async function call(config: VaultConfig, route: string, init: RequestInit, fetch
     ...init,
     headers: { "content-type": "application/json", authorization: `Bearer ${config.token}` },
   });
-  const body = (await response.json().catch(() => ({}))) as { error?: string };
   if (response.status === 404 && route.startsWith("/v1/push")) {
     throw new Error("this relay does not support push yet (relay 0.5.0+)");
   }
-  if (!response.ok) throw new Error(body.error ?? `relay ${route} failed: ${response.status}`);
-  return body;
+  if (!response.ok) throw await refusalOf(response, route);
+  return response.json().catch(() => ({}));
 }
 
 export async function addPushTarget(

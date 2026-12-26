@@ -133,10 +133,88 @@ describe("relay master key", () => {
   });
 });
 
+describe("a vault's data key on the relay", () => {
+  const KEY = Buffer.alloc(32, 7);
+  const OTHER = Buffer.alloc(32, 8);
+
+  async function withRelay(run: (help: {
+    db: RelayDb;
+    vaultId: string;
+    token: string;
+    enroll: (token: string, key: Buffer) => Promise<{ status: number; error?: string }>;
+    stored: () => string | undefined;
+  }) => Promise<void>): Promise<void> {
+    const ctx = createRelayContext(loadRelayConfig({ dataDir: tempDir(), port: 0, registration: "open" }, {}));
+    const running = await startRelay(ctx);
+    try {
+      const { vault, token } = vaultRow(ctx.db, "enroll");
+      await run({
+        db: ctx.db,
+        vaultId: vault.id,
+        token,
+        enroll: async (bearer, key) => {
+          const response = await fetch(`${running.publicUrl}/v1/vaults/enroll-key`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+            body: JSON.stringify({ data_key_b64: key.toString("base64") }),
+          });
+          return { status: response.status, error: ((await response.json()) as { error?: string }).error };
+        },
+        stored: () => {
+          const wrapped = ctx.db.getVault(vault.id)!.wrapped_data_key_b64;
+          return wrapped ? Buffer.from(ctx.keyring.unwrap(wrapped)).toString("hex") : undefined;
+        },
+      });
+    } finally {
+      await running.close();
+      ctx.db.close();
+    }
+  }
+
+  it("is taken from a full device token only", () =>
+    withRelay(async ({ db, vaultId, token, enroll, stored }) => {
+      for (const scopes of [["write:sessions"], ["read:context"]]) {
+        const refused = await enroll(db.createToken(vaultId, "logger", scopes), KEY);
+        expect(refused).toEqual({ status: 403, error: expect.stringContaining("full device token") });
+        expect(stored()).toBeUndefined();
+      }
+      expect((await enroll(token, KEY)).status).toBe(200);
+      expect(stored()).toBe(KEY.toString("hex"));
+    }));
+
+  it("is not replaced by another one, but may be sent again", () =>
+    withRelay(async ({ db, vaultId, token, enroll, stored }) => {
+      expect((await enroll(token, KEY)).status).toBe(200);
+      const refused = await enroll(token, OTHER);
+      expect(refused.status).toBe(409);
+      expect(refused.error).toMatch(/already has another key/);
+      expect((await enroll(token, KEY)).status).toBe(200);
+      expect(stored()).toBe(KEY.toString("hex"));
+      expect(db.auditRows(vaultId).filter((r) => r.action === "vault.enroll_key")).toHaveLength(1);
+    }));
+
+  it("is decided by whoever comes first when two arrive at the same moment", () =>
+    withRelay(async ({ token, enroll, stored }) => {
+      const answers = await Promise.all([enroll(token, KEY), enroll(token, OTHER)]);
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+      expect(stored()).toBe((answers[0]!.status === 200 ? KEY : OTHER).toString("hex"));
+    }));
+
+  it("can be enrolled again by a full device when the relay cannot open its copy any more", () =>
+    withRelay(async ({ db, vaultId, token, enroll, stored }) => {
+      db.setWrappedDataKey(vaultId, loadKeyring(tempDir(), quiet).wrap(new Uint8Array(KEY)));
+      expect((await enroll(db.createToken(vaultId, "logger", ["write:sessions"]), OTHER)).status).toBe(403);
+      expect((await enroll(token, KEY)).status).toBe(200);
+      expect(stored()).toBe(KEY.toString("hex"));
+      const [row] = db.auditRows(vaultId).filter((r) => r.action === "vault.enroll_key");
+      expect(JSON.parse(row!.detail)).toEqual({ keyring: "local-keyring", replaced: "unreadable" });
+    }));
+});
+
 describe("vault deletion", () => {
   it("deletes from a device with ctxfile's deleteVault", async () => {
     const dir = tempDir();
-    const ctx = createRelayContext(loadRelayConfig({ dataDir: dir, port: 0 }, {}));
+    const ctx = createRelayContext(loadRelayConfig({ dataDir: dir, port: 0, registration: "open" }, {}));
     const running = await startRelay(ctx);
     try {
       const { config } = await createVault({
@@ -161,7 +239,7 @@ describe("vault deletion", () => {
   it("deletes everything stored for a vault, only with a full token and an explicit confirmation", async () => {
     const dir = tempDir();
     const ctx = createRelayContext(
-      loadRelayConfig({ dataDir: dir, port: 0, keyring: { secret: newMasterKey(), previous: [], requireSecret: true } }, {})
+      loadRelayConfig({ dataDir: dir, port: 0, registration: "open", keyring: { secret: newMasterKey(), previous: [], requireSecret: true } }, {})
     );
     const running = await startRelay(ctx);
     try {

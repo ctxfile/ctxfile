@@ -109,7 +109,7 @@ Try the [two-turn exercise](/docs/lead), check [provider sign-in](/docs/provider
       },
       {
         q: "Is memory import a paid feature?",
-        a: "No. Memory import is part of the free, Apache-2.0 ctxfile core: the ingest_memory tool, the review queue, the CLI and the dashboard view. Pro's encrypted remember and recall memory is a separate feature.",
+        a: "No. All of ctxfile is free and Apache-2.0, including the ingest_memory tool, the review queue, the CLI and the dashboard view. The encrypted remember and recall memory is a separate store, also free.",
       },
     ],
     body: `Your preference for short answers might belong in every chat. A rule about which database to use probably belongs in just one repository. Exporting both as a single instruction risks carrying a project decision into unrelated work.
@@ -212,7 +212,7 @@ npm install -g ctxfile
 ctxfile memory prompt
 ~~~
 
-Memory import is part of the free, open-source core. The [memory docs](/docs/memory) cover the schema, the scopes, and sync. The [live demo](/demo/) shows the dashboard over a sample project before you install anything.`,
+Memory import is free and open source, like the rest of ctxfile. The [memory docs](/docs/memory) cover the schema, the scopes, and sync. The [live demo](/demo/) shows the dashboard over a sample project before you install anything.`,
   },
   {
     slug: "ai-playbooks-reusable-prompts-from-agent-sessions",
@@ -242,13 +242,13 @@ Memory import is part of the free, open-source core. The [memory docs](/docs/mem
         a: "Only if you choose a cloud provider. With a local Ollama model nothing leaves your machine. Either way, sessions are redacted before storage and the playbook library is encrypted at rest with AES-256-GCM, with the key in your OS keychain.",
       },
       {
-        q: "Are playbooks a Pro feature?",
-        a: "Yes. Playbooks compose session capture, the encrypted store and multi-provider consult, which are ctxfile Pro. The core context engine, threads, connectors and dashboard are free and Apache-2.0.",
+        q: "Do playbooks cost anything?",
+        a: "ctxfile charges nothing for them. They need at least one model for consult. A model on your own computer costs nothing per request, and a cloud provider bills you for what you use.",
       },
     ],
     body: `Imagine a release check that caught a broken migration. The useful part was the order of operations. Your agent checked the rollback path before it ran the happy path. Would the next agent know to do that?
 
-A playbook captures that method in a prompt you can review, edit and run again. Here’s how ctxfile Pro builds one from saved work.
+A playbook captures that method in a prompt you can review, edit and run again. Here’s how ctxfile builds one from saved work.
 
 ## What a playbook is
 
@@ -318,7 +318,7 @@ Playbooks start as a personal tool and become an organisational one without chan
 
 **One developer.** Your own methods, distilled from your own sessions, available in every tool you use. The prompt you refined in Claude Code on Monday is in Cursor's picker on Tuesday.
 
-**A team.** Working state and playbooks live in the project, not in a vendor's account. Commit the context file and a teammate's fresh clone carries it. The shared writable context in ctxfile's Team tier adds per-agent write permissions and a full audit trail, so a playbook can be proposed by one agent, reviewed by a person, and promoted for everyone.
+**A team.** Working state and playbooks live in the project, not in a vendor's account. Commit the context file and a teammate's fresh clone carries it. Playbooks themselves stay on the computer that made them, so share one by copying its text.
 
 **A company.** This is where playbooks turn into something closer to operating procedures for agents. The incident postmortem format your best engineer follows. The onboarding path that works. The compliance checks that must run before a deploy. Distilled from the sessions where they were done right, served to every agent in the organisation, with provenance so you can audit what each agent was told to do. Federation extends the same model across organisation lines: shared, permissioned, encrypted context between companies whose agents collaborate.
 
@@ -333,7 +333,7 @@ The pattern is the same at every scale. Evidence in, method out, served over MCP
 
 ## Getting started
 
-Playbooks are a [Pro](/docs/pro) feature; the context engine underneath is free. Install ctxfile and register it with your client:
+Playbooks are part of ctxfile and need [one model for consult](/docs/pro#consult). Install ctxfile and register it with your client:
 
 ~~~bash
 claude mcp add ctxfile -- npx -y ctxfile
@@ -917,7 +917,7 @@ The real problem is **selection**. Which handful of notes matter for the task in
 
 ## How ctxfile picks notes
 
-ctxfile ships a read-only Obsidian vault connector in the free core, as of v0.4.0. It reads any local folder of Markdown — you do not need Obsidian itself, just the files — and ranks notes into tiers:
+ctxfile ships a read-only Obsidian vault connector as of v0.4.0. It reads any local folder of Markdown — you do not need Obsidian itself, just the files — and ranks notes into tiers:
 
 1. **Pinned notes first.** Add \`ctxfile: pin\` to a note's frontmatter and it is always included. This is your override for the three notes that are always relevant.
 2. **Notes relevant to what you are working on.** Relevance is scored against the tags and title tokens of your recent threads, so the selection shifts as your work does.

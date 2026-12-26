@@ -94,7 +94,7 @@ export interface ContextObject {
   keyFiles: KeyFile[];
   gitState: GitState | null;
   notionPages: NotionPage[];
-  /** Recent agent-session digests (populated by Pro session connectors). */
+  /** Recent agent-session digests (from other tools the user allowed, and from save_session). */
   sessions?: SessionDigest[];
   /** Vault notes surfaced by note connectors (e.g. the Obsidian vault connector). */
   notes?: VaultNote[];

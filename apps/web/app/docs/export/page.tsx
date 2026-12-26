@@ -55,7 +55,8 @@ git add .ctxfile && git commit -m "chore: ship agent context"`}</code>
             <tr>
               <td>full</td>
               <td>
-                Everything: file bodies, Notion content, session digests, session summary. The CLI warns loudly
+                Everything: file bodies, notes, Notion content, session digests, session summary. Only private
+                threads stay out. The CLI warns loudly
                 and suggests gitignoring <code>.ctxfile/</code>; committing this shares private working notes
                 with everyone who can clone.
               </td>
@@ -66,7 +67,9 @@ git add .ctxfile && git commit -m "chore: ship agent context"`}</code>
                 Your allowlist from config, e.g.{" "}
                 <code>{`"export": { "profile": "custom", "include": ["plan", "gitState"] }`}</code>. Sections:{" "}
                 <code>plan</code>, <code>gitState</code>, <code>keyFiles</code>, <code>keyFileContent</code>,{" "}
-                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>.
+                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>, <code>notes</code>,{" "}
+                <code>noteContent</code>. With your chats, notes or Notion pages in it, run{" "}
+                <code>ctxfile export --profile custom</code>: the config alone isn&apos;t enough.
               </td>
             </tr>
           </tbody>
@@ -112,11 +115,9 @@ ctxfile export --stdout > /tmp/context.json   # hand to anything`}</code>
 
       <h2>What export deliberately is not</h2>
       <p>
-        A static artifact, not a connection: no scoped queries, no memory recall, no live updates. Interactive
-        remote access (an MCP endpoint you can point cloud agents at) is planned as{" "}
-        <code>ctxfile serve</code>; its token configuration shape is already reserved in{" "}
-        <Link href="/docs/configuration">configuration</Link> but no listener ships yet. Roadmap-wise, the
-        always-on multi-machine answer is the self-hosted Team hub. See <Link href="/pricing">Pricing</Link>.
+        A static artifact, not a connection: no scoped queries, no memory recall, no live updates. For an
+        MCP endpoint that other programs can reach, use <Link href="/docs/cli">ctxfile serve</Link>. For agents on
+        other machines, run <Link href="/docs/sync">your own relay</Link>.
       </p>
     </Guide>
   );

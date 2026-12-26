@@ -20,6 +20,84 @@ export default function Changelog() {
 
         <div className="log-list">
           <article className="log-entry">
+            <span className="log-date">Next release</span>
+            <div className="log-body">
+              <span className="log-tag">v0.8.0</span>
+              <h2>Everything is free and open source</h2>
+              <p>
+                The paid version is gone. Session history, encrypted memory, consult, playbooks and voice notes
+                are part of ctxfile, under Apache-2.0. The Mac and phone apps moved into the same repository.
+              </p>
+              <ul>
+                <li>
+                  ctxfile reads your chats in other tools only after <code>ctxfile sessions on</code>. If you had
+                  Pro, run it once.
+                </li>
+                <li>
+                  <code>ctxfile allow</code> shows what a project&apos;s settings ask for: model providers, programs,
+                  Notion pages, notes outside the project, another data folder, the usage ping, and who may connect
+                  to <code>ctxfile serve</code>. None of it happens before you say yes. If you already use one of
+                  these, run it once.
+                </li>
+                <li>
+                  <code>ctxfile export</code> holds your chats, notes or Notion pages only when you name the profile
+                  with <code>--profile</code>. If a project&apos;s settings choose such a profile, it says so and
+                  stops.
+                </li>
+                <li>
+                  In <code>.ctxfile.json</code>, <code>~</code> now means your home folder in every path, and a
+                  relative path starts at the project. If your <code>cacheDir</code> had a <code>~</code>, earlier data
+                  is in a folder named <code>~</code> where ctxfile was started.
+                </li>
+                <li>
+                  <code>ctxfile ui</code> has a <a href="/docs/dashboard">map</a> of everything your agents
+                  remember on this computer.
+                </li>
+                <li>
+                  Your memory and playbooks open as before. <code>ctxfile cleanup</code> lists the old license
+                  files, and <code>--yes</code> removes them.
+                </li>
+                <li>
+                  Reading a project&apos;s git status no longer starts programs that the project&apos;s own git settings
+                  name. Until now, a folder someone else prepared could run one when you opened it.
+                </li>
+                <li>
+                  A thread marked private stays on its computer: snapshots, exports and your other devices get
+                  nothing new from it, and nothing can be saved into it through a relay. A session that moves into
+                  one disappears from your vault and your other devices. Removing a session now also erases its
+                  text, on every device that syncs.
+                </li>
+                <li>
+                  One damaged or very large record no longer stops <code>ctxfile sync</code> from sharing the rest,
+                  and a first sync with many records waits for the relay instead of failing.
+                </li>
+                <li>
+                  If you run a relay, update it. A handoff grant that may save could overwrite and read sessions
+                  outside its thread, and an import from another organization could replace yours. If you gave out
+                  a <code>read+ingest</code> grant, look at what it saved with{" "}
+                  <code>ctxfile-relay audit export</code>.
+                </li>
+                <li>
+                  If you run a relay: a new vault on it needs an invite from you,{" "}
+                  <code>ctxfile-relay vaults invite</code>, and a ctxfile of this version to use it. Existing vaults
+                  stay as they are, and <code>--registration open</code> still lets everyone in.
+                </li>
+                <li>
+                  <code>ctxfile activate</code> and <code>ctxfile pro</code> now only explain this, and will be
+                  removed in a later release.
+                </li>
+                <li>
+                  Breaking for programs that import ctxfile: <code>loadProModule</code>,{" "}
+                  <code>inspectLicenseKey</code> and the <code>ProModule</code> types are gone from the package.
+                </li>
+              </ul>
+              <p>
+                Entries below describe each release as it was then, including the former paid version.
+              </p>
+            </div>
+          </article>
+
+          <article className="log-entry">
             <span className="log-date">2026-12-24</span>
             <div className="log-body">
               <span className="log-tag">v0.7.3</span>

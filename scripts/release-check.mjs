@@ -14,7 +14,7 @@ export function preflight(targets, env) {
   return required.filter(name => !env[name]?.trim());
 }
 
-const pages = {
+export const pages = {
   "/": "ctxfile@latest demo",
   "/docs": "ctxfile@latest demo",
   "/mac": "ctxfile for Mac",
@@ -25,12 +25,15 @@ const pages = {
   "/docs/tasks": "post_task",
   "/docs/clients": "Choose which tools to connect",
   "/docs/cli": "ctxfile demo",
-  "/pricing": "Local handoffs are free.",
-  "/welcome": "Thanks for subscribing",
+  "/pricing": "ctxfile is free. All of it.",
+  "/welcome": "You have everything",
   "/setup.md": "~/.ctxfile/client-backups",
   "/llms.txt": "ctxfile@latest demo",
   "/security": "Security overview",
 };
+
+/** Nothing is for sale. A page that still offers something is an old one. */
+const OFFER = /polar\.sh|"price":\s*"[1-9]|Get Pro\b/;
 
 export async function verify(targets, request = fetch, prerequisitesOnly = false) {
   const checks = [];
@@ -60,7 +63,10 @@ export async function verify(targets, request = fetch, prerequisitesOnly = false
       async res => (await res.json()).server?.version === core));
     if (targets.site) {
       for (const [path, marker] of Object.entries(pages)) {
-        checks.push(check("ctxfile.dev" + path, "https://ctxfile.dev" + path, async res => (await res.text()).includes(marker)));
+        checks.push(check("ctxfile.dev" + path, "https://ctxfile.dev" + path, async res => {
+          const text = await res.text();
+          return text.includes(marker) && !OFFER.test(text);
+        }));
       }
     }
     if (targets.ping || targets.site) checks.push(check("ping worker", "https://ping.ctxfile.dev/healthz", async res => {

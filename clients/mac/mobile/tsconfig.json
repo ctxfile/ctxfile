@@ -1,0 +1,13 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["jest", "@webgpu/types"],
+    // The shared folder uses this app's packages, not the Mac app's.
+    "paths": { "@noble/*": ["./node_modules/@noble/*"] }
+  },
+  "include": ["index.ts", "src", "tests", "../shared"]
+}

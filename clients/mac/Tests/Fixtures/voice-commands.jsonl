@@ -1,0 +1,18 @@
+{"type":"configure","provider":"grok","key":"k","model":"m","voice":"eve","edits":true,"control":true,"memory":true,"models":{"claude":"opus"},"root":"/tmp/shop","folders":["/tmp/shop"],"reference":"Notes","thread":"7E9B1C52-4C0D-4E6B-9F6A-2B1D3C4E5F60","private":true,"phone":true,"attentive":true,"hears":true}
+{"type":"configure","provider":"practice","key":"","edits":false,"control":false,"memory":false,"models":{},"folders":[],"reference":"","private":false,"phone":false,"attentive":false,"hears":false}
+{"type":"start"}
+{"type":"stop"}
+{"type":"interrupt"}
+{"type":"renew"}
+{"type":"mute","on":true}
+{"type":"text","text":"Hey Claude"}
+{"type":"cancel","job":"1"}
+{"type":"finish","job":"1"}
+{"type":"audio","data":"AAD/fw=="}
+{"type":"prefer","kind":"coding","agent":"claude"}
+{"type":"prefer","kind":"review"}
+{"type":"prefer","kind":"writing","agent":"ask"}
+{"type":"name","name":"Jarvis"}
+{"type":"setup","on":true,"hears":true}
+{"type":"called"}
+{"type":"answer","request":"r-1","allow":true}

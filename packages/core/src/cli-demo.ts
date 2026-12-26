@@ -29,7 +29,7 @@ export interface DemoCall {
 export async function runDemo(call: (options: DemoCall) => Promise<string>): Promise<void> {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctxfile-demo-"));
   try {
-    const config = { ...loadConfig({ root, env: {} }), cacheDir: root };
+    const config = { ...loadConfig({ root, env: {} }), cacheDir: root, ownDir: root };
     const ingest = new IngestStore(":memory:");
     try {
       const saved = await call({ config, ingest, clientName: "claude-code", tool: "save_session", args: sample });

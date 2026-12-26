@@ -76,6 +76,7 @@ const EFFECT = task("t_bbbbbbbbbbbbbbbbbbbb", {
     details: DETAILS,
     requested_at: PAST,
     effect_hash: "e".repeat(64),
+    approved_before: null,
   },
 });
 
@@ -221,6 +222,18 @@ describe("Tasks view", () => {
     });
   });
 
+  it.each([
+    { when: "says when you approved the very same effect before", approved_before: PAST, lines: 1 },
+    { when: "says nothing of an earlier approval when there was none", approved_before: null, lines: 0 },
+  ])("$when", async ({ approved_before, lines }) => {
+    const asked = task(EFFECT.task_id, { ...EFFECT, pending_effect: EFFECT.pending_effect && { ...EFFECT.pending_effect, approved_before } });
+    installFetch({ "GET /api/internal/tasks": () => jsonResponse(200, list({ tasks: [asked] })) });
+    renderTasks(vi.fn());
+    fireEvent.click(await screen.findByRole("button", { name: "Review effect: Push the fix" }));
+    const dialog = screen.getByRole("dialog", { name: "Approve this effect?" });
+    expect(within(dialog).queryAllByText(/approved exactly this once before.*may already have been done/)).toHaveLength(lines);
+  });
+
   it("denies an effect with the person's reason", async () => {
     const calls = installFetch();
     renderTasks(vi.fn());
@@ -289,6 +302,7 @@ describe("Tasks view", () => {
     });
     renderTasks(vi.fn());
     const toggle = await screen.findByRole("switch", { name: "Tasks for every agent" });
+    await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toHaveAttribute("aria-checked", "true");
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false"));
@@ -300,6 +314,37 @@ describe("Tasks view", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /turn tasks on/i }));
     await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true"));
     expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([{ off: true }, { off: false }]);
+  });
+
+  it("keeps saying why tasks are still off after they were turned on, until they are on", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const why = "Tasks are still OFF for this project: an older version of ctxfile stored that in /data/other. Run 'ctxfile allow', then 'ctxfile tasks on' again.";
+    let off = true;
+    installFetch({
+      "GET /api/internal/tasks": () => jsonResponse(200, list({ off })),
+      "POST /api/internal/tasks/switch": () => jsonResponse(409, { error: why }),
+    });
+    renderTasks(vi.fn());
+    fireEvent.click(await screen.findByRole("switch", { checked: false }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /turn tasks on/i }));
+
+    // Only there, not also in a message that goes away while the user is still reading it.
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.queryByText(/^Tasks are off\. Every agent/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const poll = () => act(async () => void (await vi.advanceTimersByTimeAsync(TASK_POLL_MS)));
+    await poll();
+    expect(screen.getByText(why)).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+
+    off = false;
+    await poll();
+    await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByText(why)).toBeNull();
+    // Turned off again later, it is just off.
+    off = true;
+    await poll();
+    expect(await screen.findByText(/^Tasks are off\. Every agent/)).toBeInTheDocument();
   });
 
   it("polls every 10 seconds while open, and stops when closed", async () => {

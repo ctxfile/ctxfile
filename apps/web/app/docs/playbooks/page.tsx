@@ -4,24 +4,24 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Playbooks",
   description:
-    "Use ctxfile Pro to turn a successful session into a reusable prompt. Review it, then give another agent the same steps.",
+    "Turn a successful session into a reusable prompt. Review it, then give another agent the same steps.",
 };
 
 export default function PlaybooksPage() {
   return (
     <Guide
-      group="Pro & Sync"
+      group="Features"
       title="Turn sessions into playbooks"
       topic="list"
       summary={
         <>
-          With Pro, distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.
+          Distill a repeatable method from saved sessions. Review the reusable prompt for private details before applying it to a new project or passing it to another agent.
         </>
       }
     >
       <p>
-        This is a <a href="/docs/pro">Pro</a> feature: it composes session capture, the encrypted store, and
-        multi-provider consult.
+        Playbooks need at least one model under <code>consult.providers</code>. See{" "}
+        <a href="/docs/pro#playbooks">Turn features on</a>.
       </p>
 
       <h2>How it works</h2>
@@ -31,20 +31,21 @@ export default function PlaybooksPage() {
           full <a href="/docs/webchat">transcripts</a>.
         </li>
         <li>
-          Ask any connected agent: <em>&quot;distill a playbook from the &lt;thread&gt; thread&quot;</em>.
+          Ask an agent connected on this computer: <em>&quot;distill a playbook from the &lt;thread&gt; thread&quot;</em>.
           The <code>distill_playbook</code> tool runs your sessions through the models configured under{" "}
           <code>consult.providers</code>: a local Ollama model means <strong>nothing leaves your
           machine</strong>; a cloud key is your explicit choice.
         </li>
         <li>
-          Candidates land in the playbook library: encrypted at rest (AES-256-GCM, key in your OS keychain),
-          provenance on every entry (which model, which sessions), redacted before write like everything
-          ctxfile stores.
+          Candidates land in the playbook library. The prompt is encrypted at rest (AES-256-GCM, key in your OS keychain, or in a file only you can read where there is none).
+          Its title and source are not encrypted, so that lists work without the key; the source says which
+          model made it and names the thread. All of it is redacted before write like everything ctxfile stores.
         </li>
         <li>
           Reuse anywhere: playbooks appear in the <code>ctxfile ui</code> dashboard with one-click copy, and
-          they are also served as <strong>native MCP prompts</strong>, so clients with a prompt picker list
-          them automatically. No copy-paste between tools.
+          the newest 50 are also served as <strong>native MCP prompts</strong> to clients that start ctxfile on
+          this computer (stdio), so those with a prompt picker list them automatically. Clients connected through{" "}
+          <code>ctxfile serve</code> don&apos;t get them.
         </li>
       </ol>
 

@@ -82,6 +82,16 @@ export interface ApproverKeyRow {
   added_at: number;
 }
 
+export interface NewVault {
+  name: string;
+  mode: "standard" | "strict";
+  salt_b64: string;
+  kdf_ops: number | null;
+  kdf_mem: number | null;
+  wrapped_passphrase_b64: string;
+  wrapped_recovery_b64: string;
+}
+
 export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -89,6 +99,9 @@ export function hashToken(token: string): string {
 export function mintToken(): string {
   return `ctx_${randomBytes(32).toString("base64url")}`;
 }
+
+/** Where a vault leaves traces once somebody works with it. */
+const USED_TABLES = ["blobs", "federation_grants", "federation_imports", "approver_keys", "push_outbox", "push_targets"];
 
 export class RelayDb {
   readonly db: Database.Database;
@@ -136,6 +149,17 @@ export class RelayDb {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (vault_id, id)
       );
+      CREATE TABLE IF NOT EXISTS vault_invites (
+        code_hash TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+      -- Vaults made for an invite, by whoever knows the word they began with.
+      CREATE TABLE IF NOT EXISTS invited_vaults (
+        code_hash TEXT PRIMARY KEY,
+        request_hash TEXT NOT NULL,
+        vault_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS federation_grants (
         id TEXT PRIMARY KEY,
         vault_id TEXT NOT NULL,
@@ -147,6 +171,13 @@ export class RelayDb {
         created_at INTEGER NOT NULL,
         doc_json TEXT NOT NULL,
         sig_b64 TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS federation_imports (
+        vault_id TEXT NOT NULL,
+        blob_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (vault_id, blob_id)
       );
       CREATE TABLE IF NOT EXISTS trusted_orgs (
         org_id TEXT PRIMARY KEY,
@@ -181,33 +212,85 @@ export class RelayDb {
       audit trail keeps its rows (ids and counts only) plus one for the
       deletion. Returns false if there was no such vault. */
   deleteVault(vaultId: string, actor: string): boolean {
-    const existed = this.db.transaction(() => {
-      const row = this.db.prepare("SELECT id FROM vaults WHERE id = ?").get(vaultId);
-      if (!row) return false;
-      const tables = ["blobs", "tokens", "federation_grants", "approver_keys", "push_outbox", "push_targets"];
-      for (const table of tables) {
-        const present = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
-        if (present) this.db.prepare(`DELETE FROM ${table} WHERE vault_id = ?`).run(vaultId);
-      }
-      this.db.prepare("DELETE FROM vaults WHERE id = ?").run(vaultId);
-      this.audit({ vaultId, actor, action: "vault.delete" });
-      return true;
-    })();
+    const existed = this.db.transaction(() => this.eraseVault(vaultId, actor))();
     // Fold the write-ahead log back into the main file so the old pages do
     // not survive there either.
     if (existed) this.db.pragma("wal_checkpoint(TRUNCATE)");
     return existed;
   }
 
-  createVault(input: {
-    name: string;
-    mode: "standard" | "strict";
-    salt_b64: string;
-    kdf_ops: number | null;
-    kdf_mem: number | null;
-    wrapped_passphrase_b64: string;
-    wrapped_recovery_b64: string;
-  }): { vault: VaultRow; token: string } {
+  private eraseVault(vaultId: string, actor: string): boolean {
+    if (!this.getVault(vaultId)) return false;
+    for (const table of ["tokens", "invited_vaults", ...USED_TABLES]) {
+      if (this.hasTable(table)) this.db.prepare(`DELETE FROM ${table} WHERE vault_id = ?`).run(vaultId);
+    }
+    this.db.prepare("DELETE FROM vaults WHERE id = ?").run(vaultId);
+    this.audit({ vaultId, actor, action: "vault.delete" });
+    return true;
+  }
+
+  private hasTable(table: string): boolean {
+    return this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+  }
+
+  /** Whether nothing was ever done with a vault: it has the token it was made with, and nothing else. */
+  private isUntouched(vaultId: string): boolean {
+    const tokens = this.db.prepare("SELECT COUNT(*) AS n FROM tokens WHERE vault_id = ?").get(vaultId) as { n: number };
+    const used = (table: string): boolean =>
+      this.hasTable(table) && this.db.prepare(`SELECT 1 FROM ${table} WHERE vault_id = ? LIMIT 1`).get(vaultId) !== undefined;
+    return tokens.n === 1 && !USED_TABLES.some(used);
+  }
+
+  /** A code that lets whoever holds it create one vault while registration is closed. */
+  createVaultInvite(expiresAt: number): string {
+    const code = `ctxi_${randomBytes(32).toString("base64url")}`;
+    for (const table of ["vault_invites", "invited_vaults"]) this.db.prepare(`DELETE FROM ${table} WHERE expires_at < ?`).run(Date.now());
+    this.db.prepare("INSERT INTO vault_invites (code_hash, expires_at) VALUES (?, ?)").run(hashToken(code), expiresAt);
+    return code;
+  }
+
+  /** Whether this code still stands for a vault, be it one that was begun and may have to be begun again. */
+  inviteHolds(code: string, now = Date.now()): boolean {
+    const holds = (table: string): boolean =>
+      this.db.prepare(`SELECT 1 FROM ${table} WHERE code_hash = ? AND expires_at >= ?`).get(hashToken(code), now) !== undefined;
+    return holds("vault_invites") || holds("invited_vaults");
+  }
+
+  /** Creates a vault for an invite and uses the invite up; null when it no
+      longer holds. Whoever began with a word of their own (`requestId`) may ask
+      again with the same one, for the case that our answer never arrived: that
+      puts a new vault in place of the first, as long as nobody has used it. */
+  createInvitedVault(code: string, input: NewVault, requestId?: string): { vault: VaultRow; token: string } | null {
+    return this.db.transaction(() => {
+      const expiresAt = this.useInvite(code) ?? (requestId ? this.beginAgain(code, requestId) : null);
+      if (expiresAt === null) return null;
+      const created = this.createVault(input);
+      if (requestId) {
+        this.db
+          .prepare("INSERT INTO invited_vaults (code_hash, request_hash, vault_id, expires_at) VALUES (?, ?, ?, ?)")
+          .run(hashToken(code), hashToken(requestId), created.vault.id, expiresAt);
+      }
+      return created;
+    }).immediate();
+  }
+
+  /** Uses an invite up. Says until when it was good, or null when it was not. */
+  private useInvite(code: string): number | null {
+    const used = this.db.prepare("DELETE FROM vault_invites WHERE code_hash = ? AND expires_at >= ? RETURNING expires_at").get(hashToken(code), Date.now());
+    return (used as { expires_at: number } | undefined)?.expires_at ?? null;
+  }
+
+  /** Erases the vault that this request made before. Says until when its invite is good, or null when it may not begin again. */
+  private beginAgain(code: string, requestId: string): number | null {
+    const begun = this.db
+      .prepare("SELECT vault_id, expires_at FROM invited_vaults WHERE code_hash = ? AND request_hash = ? AND expires_at >= ?")
+      .get(hashToken(code), hashToken(requestId), Date.now()) as { vault_id: string; expires_at: number } | undefined;
+    if (!begun || !this.isUntouched(begun.vault_id)) return null;
+    this.eraseVault(begun.vault_id, "invite");
+    return begun.expires_at;
+  }
+
+  createVault(input: NewVault): { vault: VaultRow; token: string } {
     const id = randomUUID();
     const now = Date.now();
     this.db
@@ -342,6 +425,44 @@ export class RelayDb {
         .run(vaultId, id, meta.version, meta.deleted ? 1 : 0, Buffer.from(data), Date.now());
       return "stored";
     }).immediate();
+  }
+
+  /** Stores a record that came from another hub and remembers which vault there
+      it came from. While the blob keeps this version, nobody here changed it. */
+  putImportedBlob(vaultId: string, meta: SyncBlobMeta, data: Uint8Array, expected: number | null, source: string): BlobPutResult {
+    return this.db.transaction((): BlobPutResult => {
+      const result = this.putBlobIf(vaultId, meta.id, meta, data, expected);
+      if (result === "stored") {
+        this.db
+          .prepare(
+            `INSERT INTO federation_imports (vault_id, blob_id, source, version) VALUES (?, ?, ?, ?)
+             ON CONFLICT (vault_id, blob_id) DO UPDATE SET source = excluded.source, version = excluded.version`
+          )
+          .run(vaultId, meta.id, source, meta.version);
+      }
+      return result;
+    }).immediate();
+  }
+
+  /** Where a blob was last imported from, and as which version; null for a vault's own. */
+  importOf(vaultId: string, blobId: string): { source: string; version: number } | null {
+    const row = this.db.prepare("SELECT source, version FROM federation_imports WHERE vault_id = ? AND blob_id = ?").get(vaultId, blobId) as
+      | { source: string; version: number }
+      | undefined;
+    return row ?? null;
+  }
+
+  /** The threads that relays up to 0.5.0 imported from an organization. They
+      kept no rows in federation_imports; later ones also audit what they skipped. */
+  unrecordedImports(vaultId: string, org: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(detail, '$.thread') AS thread FROM audit
+         WHERE vault_id = ? AND action = 'federation.import' AND actor = ?
+           AND json_extract(detail, '$.skipped') IS NULL AND json_type(detail, '$.thread') = 'text'`
+      )
+      .all(vaultId, `org:${org}`) as { thread: string }[];
+    return rows.map((r) => r.thread);
   }
 
   getBlobMeta(vaultId: string, id: string): SyncBlobMeta | null {

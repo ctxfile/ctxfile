@@ -10,7 +10,7 @@ export class SnapshotCache {
     mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
-    // agent_id namespaces entries per AI-employee identity (Pro roadmap);
+    // agent_id namespaces entries per AI-employee identity;
     // v1 has a single implicit agent, "default".
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS snapshots (

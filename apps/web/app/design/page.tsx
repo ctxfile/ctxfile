@@ -44,8 +44,8 @@ const SIGNAL_TOKENS: Token[] = [
   { varName: "--err", dark: "#ff5c50", light: "#bf2f24", role: "Errors, destructive" },
   { varName: "--info", dark: "#7aa2ff", light: "#2f5fd1", role: "Neutral information" },
   { varName: "--redact", dark: "#b892ff", light: "#6a3ecb", role: "Redaction counts" },
-  { varName: "--pro", dark: "#e3b25a", light: "#8a6210", role: "Pro tier" },
-  { varName: "--sync", dark: "#4ec4e6", light: "#076887", role: "Sync tier, vault" },
+  { varName: "--amber", dark: "#e3b25a", light: "#8a6210", role: "Waiting, stale" },
+  { varName: "--sync", dark: "#4ec4e6", light: "#076887", role: "Sync, vault" },
 ];
 
 const SAMPLE = `{
@@ -117,14 +117,14 @@ export default function Design() {
             <p className="eyebrow">Signals</p>
             <h2>Small, vivid, never a wall</h2>
             <p>
-              Orange marks actions and active connections. Green, amber and red indicate status. Violet marks redactions, gold identifies Pro and cyan identifies Sync.
+              Orange marks actions and active connections. Green, amber and red indicate status. Violet marks redactions, gold marks what is waiting or stale and cyan identifies Sync.
             </p>
           </div>
           <div className="component-specimens">
             <div className="component-specimen">
               <span className="t-label">LED lamps</span>
               <div className="specimen-row">
-                {(["accent", "ok", "warn", "err", "pro", "sync"] as const).map((tone) => (
+                {(["accent", "ok", "warn", "err", "amber", "sync"] as const).map((tone) => (
                   <span key={tone} className="chip">
                     <span className="led" data-tone={tone} /> {tone}
                   </span>
@@ -152,7 +152,6 @@ export default function Design() {
                 <span className="chip" data-tone="sync">
                   synced
                 </span>
-                <span className="pro-chip">PRO</span>
               </div>
             </div>
           </div>
@@ -222,9 +221,6 @@ export default function Design() {
                 <a className="btn-ghost" href="/docs">
                   Read the docs
                 </a>
-                <a className="btn-pro" href="/pricing">
-                  Pro: $12/month
-                </a>
                 <a className="nav-cta" href="/#install">
                   Install
                 </a>
@@ -232,7 +228,7 @@ export default function Design() {
             </div>
 
             <div className="component-specimen">
-              <span className="t-label">Connector rows · running / ok / skipped / locked</span>
+              <span className="t-label">Connector rows · running / ok / skipped / off</span>
               <div className="connector-row" data-state="running">
                 <span className="row-light" aria-hidden="true" />
                 <span className="row-name">file</span>
@@ -251,12 +247,10 @@ export default function Design() {
                 <span className="row-detail">not configured (opt-in)</span>
                 <span className="row-ms">2ms</span>
               </div>
-              <div className="connector-row" data-state="locked">
+              <div className="connector-row" data-state="idle">
                 <span className="row-light" aria-hidden="true" />
                 <span className="row-name">sessions</span>
-                <span className="row-detail">
-                  claude code · cursor <span className="pro-chip">PRO</span>
-                </span>
+                <span className="row-detail">off until you turn it on</span>
                 <span className="row-ms" />
               </div>
             </div>

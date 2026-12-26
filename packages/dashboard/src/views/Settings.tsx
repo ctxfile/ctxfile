@@ -1,100 +1,53 @@
-import { useState } from "react";
-import { api, ServerGoneError } from "../lib/api";
 import { formatDuration } from "../lib/format";
-import type { DashboardState } from "../lib/types";
+import type { CapabilityName, CapabilityStatus, DashboardState } from "../lib/types";
+import type { ViewId } from "../lib/views";
+import { AllowSettings } from "../components/AllowSettings";
 import { Icon, type IconName } from "../components/Icon";
-import { StatusPill } from "../components/StatusPill";
-import { useToast } from "../components/Toast";
+import { StatusPill, type PillStatus } from "../components/StatusPill";
 
 export interface SettingsProps {
   state: DashboardState;
+  onNavigate: (view: ViewId) => void;
+  onSettingsAllowed: () => void;
   onServerGone: () => void;
 }
 
-/** Warn threshold for the expiry line: under 30 days renders amber. */
-const EXPIRY_WARN_DAYS = 30;
+const FEATURES: { name: CapabilityName; label: string; icon: IconName; view?: ViewId }[] = [
+  { name: "sessions", label: "Sessions", icon: "sessions", view: "sessions" },
+  { name: "memory", label: "Agent memory", icon: "memory", view: "memory" },
+  { name: "playbooks", label: "Playbooks", icon: "playbooks", view: "playbooks" },
+  { name: "consult", label: "Consult", icon: "consult", view: "consult" },
+  { name: "voice", label: "Voice notes", icon: "cpu" },
+];
 
-interface ExpiryDisplay {
-  label: string;
-  warn: boolean;
-}
-
-function expiryDisplay(expiresAt: string, now = Date.now()): ExpiryDisplay | null {
-  const expires = new Date(expiresAt);
-  if (Number.isNaN(expires.getTime())) return null;
-  const date = expires.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  const daysLeft = Math.floor((expires.getTime() - now) / 86_400_000);
-  if (daysLeft < 0) return { label: `expired ${date}`, warn: true };
-  return {
-    label: `expires ${date} · ${daysLeft} day${daysLeft === 1 ? "" : "s"} left`,
-    warn: daysLeft < EXPIRY_WARN_DAYS,
-  };
-}
-
-const FEATURE_META: Record<"sessions" | "memory" | "consult" | "voice", { label: string; icon: IconName; blurb: string }> = {
-  sessions: { label: "Sessions", icon: "sessions", blurb: "Digests from eight agent tools" },
-  memory: { label: "Memory & playbooks", icon: "memory", blurb: "Encrypted, provenance-stamped" },
-  consult: { label: "Consult", icon: "consult", blurb: "Several providers, one question" },
-  voice: { label: "Voice", icon: "cpu", blurb: "Repo-aware whisper.cpp input" },
+const STATUS: Record<CapabilityStatus, { pill: PillStatus; label: string }> = {
+  ready: { pill: "ok", label: "ready" },
+  off: { pill: "pending", label: "off" },
+  missing: { pill: "pending", label: "needs setup" },
+  needs_ok: { pill: "running", label: "needs your OK" },
 };
 
-export function Settings({ state, onServerGone }: SettingsProps) {
-  const { config, license } = state;
-  const info = license.licenseInfo;
-  const infoTier = info?.tier ?? null;
-  const infoExpiresAt = info?.expiresAt ?? null;
-  const tier = !license.active ? "Core (free)" : infoTier !== null ? infoTier.charAt(0).toUpperCase() + infoTier.slice(1) : "Pro";
-  const expiry = license.active && infoExpiresAt !== null ? expiryDisplay(infoExpiresAt) : null;
-  const [key, setKey] = useState("");
-  const [activating, setActivating] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const { toast } = useToast();
+export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }: SettingsProps) {
+  const { config, capabilities, permissions } = state;
+  const { notion, ollama, consult, telemetry } = config;
+  const models = consult.providers.filter(({ remote, status }) => remote && status === "ready");
+  const pages = `${notion.pageCount} page${notion.pageCount === 1 ? "" : "s"}`;
+  const summarizer = `${ollama.model ?? "default model"} @ ${ollama.baseUrl}`;
 
+  /** What really calls out as things stand, not what is only set. */
   const remoteOptIns: { label: string; detail: string; icon: IconName }[] = [
-    ...(config.notion.configured
-      ? [{ label: "Notion", detail: `${config.notion.pageCount} page${config.notion.pageCount === 1 ? "" : "s"}`, icon: "notion" as IconName }]
-      : []),
-    ...(config.ollama.summarize
-      ? [{ label: "Ollama summarize", detail: `${config.ollama.model ?? "default model"} @ ${config.ollama.baseUrl}`, icon: "cpu" as IconName }]
-      : []),
-    ...(config.consult.providers.length > 0
-      ? [{ label: "Consult providers", detail: config.consult.providers.map((p) => p.type).join(", "), icon: "consult" as IconName }]
-      : []),
-    ...(config.telemetry.enabled ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as IconName }] : []),
+    ...(notion.status === "ready" ? [{ label: "Notion", detail: pages, icon: "notion" as const }] : []),
+    ...(ollama.status === "ready" && ollama.remote ? [{ label: "Ollama summarize", detail: summarizer, icon: "cpu" as const }] : []),
+    ...(models.length > 0 ? [{ label: "Consult providers", detail: models.map(({ type }) => type).join(", "), icon: "consult" as const }] : []),
+    ...(telemetry.status === "ready" ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as const }] : []),
   ];
-
-  const activate = (): void => {
-    const trimmed = key.trim();
-    if (trimmed === "" || activating) return;
-    setActivating(true);
-    setResult(null);
-    api
-      .activateLicense(trimmed)
-      .then((res) => {
-        setActivating(false);
-        setResult({
-          ok: true,
-          message: `${res.detail}${res.restartRequired ? ". Restart ctxfile to apply." : ""}`,
-        });
-        setKey("");
-        toast("License stored", "ok");
-      })
-      .catch((err: unknown) => {
-        setActivating(false);
-        if (err instanceof ServerGoneError) {
-          onServerGone();
-          return;
-        }
-        setResult({ ok: false, message: err instanceof Error ? err.message : "activation failed" });
-      });
-  };
 
   return (
     <div className="view">
       <header className="view-header">
         <div>
           <h1>Settings</h1>
-          <p className="view-sub">Resolved configuration, connectors, license, and the privacy posture of this install.</p>
+          <p className="view-sub">What works here, how it is configured, and what may leave this computer.</p>
         </div>
         <span className="chip mono">ctxfile v{state.version}</span>
       </header>
@@ -128,6 +81,17 @@ export function Settings({ state, onServerGone }: SettingsProps) {
         </div>
       </section>
 
+      {permissions.settings !== null && !permissions.settings.allowed && (
+        <AllowSettings request={permissions.settings} onAllowed={onSettingsAllowed} onServerGone={onServerGone} />
+      )}
+
+      {permissions.settings?.restart && (
+        <div className="banner banner-warn" role="status">
+          <Icon name="refresh" size={15} />
+          <span>Restart ctxfile, here and in your AI tools, so that it uses the data folder you allowed.</span>
+        </div>
+      )}
+
       <div className="settings-grid">
         <section className="panel">
           <div className="panel-title">
@@ -157,94 +121,55 @@ export function Settings({ state, onServerGone }: SettingsProps) {
             <SettingRow
               icon="notion"
               name="Notion"
-              on={config.notion.configured}
-              detail={config.notion.configured ? `${config.notion.pageCount} pages` : "not configured"}
-            />
-            <SettingRow
-              icon="cpu"
-              name="Ollama summarize"
-              on={config.ollama.summarize}
-              detail={config.ollama.summarize ? `${config.ollama.model ?? "default model"} @ ${config.ollama.baseUrl}` : "off"}
-            />
-            <SettingRow
-              icon="consult"
-              name="Consult"
-              on={config.consult.providers.length > 0}
+              status={notion.status}
               detail={
-                config.consult.providers.length > 0
-                  ? config.consult.providers.map((p) => `${p.type}${p.model !== null ? `:${p.model}` : ""}`).join(", ")
-                  : "no providers"
+                notion.status === "off"
+                  ? "not configured"
+                  : notion.status !== "missing"
+                    ? pages
+                    : notion.configured
+                      ? "Name the pages to read under notion.pageIds in .ctxfile.json."
+                      : "Set NOTION_TOKEN in the environment ctxfile starts in."
               }
             />
-            <SettingRow icon="cpu" name="Voice (whisper.cpp)" on={config.voice.configured} detail={config.voice.configured ? "configured" : "not configured"} />
+            <SettingRow icon="cpu" name="Ollama summarize" status={ollama.status} detail={ollama.status === "off" ? "off" : summarizer} />
           </div>
         </section>
 
-        <section className="panel license-panel">
+        <section className="panel features-panel" aria-label="Features">
           <div className="panel-title">
             <span className="git-col-title">
-              <Icon name="key" size={13} />
-              License
+              <Icon name="sparkle" size={13} />
+              Features
             </span>
-            {license.active ? (
-              <StatusPill status="ok" label="active" />
-            ) : license.installed ? (
-              <StatusPill status="error" label={license.status ?? "inactive"} />
-            ) : (
-              <StatusPill status="pending" label="core (free)" />
-            )}
           </div>
-          <dl className="kv">
-            <KV k="tier" v={tier} />
-            {license.installed && license.status !== null && <KV k="status" v={license.status} />}
-          </dl>
-          {expiry !== null && (
-            <div className={`license-expiry mono${expiry.warn ? " license-expiry-warn" : ""}`}>{expiry.label}</div>
-          )}
           <div className="feature-grid">
-            {(["sessions", "memory", "consult", "voice"] as const).map((feature) => {
-              const on = license.features[feature];
-              const meta = FEATURE_META[feature];
-              return (
-                <div key={feature} className={`feature-tile${on ? " is-on" : ""}`}>
+            {FEATURES.map(({ name, label, icon, view }) => {
+              const { status, detail } = capabilities[name];
+              const tile = (
+                <>
                   <span className="feature-tile-icon">
-                    <Icon name={on ? "check" : meta.icon} size={14} />
+                    <Icon name={status === "ready" ? "check" : icon} size={14} />
                   </span>
                   <span className="feature-tile-text">
-                    <span className="feature-tile-name">{meta.label}</span>
-                    <span className="feature-tile-blurb">{meta.blurb}</span>
+                    <span className="feature-tile-name">{label}</span>
+                    <span className="feature-tile-blurb">{detail}</span>
                   </span>
-                  <span className={`chip${on ? " chip-ok" : ""}`}>{feature}</span>
+                  <StatusPill status={STATUS[status].pill} label={STATUS[status].label} />
+                </>
+              );
+              const className = `feature-tile${status === "ready" ? " is-on" : ""}`;
+              return view === undefined ? (
+                <div key={name} className={className}>
+                  {tile}
                 </div>
+              ) : (
+                <button key={name} type="button" className={className} onClick={() => onNavigate(view)}>
+                  {tile}
+                </button>
               );
             })}
           </div>
-          <div className="license-form">
-            <input
-              type="text"
-              className="input mono"
-              placeholder="Paste license key…"
-              aria-label="License key"
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") activate();
-              }}
-            />
-            <button type="button" className="btn btn-primary" onClick={activate} disabled={activating || key.trim() === ""}>
-              {activating ? <Icon name="refresh" size={14} className="spin" /> : <Icon name="key" size={14} />}
-              {activating ? "Activating…" : "Activate"}
-            </button>
-          </div>
-          <p className="license-note">
-            Keys verify locally with Ed25519. You can also run <code className="inline-code">ctxfile activate</code> and paste the key when asked.
-          </p>
-          {result !== null && (
-            <div className={`banner ${result.ok ? "banner-ok" : "banner-err"}`} role="status">
-              <Icon name={result.ok ? "check" : "alert"} size={15} />
-              <span>{result.message}</span>
-            </div>
-          )}
         </section>
 
         <section className="panel">
@@ -258,11 +183,11 @@ export function Settings({ state, onServerGone }: SettingsProps) {
             <SettingRow
               icon="globe"
               name="Telemetry"
-              on={config.telemetry.enabled}
-              detail={config.telemetry.enabled ? "enabled (opt-in)" : "off (default)"}
+              status={telemetry.status}
+              detail={telemetry.status === "off" ? "off (default)" : "a weekly usage ping, without any content (opt-in)"}
             />
-            <SettingRow icon="shield" name="Redaction" on detail="everything ingested passes redactContent()" />
-            <SettingRow icon="eye-off" name="Denied paths" on detail=".env*, keys, credentials (never read)" />
+            <SettingRow icon="shield" name="Redaction" status="ready" detail="everything ingested passes redactContent()" />
+            <SettingRow icon="eye-off" name="Denied paths" status="ready" detail=".env*, keys, credentials (never read)" />
           </div>
         </section>
       </div>
@@ -291,9 +216,10 @@ function KV({ k, v, mono = false }: { k: string; v: string | string[]; mono?: bo
   );
 }
 
-function SettingRow({ icon, name, on, detail }: { icon: IconName; name: string; on: boolean; detail: string }) {
+function SettingRow({ icon, name, status, detail }: { icon: IconName; name: string; status: CapabilityStatus; detail: string }) {
+  const { pill, label } = STATUS[status];
   return (
-    <div className="setting-row" data-status={on ? "ok" : "pending"}>
+    <div className="setting-row" data-status={pill}>
       <span className="setting-icon" aria-hidden="true">
         <Icon name={icon} size={14} />
       </span>
@@ -301,7 +227,7 @@ function SettingRow({ icon, name, on, detail }: { icon: IconName; name: string; 
         <span className="setting-name">{name}</span>
         <span className="setting-detail">{detail}</span>
       </span>
-      <StatusPill status={on ? "ok" : "pending"} label={on ? "on" : "off"} />
+      <StatusPill status={pill} label={status === "ready" ? "on" : label} />
     </div>
   );
 }

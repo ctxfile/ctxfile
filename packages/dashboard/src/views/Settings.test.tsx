@@ -1,95 +1,115 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
-import type { DashboardState, LicenseState } from "../lib/types";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { dashboardState, FRESH_CAPABILITIES } from "../test-state";
+import type { CapabilityStatus, DashboardConfig, DashboardState } from "../lib/types";
 import { Settings } from "./Settings";
 
-const DAY_MS = 86_400_000;
-
-function makeState(license: Partial<LicenseState> = {}): DashboardState {
-  return {
-    version: "0.0.0-test",
-    root: "/tmp/fixture",
-    license: {
-      installed: false,
-      active: false,
-      status: null,
-      features: { sessions: false, memory: false, consult: false, voice: false },
-      licenseInfo: null,
-      ...license,
-    },
-    config: {
-      tokenBudget: 50_000,
-      maxFileTokens: 2_000,
-      cacheMaxAgeMs: 60_000,
-      include: [],
-      exclude: [],
-      notion: { configured: false, pageCount: 0 },
-      ollama: { summarize: false, model: null, baseUrl: "http://127.0.0.1:11434" },
-      consult: { providers: [] },
-      voice: { configured: false },
-      telemetry: { enabled: false },
-    },
-    latest: null,
-    recent: [],
-  };
+function show(overrides: Partial<DashboardState> = {}) {
+  const props = { onNavigate: vi.fn(), onSettingsAllowed: vi.fn(), onServerGone: vi.fn() };
+  render(<Settings state={dashboardState(overrides)} {...props} />);
+  return props;
 }
 
-function activePro(licenseInfo: LicenseState["licenseInfo"]): Partial<LicenseState> {
-  return {
-    installed: true,
-    active: true,
-    features: { sessions: true, memory: true, consult: true, voice: true },
-    licenseInfo,
-  };
-}
+const row = (name: string) => screen.getAllByText(name).map((found) => found.closest(".setting-row")).find((found) => found !== null)!;
 
-describe("Settings license card", () => {
-  it("shows the payload tier and a non-warning expiry line when far from expiry", () => {
-    const expiresAt = new Date(Date.now() + 90 * DAY_MS).toISOString();
-    render(
-      <Settings
-        state={makeState(activePro({ tier: "team", expiresAt, customerId: "cust-1" }))}
-        onServerGone={() => {}}
-      />
-    );
-    expect(screen.getByText("Team")).toBeInTheDocument();
-    const line = screen.getByText(/^expires .+ · \d+ days left$/);
-    expect(line).toHaveClass("license-expiry");
-    expect(line).not.toHaveClass("license-expiry-warn");
+describe("Settings", () => {
+  it("says how every feature stands and what to do next, and nothing about a license", () => {
+    show();
+    const features = within(screen.getByRole("region", { name: "Features" }));
+    expect(features.getByText(FRESH_CAPABILITIES.voice.detail)).toBeInTheDocument();
+    expect(features.getAllByText("needs setup")).toHaveLength(3);
+    expect(features.getByText("off")).toBeInTheDocument();
+    expect(features.getByText("ready")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/licen[sc]e|\bpro\b|upgrade|activate|subscription/i);
   });
 
-  it("renders the expiry line amber when under 30 days remain", () => {
-    const expiresAt = new Date(Date.now() + 10 * DAY_MS).toISOString();
-    render(
-      <Settings
-        state={makeState(activePro({ tier: "pro", expiresAt, customerId: null }))}
-        onServerGone={() => {}}
-      />
-    );
-    expect(screen.getByText("Pro")).toBeInTheDocument();
-    const line = screen.getByText(/^expires .+ · \d+ days left$/);
-    expect(line).toHaveClass("license-expiry-warn");
+  it("counts what may leave this computer only once the user said yes", () => {
+    const { config } = dashboardState();
+    const wants = (status: CapabilityStatus): DashboardConfig => ({
+      ...config,
+      consult: { providers: [{ type: "anthropic", model: null, remote: true, status }] },
+      ollama: { summarize: true, model: "m", baseUrl: "http://models.example", remote: true, status },
+      notion: { configured: true, pageCount: 2, status },
+      telemetry: { enabled: true, status },
+    });
+    const request = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"], restart: false };
+    const { rerender } = render(<Settings state={dashboardState({ config: wants("needs_ok"), permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: false } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
+    expect(screen.getByText("Connectors").closest("section")!.textContent).not.toContain("Consult");
+    for (const name of ["Notion", "Ollama summarize", "Telemetry"]) expect(row(name)).toHaveTextContent("needs your OK");
+    rerender(<Settings state={dashboardState({ config: wants("ready"), permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: true } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
+    expect(screen.getByText("Network calls enabled")).toBeInTheDocument();
+    const gauge = within(screen.getByRole("region", { name: "Network activity" }));
+    for (const label of ["Consult providers", "Ollama summarize", "Notion", "Telemetry"]) expect(gauge.getByText(label)).toBeInTheDocument();
+    expect(gauge.getByText("4")).toBeInTheDocument();
+    for (const name of ["Notion", "Ollama summarize", "Telemetry"]) expect(row(name)).toHaveTextContent(/on$/);
   });
 
-  it("marks an already-expired license amber with an expired label", () => {
-    const expiresAt = new Date(Date.now() - 3 * DAY_MS).toISOString();
-    render(
-      <Settings state={makeState(activePro({ tier: "pro", expiresAt }))} onServerGone={() => {}} />
-    );
-    const line = screen.getByText(/^expired .+$/);
-    expect(line).toHaveClass("license-expiry-warn");
+  it("doesn't count what is set but can't be used yet", () => {
+    const { config } = dashboardState();
+    show({
+      config: {
+        ...config,
+        notion: { configured: true, pageCount: 0, status: "missing" },
+        consult: { providers: [{ type: "anthropic", model: null, remote: true, status: "missing" }] },
+      },
+    });
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
+    expect(row("Notion")).toHaveTextContent("Name the pages to read under notion.pageIds in .ctxfile.json.");
+    expect(row("Notion")).toHaveTextContent("needs setup");
   });
 
-  it("falls back to the Pro tier label and no expiry line when licenseInfo is absent", () => {
-    render(<Settings state={makeState(activePro(null))} onServerGone={() => {}} />);
-    expect(screen.getByText("Pro")).toBeInTheDocument();
-    expect(screen.queryByText(/expires /)).toBeNull();
-    expect(screen.queryByText(/expired /)).toBeNull();
+  it("asks for a Notion token where only the pages are named", () => {
+    const { config } = dashboardState();
+    show({ config: { ...config, notion: { configured: false, pageCount: 0, status: "missing" } } });
+    expect(row("Notion")).toHaveTextContent("Set NOTION_TOKEN in the environment ctxfile starts in.");
   });
 
-  it("shows Core (free) and no expiry line when no license is active", () => {
-    render(<Settings state={makeState()} onServerGone={() => {}} />);
-    expect(screen.getByText("Core (free)")).toBeInTheDocument();
-    expect(screen.queryByText(/expires /)).toBeNull();
+  it("doesn't count models that run on this computer", () => {
+    const { config } = dashboardState();
+    show({
+      config: {
+        ...config,
+        ollama: { summarize: true, model: "m", baseUrl: "http://127.0.0.1:11434", remote: false, status: "ready" },
+        consult: { providers: [{ type: "ollama", model: "m", remote: false, status: "ready" }] },
+      },
+    });
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
+  });
+
+  it("names only the models that are somewhere else", () => {
+    const { config } = dashboardState();
+    show({ config: { ...config, consult: { providers: [{ type: "ollama", model: "m", remote: false, status: "ready" }, { type: "anthropic", model: null, remote: true, status: "ready" }] } } });
+    expect(screen.getByText("anthropic")).toBeInTheDocument();
+  });
+
+  it("says that ctxfile has to start again before it uses the data folder that was allowed", () => {
+    const settings = { hash: "a".repeat(64), asks: ["keep ctxfile's data in /elsewhere"], allowed: true, restart: true };
+    show({ permissions: { sessions: { tools: [], on: [] }, settings } });
+    expect(screen.getByRole("status")).toHaveTextContent("Restart ctxfile");
+  });
+
+  it("opens the page of a feature", () => {
+    const { onNavigate } = show();
+    fireEvent.click(screen.getByRole("button", { name: /^Sessions/ }));
+    expect(onNavigate).toHaveBeenCalledWith("sessions");
+  });
+
+  it("asks for the user's OK for what the project's settings name, until they gave it", () => {
+    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: false, restart: false };
+    show({ permissions: { sessions: { tools: [], on: [] }, settings } });
+    expect(screen.getByText("run the program ./whisper")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow for this project" })).toBeInTheDocument();
+  });
+
+  it("doesn't ask again once it is allowed", () => {
+    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: true, restart: false };
+    show({ permissions: { sessions: { tools: [], on: [] }, settings } });
+    expect(screen.queryByRole("button", { name: "Allow for this project" })).not.toBeInTheDocument();
+  });
+
+  it("counts what may leave this computer", () => {
+    show();
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ import { DocsSidebar } from "../components/DocsSidebar";
 import { CopyBlocks } from "../components/CopyBlocks";
 import { ClientSetup } from "../components/ClientSetup";
 import sitemap from "../app/sitemap";
+import { macRelease } from "../lib/mac-release";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/docs/threads" }));
 beforeEach(() => {
@@ -94,14 +95,17 @@ it("indexes the preview, agent guides, and live test report", () => {
   }
 });
 
-it("does not call the Mac app open source while its repository is private", async () => {
+it("calls the Mac app what it is: a free, open-source preview", async () => {
   const { default: MacPreview, metadata } = await import("../app/mac/page");
   render(<MacPreview />);
   const main = screen.getByRole("main");
   expect(within(main).getByText("Mac preview", { exact: true })).toBeTruthy();
-  expect(main.textContent).not.toMatch(/open[- ]source/i);
+  expect(main.textContent).toMatch(/Free and open source/);
   expect(metadata.description).toContain("Mac preview");
-  expect(metadata.description).not.toMatch(/open[- ]source/i);
+  expect(main.textContent).not.toMatch(/\bPro\b/);
+  expect(within(main).getByRole("link", { name: "Build it from source" }).getAttribute("href")).toBe(
+    "https://github.com/ctxfile/ctxfile/tree/main/clients/mac#build-from-source",
+  );
 });
 
 it("keeps an unpublished installer off the homepage and links a configured release to its exact tag", () => {
@@ -110,14 +114,17 @@ it("keeps an unpublished installer off the homepage and links a configured relea
     vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "");
     const view = render(<Home />);
     expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
-    vi.stubEnv(
-      "NEXT_PUBLIC_MAC_DMG_URL",
-      "https://github.com.example.org/ctxfile/ctxfile-mac/releases/download/v0.2.0/ctxfile.dmg",
-    );
     vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "f".repeat(64));
-    view.rerender(<Home />);
-    expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
-    const url = "https://github.com/ctxfile/ctxfile-mac/releases/download/v0.2.0/ctxfile.dmg";
+    for (const wrong of [
+      "https://github.com.example.org/ctxfile/ctxfile/releases/download/mac-v0.4.0/ctxfile.dmg",
+      "https://github.com/someone/ctxfile/releases/download/mac-v0.4.0/ctxfile.dmg",
+      "https://github.com/ctxfile/ctxfile/releases/download/v0.8.0/ctxfile.dmg",
+    ]) {
+      vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", wrong);
+      view.rerender(<Home />);
+      expect(screen.queryByRole("link", { name: "Download for Mac" })).toBeNull();
+    }
+    const url = "https://github.com/ctxfile/ctxfile/releases/download/mac-v0.4.0/ctxfile.dmg";
     vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", url);
     vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "invalid");
     view.rerender(<Home />);
@@ -128,6 +135,27 @@ it("keeps an unpublished installer off the homepage and links a configured relea
     expect(screen.getAllByRole("link", { name: "Mac app" }).map((link) => link.getAttribute("href"))).toEqual(
       ["/mac", "/mac"],
     );
+    expect(macRelease()?.source).toBe("https://github.com/ctxfile/ctxfile/tree/mac-v0.4.0/clients/mac");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("offers a configured Mac release on its page, with its checksum and exact source, instead of the preview", async () => {
+  const release = "https://github.com/ctxfile/ctxfile/releases/download/mac-v0.4.0/ctxfile.dmg";
+  try {
+    vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", release);
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "f".repeat(64));
+    const { default: MacPage } = await import("../app/mac/page");
+    render(<MacPage />);
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("link", { name: "Download for Mac" }).getAttribute("href")).toBe(release);
+    expect(main.getByText("f".repeat(64))).toBeTruthy();
+    expect(main.getByRole("link", { name: "Source code" }).getAttribute("href")).toBe(
+      "https://github.com/ctxfile/ctxfile/tree/mac-v0.4.0/clients/mac",
+    );
+    expect(main.queryByText("Mac preview", { exact: true })).toBeNull();
+    expect(main.queryByRole("link", { name: "Build it from source" })).toBeNull();
   } finally {
     vi.unstubAllEnvs();
   }
@@ -145,18 +173,16 @@ it("uses same-origin first-party artwork for the five provider sign-ins", async 
   }
 });
 
-it("shows a new Pro subscriber how to set up, and keeps the page out of search", async () => {
+it("helps someone who still arrives from the old checkout, and keeps the page out of search", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const { default: Welcome, metadata } = await import("../app/welcome/page");
   render(<Welcome />);
-  expect(screen.getByRole("heading", { level: 1, name: "Thanks for subscribing" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "You have everything" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Copy install command" }));
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("npm install -g ctxfile@latest"));
-  fireEvent.click(screen.getByRole("button", { name: "Copy activate command" }));
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile activate"));
-  fireEvent.click(screen.getByRole("button", { name: "Copy status command" }));
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile pro status"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy cleanup command" }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("ctxfile cleanup"));
   expect(screen.getByRole("link", { name: "support@ctxfile.dev" }).getAttribute("href")).toBe(
     "mailto:support@ctxfile.dev",
   );

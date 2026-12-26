@@ -60,7 +60,6 @@ export default function IngestDocs() {
               <th>Rung</th>
               <th>Mechanism</th>
               <th>When</th>
-              <th>Tier</th>
             </tr>
           </thead>
           <tbody>
@@ -69,8 +68,7 @@ export default function IngestDocs() {
               <td>
                 <Link href="/docs/connectors">Automatic parsers</Link> (8 tools)
               </td>
-              <td>Default on supported harnesses; invisible</td>
-              <td>Pro</td>
+              <td>Supported tools, after <code>ctxfile sessions on</code></td>
             </tr>
             <tr>
               <td>2</td>
@@ -78,7 +76,6 @@ export default function IngestDocs() {
                 <strong>ingest_context</strong> + a pasted prompt
               </td>
               <td>Parser unavailable, broken, or stale; any unsupported harness</td>
-              <td>Free core</td>
             </tr>
             <tr>
               <td>3</td>
@@ -86,7 +83,6 @@ export default function IngestDocs() {
                 <Link href="/docs/export">Manual export/import</Link>
               </td>
               <td>Everything else</td>
-              <td>Free core</td>
             </tr>
           </tbody>
         </table>
@@ -192,7 +188,7 @@ ctxfile ingest rm <id>     # delete one record
 ctxfile ingest import      # paste door: stdin or --file`}</pre>
       <p>
         Dedup: records are identified by the harness&apos;s native session id (or a content hash). Re-ingesting
-        the same session updates the record with history rather than duplicating it, and if a Pro parser
+        the same session updates the record with history rather than duplicating it, and if a parser
         reports the same session, <strong>the parser wins</strong>: higher-fidelity source.
       </p>
 
@@ -213,12 +209,12 @@ ctxfile ingest import      # paste door: stdin or --file`}</pre>
       <h2>What this is not</h2>
       <ul>
         <li>
-          Not a replacement for the parsers: on supported harnesses the automatic path remains the Pro
-          experience and wins conflicts.
+          Not a replacement for the parsers: on supported harnesses the automatic path has the
+          better source and wins conflicts.
         </li>
         <li>
-          Not an open write API: ingest accepts session digests against this strict schema only. General
-          writable context is the Team tier&apos;s design, behind permissions and audit.
+          Not an open write API: ingest accepts session digests against this strict schema only. There is no
+          general writable context.
         </li>
         <li>Not hosted anything: ingest is a local MCP tool, same trust boundary as the rest of ctxfile.</li>
       </ul>

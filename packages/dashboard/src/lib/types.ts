@@ -7,25 +7,36 @@ export interface ConnectorStatus {
   durationMs: number;
 }
 
-export interface ProFeatures {
-  sessions: boolean;
-  memory: boolean;
-  consult: boolean;
-  voice: boolean;
+/** How a feature stands: it works, it is off, something is missing, or it waits for the user's OK. */
+export type CapabilityStatus = "ready" | "off" | "missing" | "needs_ok";
+
+export interface Capability {
+  status: CapabilityStatus;
+  /** One sentence written for the user. */
+  detail: string;
 }
 
-export interface LicenseInfo {
-  tier: string | null;
-  expiresAt: string | null;
-  customerId?: string | null;
+export type CapabilityName = "sessions" | "memory" | "playbooks" | "consult" | "voice";
+export type Capabilities = Record<CapabilityName, Capability>;
+
+/** Whose chats ctxfile can read, and which of them the user turned on. */
+export interface SessionAccess {
+  tools: string[];
+  on: string[];
 }
 
-export interface LicenseState {
-  installed: boolean;
-  active: boolean;
-  status: string | null;
-  features: ProFeatures;
-  licenseInfo: LicenseInfo | null;
+/** What the project's settings want to reach. */
+export interface SettingsRequest {
+  hash: string;
+  asks: string[];
+  allowed: boolean;
+  /** Allowed, but ctxfile has to start again before it uses the data folder they name. */
+  restart: boolean;
+}
+
+export interface Permissions {
+  sessions: SessionAccess;
+  settings: SettingsRequest | null;
 }
 
 export interface DashboardConfig {
@@ -34,11 +45,13 @@ export interface DashboardConfig {
   cacheMaxAgeMs: number;
   include: string[];
   exclude: string[];
-  notion: { configured: boolean; pageCount: number };
-  ollama: { summarize: boolean; model: string | null; baseUrl: string };
-  consult: { providers: { type: string; model: string | null }[] };
+  /** Each `status` says whether it is really used: what is set may still miss something, or wait for the user's OK. */
+  notion: { configured: boolean; pageCount: number; status: CapabilityStatus };
+  ollama: { summarize: boolean; model: string | null; baseUrl: string; remote: boolean; status: CapabilityStatus };
+  /** Remote ones are not on this computer. */
+  consult: { providers: { type: string; model: string | null; remote: boolean; status: CapabilityStatus }[] };
   voice: { configured: boolean };
-  telemetry: { enabled: boolean };
+  telemetry: { enabled: boolean; status: CapabilityStatus };
 }
 
 export interface LatestSnapshot {
@@ -56,7 +69,8 @@ export interface RecentSnapshot {
 export interface DashboardState {
   version: string;
   root: string;
-  license: LicenseState;
+  capabilities: Capabilities;
+  permissions: Permissions;
   config: DashboardConfig;
   latest: LatestSnapshot | null;
   recent: RecentSnapshot[];
@@ -171,12 +185,6 @@ export interface SnapshotJob {
   alreadyRunning: boolean;
 }
 
-export interface LicenseActivation {
-  stored: boolean;
-  detail: string;
-  restartRequired: boolean;
-}
-
 /** Live snapshot progress events broadcast on /api/internal/events. */
 export type BuildEvent =
   | { type: "connector:start"; name: string }
@@ -185,7 +193,7 @@ export type BuildEvent =
   | { type: "done"; generatedAt: string }
   | { type: "error"; message: string };
 
-/* ---------- imported memory (free, core) ---------- */
+/* ---------- imported memory ---------- */
 
 export type MemoryScope = "global" | "project";
 
@@ -253,7 +261,7 @@ export interface ApiIssue {
   message: string;
 }
 
-/* ---------- cross-agent tasks (free, core) ---------- */
+/* ---------- cross-agent tasks ---------- */
 
 export type TaskState =
   | "proposed"
@@ -299,6 +307,8 @@ export interface TaskEffectView {
   details: string;
   requested_at: string;
   effect_hash: string;
+  /** When you approved exactly this for an earlier claim; it may already have been done. */
+  approved_before: string | null;
 }
 
 export interface TaskDecisionView {
@@ -382,4 +392,37 @@ export interface HandoffStats {
   handoffs_saved_30d: number;
   handoffs_resumed_cross_vendor_30d: number;
   resumes_with_prompt_30d: number;
+}
+
+/** The memory map (`GET /api/internal/map`). The server works out the places,
+    so every screen shows the same arrangement. */
+export type MapKind = "core" | "project" | "thread" | "decision" | "fact" | "task" | "agent";
+export type MapAgent = "chatgpt" | "claude" | "gemini" | "grok" | "muse";
+
+export interface MapPoint {
+  id: string;
+  kind: MapKind;
+  title: string;
+  /** Where it came from, already worded. */
+  note: string;
+  /** The words themselves, when the title is only a name for them. */
+  text?: string;
+  /** Set when it is one of the agents there is an icon for. */
+  agent?: MapAgent;
+  /** Waiting for the person, such as a fact to approve. */
+  waiting?: boolean;
+  at?: number;
+  place: [number, number, number];
+  size: number;
+  root?: string;
+}
+
+export interface MemoryMap {
+  /** The middle comes first. */
+  points: MapPoint[];
+  /** Pairs of places in the list above. Whatever a point belongs to comes first. */
+  links: [number, number][];
+  reach: number;
+  /** Older things left out to keep the map readable. */
+  hidden: number;
 }

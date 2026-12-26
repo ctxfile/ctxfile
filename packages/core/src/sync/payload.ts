@@ -1,5 +1,5 @@
 import type { IngestArtifact, IngestedSession, ThreadSummary } from "../ingest.js";
-import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryRecord } from "../memory.js";
+import { cleanMemoryText, MEMORY_CATEGORIES, type MemoryCategory, type MemoryRecord } from "../memory.js";
 import { parseTaskRecord, type TaskRecord } from "../tasks.js";
 
 /**
@@ -37,6 +37,9 @@ export interface SessionSyncPayload {
   updated_at: number;
   revision: number;
   deleted: boolean;
+  /** Of a session that isn't in the vault any more: whether the user removed it
+      from a private thread, or it moved to one and lives on there. */
+  gone?: "removed" | "moved";
 }
 
 export interface ThreadSyncPayload {
@@ -50,6 +53,9 @@ export interface ThreadSyncPayload {
   /** Local auto-capture exclusion, synced so it holds across devices. Absent
       in pre-v1 payloads means public. */
   private?: boolean;
+  /** When the thread last became private or public, in ms. The latest wins,
+      whatever else happened in the thread. Absent from older builds. */
+  private_at?: number;
 }
 
 /** `ctxfile tasks freeze` for one thread, as its own record: the latest
@@ -85,6 +91,9 @@ export interface MemorySyncPayload {
   created_at: number;
   updated_at: number;
   deleted: boolean;
+  /** When the user last approved or rejected it, in ms; 0 when they never did.
+      The latest wins, whatever else happened to it. Absent from older builds. */
+  decided_at?: number;
 }
 
 /** One cross-agent task: the full record, exactly as the local store keeps it. */
@@ -177,11 +186,11 @@ export function memoryPayloadToRecord(payload: MemorySyncPayload, id: number, ro
     scope: payload.scope === "global" ? "global" : "project",
     memoryId: payload.memory_id,
     category,
-    text: payload.text,
+    text: cleanMemoryText(payload.text),
     verbatim: payload.verbatim,
     origin: payload.origin === "stored" ? "stored" : "inferred",
     date: payload.date,
-    project: payload.project,
+    project: payload.project === null ? null : cleanMemoryText(payload.project),
     status: payload.status === "pending" ? "pending" : "active",
     sources: payload.sources,
     seenCount: payload.seen_count,
@@ -200,12 +209,32 @@ export interface VaultView {
   tasks: TaskRecord[];
   /** Lowercased titles of threads frozen for tasks. */
   frozenThreads: string[];
+  /** What is private: lowercased thread titles, and the ids of the sessions in
+      those threads. None of it is in the rest of the view, and nothing may be
+      added to it through the vault. */
+  hidden: { threads: string[]; sessions: string[] };
+}
+
+/** The thread a record is about, or null when it is about none. */
+export function threadNameOf(payload: SyncPayload): string | null {
+  if (payload.kind === "memory") return null;
+  return payload.kind === "thread" ? payload.title : payload.kind === "session" ? payload.thread_title : payload.thread;
 }
 
 /** Rebuilds the queryable view a local IngestStore would give, from nothing
-    but decrypted payloads. Tombstoned records are dropped; a session whose
-    thread payload never arrived still yields a thread summary. */
-export function buildVaultView(payloads: SyncPayload[]): VaultView {
+    but decrypted payloads. Tombstoned records and private threads are dropped;
+    a session whose thread payload never arrived still yields a thread summary. */
+export function buildVaultView(everything: SyncPayload[]): VaultView {
+  const privateTitles = new Set(everything.flatMap((p) => (p.kind === "thread" && p.private === true ? [p.title.toLowerCase()] : [])));
+  const isHidden = (p: SyncPayload): boolean => {
+    const title = threadNameOf(p);
+    return title !== null && privateTitles.has(title.toLowerCase());
+  };
+  const payloads = everything.filter((p) => !isHidden(p));
+  const hidden = {
+    threads: [...privateTitles],
+    sessions: everything.flatMap((p) => (p.kind === "session" && isHidden(p) ? [p.session_id] : [])),
+  };
   const sessionPayloads = payloads
     .filter((p): p is SessionSyncPayload => p.kind === "session" && !p.deleted)
     .sort((a, b) => a.updated_at - b.updated_at || a.session_id.localeCompare(b.session_id));
@@ -264,5 +293,5 @@ export function buildVaultView(payloads: SyncPayload[]): VaultView {
     freezes.set(key, { frozen_at: Math.max(prior.frozen_at, p.frozen_at), unfrozen_at: Math.max(prior.unfrozen_at, p.unfrozen_at) });
   }
   const frozenThreads = [...freezes.entries()].filter(([, f]) => freezePayloadFrozen(f)).map(([key]) => key);
-  return { threads, sessions, memories, tasks, frozenThreads };
+  return { threads, sessions, memories, tasks, frozenThreads, hidden };
 }

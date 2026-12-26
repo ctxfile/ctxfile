@@ -3,7 +3,9 @@ import path from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { estimateTokens, truncateToTokens } from "../engine/tokens.js";
 import type { KeyFile } from "../engine/types.js";
+import { ownDataIn } from "../own-data.js";
 import { isDeniedPath, redactContent } from "../redact.js";
+import { isAiderHistory, toolChatsIn } from "./tool-chats.js";
 import type { Connector, SnapshotInput } from "./types.js";
 
 const ALWAYS_EXCLUDED_DIRS = new Set([
@@ -61,9 +63,11 @@ function looksBinary(absPath: string, relPath: string): boolean {
   }
 }
 
-function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | null): Candidate[] {
+function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | null, isOwnData: (dirRel: string) => boolean): Candidate[] {
   const results: Candidate[] = [];
+  const isChat = toolChatsIn(root);
   const walk = (dirRel: string): void => {
+    if (isOwnData(dirRel)) return;
     const dirAbs = path.join(root, dirRel);
     let entries;
     try {
@@ -76,9 +80,10 @@ function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | nu
       // Never follow symlinks: they could point outside the declared root
       // (a symlink's Dirent already reports isFile()/isDirectory() false, so
       // this is an explicit guarantee, not a behavior change).
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || isChat(rel)) continue;
       if (entry.isDirectory()) {
-        if (ALWAYS_EXCLUDED_DIRS.has(entry.name)) continue;
+        // .ctxfile holds what `ctxfile export` wrote: reading it back in would bring chats into places they were kept out of.
+        if (ALWAYS_EXCLUDED_DIRS.has(entry.name) || entry.name.toLowerCase() === ".ctxfile") continue;
         if (ig.ignores(`${rel}/`)) continue;
         walk(rel);
         continue;
@@ -123,7 +128,7 @@ export const fileConnector: Connector = {
     const ig = loadIgnore(config.root, config.exclude);
     // include is an allowlist: when non-empty, only matching files are kept.
     const includeMatcher = config.include.length > 0 ? ignore().add(config.include) : null;
-    const candidates = collectCandidates(config.root, ig, includeMatcher);
+    const candidates = collectCandidates(config.root, ig, includeMatcher, ownDataIn(config, config.root));
 
     const byRecency = [...candidates].sort((a, b) => b.mtimeMs - a.mtimeMs);
     const recencyRank = new Map(byRecency.map((c, i) => [c.relPath, i]));
@@ -144,6 +149,7 @@ export const fileConnector: Connector = {
       } catch {
         continue;
       }
+      if (isAiderHistory(raw)) continue;
 
       const redacted = redactContent(raw);
       const capped = truncateToTokens(redacted.text, config.maxFileTokens);

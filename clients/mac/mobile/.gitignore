@@ -1,0 +1,7 @@
+node_modules/
+.expo/
+.scratch/
+ios/
+android/
+dist/
+*.log

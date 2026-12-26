@@ -82,6 +82,10 @@ export default function Configuration() {
       </pre>
 
       <h2>Fields</h2>
+      <p>
+        In a path, <code>~</code> is your home folder, and a relative path starts at the project. Settings that
+        reach beyond the project wait for your OK: see <Link href="/docs/pro#allow">Turn features on</Link>.
+      </p>
       <div className="table-scroll" tabIndex={0}>
         <table>
           <thead>
@@ -105,7 +109,7 @@ export default function Configuration() {
             <tr>
               <td>cacheDir</td>
               <td>~/.ctxfile</td>
-              <td>Where the local SQLite snapshot cache lives.</td>
+              <td>Where ctxfile keeps its data on this computer. Another folder needs <code>ctxfile allow</code>, and is used from the next start.</td>
             </tr>
             <tr>
               <td>cacheMaxAgeMs</td>
@@ -126,7 +130,7 @@ export default function Configuration() {
               <td>notion.pageIds</td>
               <td>[]</td>
               <td>
-                Explicit Notion page IDs to ingest. Only active when <code>NOTION_TOKEN</code> is also set.
+                Explicit Notion page IDs to ingest. Only active when <code>NOTION_TOKEN</code> is also set and you said yes with <code>ctxfile allow</code>.
               </td>
             </tr>
             <tr>
@@ -142,29 +146,30 @@ export default function Configuration() {
             <tr>
               <td>ollama.summarize</td>
               <td>false</td>
-              <td>Opt-in switch for the local summarizer.</td>
+              <td>Opt-in switch for the summarizer. A model on another computer also needs <code>ctxfile allow</code>.</td>
             </tr>
             <tr>
               <td>consult.providers</td>
               <td>[]</td>
               <td>
-                Providers for the Pro consult tool. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
+                Providers for <code>consult</code> and playbooks. They wait for <code>ctxfile allow</code> unless they run on
+                this computer without a key, at a plain address such as <code>http://localhost:1234/v1</code>. Each entry: <code>type</code> (<code>anthropic</code> |{" "}
                 <code>openai-compatible</code> | <code>openrouter</code> | <code>ollama</code>), <code>model</code>,{" "}
                 <code>baseUrl</code>, <code>apiKeyEnv</code>: the <em>name</em> of the env var holding the key,
                 never the key itself. The <code>openrouter</code> type defaults <code>baseUrl</code> to
                 OpenRouter&apos;s API and <code>apiKeyEnv</code> to <code>OPENROUTER_API_KEY</code>, so one key
-                unlocks hundreds of models; just pick a <code>model</code> slug.
+                reaches hundreds of models; just pick a <code>model</code> slug.
               </td>
             </tr>
             <tr>
               <td>voice.whisperPath</td>
               <td>None</td>
-              <td>Path to your whisper.cpp binary (Pro voice notes).</td>
+              <td>Name or path of your whisper.cpp program for voice notes. A program inside the project, or reached through a link in it, is never run.</td>
             </tr>
             <tr>
               <td>voice.modelPath</td>
               <td>None</td>
-              <td>Path to the whisper model file.</td>
+              <td>Path to the whisper model file. Voice notes need it.</td>
             </tr>
             <tr>
               <td>voice.audioDir</td>
@@ -174,14 +179,15 @@ export default function Configuration() {
             <tr>
               <td>telemetry.enabled</td>
               <td>false</td>
-              <td>Opt-in anonymous install ping. Off by default, stays off until you set it.</td>
+              <td>Opt-in anonymous install ping. Off until you set it and say yes with <code>ctxfile allow</code>.</td>
             </tr>
             <tr>
               <td>export.profile</td>
               <td>repo-safe</td>
               <td>
                 Default profile for <code>ctxfile export</code>: <code>repo-safe</code> | <code>full</code> |{" "}
-                <code>custom</code>. See <Link href="/docs/export">Cloud agents</Link>.
+                <code>custom</code>. One with your chats, notes or Notion pages has to be named with{" "}
+                <code>--profile</code> as well. See <Link href="/docs/export">Cloud agents</Link>.
               </td>
             </tr>
             <tr>
@@ -190,7 +196,8 @@ export default function Configuration() {
               <td>
                 Section allowlist used by the <code>custom</code> profile: <code>plan</code>,{" "}
                 <code>gitState</code>, <code>keyFiles</code>, <code>keyFileContent</code>,{" "}
-                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>.
+                <code>notionPages</code>, <code>sessions</code>, <code>sessionSummary</code>, <code>notes</code>,{" "}
+                <code>noteContent</code>.
               </td>
             </tr>
             <tr>
@@ -214,8 +221,8 @@ export default function Configuration() {
               <td>serve.port / serve.host</td>
               <td>4949 / 127.0.0.1</td>
               <td>
-                Where <code>ctxfile serve</code> (Pro) listens. Binding beyond loopback requires{" "}
-                <code>serve.tokens</code>.
+                Where <code>ctxfile serve</code> listens. Binding beyond loopback requires{" "}
+                <code>serve.tokens</code>, and such a host here needs <code>ctxfile allow</code>.
               </td>
             </tr>
             <tr>
@@ -226,7 +233,8 @@ export default function Configuration() {
                 env var holding the value, never the value itself), and optional <code>scopes</code> from{" "}
                 <code>read:context</code>, <code>write:sessions</code>, <code>read:tasks</code>,{" "}
                 <code>write:tasks</code>. A token without <code>scopes</code> gets all four. A token with a list
-                gets exactly that list, and upgrades never add to it. See <Link href="/docs/mcp">MCP surface</Link>.
+                gets exactly that list, and upgrades never add to it. Tokens named here need{" "}
+                <code>ctxfile allow</code> once. See <Link href="/docs/mcp">MCP surface</Link>.
               </td>
             </tr>
           </tbody>
@@ -272,7 +280,8 @@ ctxfile ui                 # local dashboard on 127.0.0.1
 ctxfile export             # write .ctxfile/context.{json,md}
 ctxfile hooks install      # pre-commit export refresh
 ctxfile tasks              # tasks other agents left, waiting for you
-ctxfile activate           # activate Pro; asks for your code
+ctxfile sessions on        # let it read your chats in other tools
+ctxfile allow              # say yes to what these settings ask for
 ctxfile --version`}</code>
       </pre>
       <p>

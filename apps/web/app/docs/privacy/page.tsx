@@ -40,7 +40,8 @@ export default function Privacy() {
             <tr>
               <td>notion</td>
               <td>
-                <code>NOTION_TOKEN</code> env var set <em>and</em> <code>notion.pageIds</code> listed in config
+                <code>NOTION_TOKEN</code> env var set, <code>notion.pageIds</code> listed in config, and your OK with{" "}
+                <code>ctxfile allow</code>
               </td>
               <td>Notion&apos;s API, fetching only the pages you named</td>
             </tr>
@@ -50,30 +51,21 @@ export default function Privacy() {
                 <code>ollama.summarize: true</code> in config
               </td>
               <td>
-                Your local Ollama endpoint (default <code>http://localhost:11434</code>)
+                Your local Ollama endpoint (default <code>http://localhost:11434</code>). An address on another
+                computer also needs <code>ctxfile allow</code>
               </td>
             </tr>
             <tr>
               <td>consult providers</td>
               <td>
-                <code>consult.providers</code> configured (Pro feature)
+                <code>consult.providers</code> configured, and your OK with <code>ctxfile allow</code>
               </td>
               <td>Only the providers you listed, using API keys from env vars you named</td>
             </tr>
             <tr>
-              <td>Pro subscription</td>
-              <td>
-                Activating a Pro subscription with <code>ctxfile activate</code>
-              </td>
-              <td>
-                Our license server, which receives your activation code when Pro is downloaded and when it renews
-                its license. npm&apos;s registry also serves Pro&apos;s open-source dependencies
-              </td>
-            </tr>
-            <tr>
               <td>telemetry ping</td>
               <td>
-                <code>telemetry.enabled: true</code> in config
+                <code>telemetry.enabled: true</code> in config, and your OK with <code>ctxfile allow</code>
               </td>
               <td>An anonymous weekly ping: install count plus four usage counts (see below)</td>
             </tr>
@@ -108,18 +100,22 @@ export default function Privacy() {
       <p>
         For sharing files, <code>ctxfile export</code> defaults to the <strong>repo-safe</strong> profile. It includes the plan, Git state and a key-file
         manifest, and excludes file bodies, Notion pages, and session digests entirely. The <code>full</code>{" "}
-        profile requires an explicit flag and prints a loud warning. Every profile re-runs secret redaction on
+        profile, and a custom one with your chats, notes or Notion pages, requires an explicit flag and prints a loud
+        warning. Private threads never go into an export. Every profile re-runs secret redaction on
         every exported text field, and your absolute local path never appears in an export (directory basename
         only). Details: the <a href="/docs/export">export guide</a> and the{" "}
         <a href="/convention">convention spec</a>.
       </p>
 
-      <h2>Pro memory encryption</h2>
+      <h2>Memory encryption</h2>
       <p>
-        Pro stores cross-session memory in its own
-        store under <code>~/.ctxfile/</code>. Memory content is encrypted with AES-256-GCM; the key lives
-        in your OS keychain, not on disk next to the data. Every entry records its provenance: which tool wrote
-        it, when, and from what source.
+        Agents&apos; cross-session memory and your playbooks have their own encrypted
+        stores under <code>~/.ctxfile/</code>. Their content is encrypted with AES-256-GCM; the key lives
+        in your OS keychain, not on disk next to the data. If ctxfile can&apos;t reach a keychain when it first
+        needs a key, for example on a server, it keeps the key in <code>~/.ctxfile/memory.key</code>, a file only
+        your user can read. Protect that file like the data itself. Every entry records its provenance: which tool wrote
+        it, when, and from what source. A playbook&apos;s title and source are not encrypted (the source names the
+        thread it came from), nor are a memory entry&apos;s agent name, kind, source and date.
       </p>
 
       <h2>The device approval key</h2>
@@ -143,7 +139,7 @@ export default function Privacy() {
 
       <h2>Telemetry, precisely</h2>
       <p>
-        <strong>Off by default.</strong> If, and only if, you set <code>telemetry.enabled: true</code>, an
+        <strong>Off by default.</strong> If, and only if, you set <code>telemetry.enabled: true</code> and say yes to it with <code>ctxfile allow</code>, an
         anonymous ping is sent at most once a week containing: a random install UUID, the version string, a
         coarse OS platform name, and, since 0.7.0, four whole numbers counted from your local store across all
         projects on this machine:
@@ -191,12 +187,12 @@ export default function Privacy() {
         no ping ever happens.
       </p>
 
-      <h2>Pro licensing</h2>
+      <h2>What you allow stays on this computer</h2>
       <p>
-        The free core never contacts a license server. Pro licenses are Ed25519-signed keys verified locally, and
-        an active subscription renews its license by sending your activation code to our license server when Pro
-        starts. Nothing about your projects is part of that request. See{" "}
-        <Link href="/docs/pro">Pro</Link>.
+        Reading your chats in other tools is off until you turn it on. Services and programs named in a
+        project&apos;s <code>.ctxfile.json</code> wait for your OK. Both answers are kept in{" "}
+        <code>~/.ctxfile/permissions.json</code>, so a project can&apos;t answer for you. There is no license
+        check and no account.
       </p>
     </Guide>
   );

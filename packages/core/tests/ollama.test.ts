@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http, { type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createOllamaSummarizer } from "../src/connectors/ollama.js";
 import type { FetchLike } from "../src/connectors/notion.js";
 import type { ContextObject } from "../src/engine/types.js";
+import { UserError } from "../src/user-error.js";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "cb-ollama-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -85,6 +88,43 @@ describe("createOllamaSummarizer", () => {
     const summarizer = createOllamaSummarizer({ fetchImpl });
     const result = await summarizer.summarize(sampleContext, configWith(true, "my-model:latest"));
     expect(result).toBe("ok");
+  });
+
+  describe("with a server that sends requests on to another address", () => {
+    const servers: Server[] = [];
+    const reached: string[] = [];
+    afterEach(() => {
+      reached.length = 0;
+      for (const server of servers.splice(0)) {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
+
+    async function listen(name: string, answer: (path: string, res: ServerResponse) => void): Promise<string> {
+      const server = http.createServer((req, res) => {
+        reached.push(`${name} ${req.url}`);
+        req.resume();
+        answer(req.url ?? "", res);
+      });
+      servers.push(server);
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    }
+
+    it.each([["/api/tags"], ["/api/generate"]])("sends nothing there when %s does so, and says what to change", async (redirected) => {
+      const other = await listen("other", (_path, res) => res.end(JSON.stringify({ models: [{ name: "m" }], response: "A summary." })));
+      const agreed = await listen("agreed", (path, res) => {
+        if (path === redirected) res.writeHead(307, { location: `${other}${path}` }).end();
+        else res.end(JSON.stringify({ models: [{ name: "m" }] }));
+      });
+      const config = configWith(true);
+      const summary = createOllamaSummarizer().summarize(sampleContext, { ...config, ollama: { ...config.ollama, baseUrl: agreed } });
+      await expect(summary).rejects.toThrow(UserError);
+      await expect(summary).rejects.toThrow("another address");
+      expect(reached.filter((request) => request.startsWith("other"))).toEqual([]);
+      expect(reached.at(-1)).toBe(`agreed ${redirected}`);
+    });
   });
 
   it("returns null when no models are installed", async () => {

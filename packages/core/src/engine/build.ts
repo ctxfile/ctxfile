@@ -1,5 +1,6 @@
 import type { ResolvedConfig } from "../config.js";
 import type { Connector, SnapshotHints, Summarizer } from "../connectors/types.js";
+import { UserError } from "../user-error.js";
 import { VERSION } from "../version.js";
 import { estimateTokens, TokenBudget } from "./tokens.js";
 import type { BuildEvent, ConnectorStatus, ContextObject, ContextScope } from "./types.js";
@@ -39,6 +40,13 @@ function mergePartial(ctx: ContextObject, partial: Partial<ContextObject>): void
   }
 }
 
+/** What a snapshot says about a failure. Snapshots go to agents and into files, and a raw error can hold paths of this computer. */
+function failure(name: string, error: unknown, plain: string): string {
+  if (error instanceof UserError) return error.message;
+  console.error(`ctxfile: ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  return plain;
+}
+
 export async function buildContext(
   config: ResolvedConfig,
   connectors: Connector[],
@@ -58,7 +66,7 @@ export async function buildContext(
   const ctx = emptyContext(config);
   const budget = new TokenBudget(config.tokenBudget);
 
-  const runs = connectors.map(async (connector): Promise<ConnectorStatus & { partial?: Partial<ContextObject> }> => {
+  const run = async (connector: Connector): Promise<ConnectorStatus & { partial?: Partial<ContextObject> }> => {
     const started = Date.now();
     emit({ type: "connector:start", name: connector.name });
     if (!connector.isEnabled(config)) {
@@ -75,15 +83,16 @@ export async function buildContext(
       const status: ConnectorStatus = {
         name: connector.name,
         status: "error",
-        error: error instanceof Error ? error.message : String(error),
+        error: failure(connector.name, error, "This couldn't be read."),
         durationMs: Date.now() - started,
       };
       emit({ type: "connector:done", connector: status });
       return status;
     }
-  });
+  };
 
-  for (const result of await Promise.all(runs)) {
+  const early = await Promise.all(connectors.map((connector) => (connector.first ? run(connector) : null)));
+  for (const result of await Promise.all(connectors.map((connector, i) => early[i] ?? run(connector)))) {
     const { partial, ...status } = result;
     ctx.meta.connectors.push(status);
     if (partial) mergePartial(ctx, partial);
@@ -106,7 +115,7 @@ export async function buildContext(
         const status: ConnectorStatus = {
           name: summarizer.name,
           status: "error",
-          error: error instanceof Error ? error.message : String(error),
+          error: failure(summarizer.name, error, "This couldn't be made."),
           durationMs: Date.now() - started,
         };
         ctx.meta.connectors.push(status);

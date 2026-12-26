@@ -104,18 +104,14 @@ describe("developer onboarding", () => {
     expect(events).not.toHaveBeenCalled();
   });
 
-  it("tracks checkout intent by plan without sending the checkout URL", () => {
+  it("has nothing to buy or join, and says what can still cost money", () => {
     render(<Pricing />);
-    const link = screen.getByRole("link", { name: "Get Pro via Polar" });
-    link.addEventListener("click", (event) => event.preventDefault());
-    fireEvent.click(link);
-    expect(events).toHaveBeenCalledWith("Pricing CTA", { props: { plan: "Pro" } });
-    expect(link.getAttribute("href")).toMatch(/^https:\/\/buy.polar.sh\//);
-  });
-
-  it("offers a waitlist, not a checkout, for hosted Sync", () => {
-    render(<Pricing />);
-    expect(screen.queryByRole("link", { name: "Get Sync via Polar" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Join the Sync waitlist" }).getAttribute("href")).toMatch(/^mailto:/);
+    expect(screen.getByRole("heading", { level: 1, name: "ctxfile is free. All of it." })).toBeTruthy();
+    for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).not.toMatch(/polar|checkout|waitlist/i);
+    for (const title of ["What you get", "What can still cost money", "Run your own relay", "If you subscribed to Pro"]) {
+      expect(screen.getByRole("heading", { level: 2, name: title })).toBeTruthy();
+    }
+    expect(document.getElementById("sync")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\$\d|per month|\/ month/);
   });
 });

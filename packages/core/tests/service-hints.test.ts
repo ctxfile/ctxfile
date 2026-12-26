@@ -1,13 +1,92 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import type { Connector } from "../src/connectors/types.js";
 import { createSnapshotService } from "../src/engine/service.js";
+import { setSessionSources } from "../src/permissions.js";
 import { createRuntime } from "../src/runtime.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SnapshotCache } from "../src/storage/cache.js";
+import { VERSION } from "../src/version.js";
+
+describe("a permission that changes while a snapshot is made", () => {
+  let dir: string;
+  let cache: SnapshotCache;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "cb-midway-"));
+    cache = new SnapshotCache(path.join(dir, "cache.db"));
+  });
+  afterEach(() => {
+    cache.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is what the snapshot goes by in the end, now and from the cache", async () => {
+    let on = true;
+    const chats: Connector = {
+      name: "chats",
+      isEnabled: () => on,
+      async snapshot() {
+        // The user turns the tool off while its chats are being read.
+        on = false;
+        return { sessions: [{ source: "codex", sessionId: "s", startedAt: null, lastActiveAt: null, turnCount: 1, digest: "the velvet plan" }] };
+      },
+    };
+    const service = createSnapshotService(loadConfig({ root: dir, env: {} }), { cache, connectors: [chats], summarizer: null });
+    expect(JSON.stringify(await service.getContext())).not.toContain("velvet plan");
+    expect(service.getCached()).not.toBeNull();
+    expect(JSON.stringify(service.getCached())).not.toContain("velvet plan");
+  });
+
+  it("lets nothing in that was allowed only for a moment, here or over HTTP", async () => {
+    writeFileSync(path.join(dir, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### the velvet plan\n\nhello\n");
+    const config = loadConfig({ root: dir, env: {}, homedir: dir });
+    const options = { cache, ingest: null, summarizer: null, homedir: dir };
+    const { service } = createRuntime(config, options);
+    let started = 0;
+    const built = await service.rebuild((event) => {
+      if (event.type !== "connector:start") return;
+      if (event.name === "claude-code-sessions" && (started += 1) === 1) setSessionSources(dir, ["aider"], dir);
+      if (event.name === "file" && started === 1) setSessionSources(dir, [], dir);
+    });
+    expect(started).toBe(2);
+    expect(JSON.stringify(built)).not.toContain("velvet plan");
+    const remote = createRuntime(config, { ...options, sessions: false });
+    expect(remote.service.getCached()).not.toBeNull();
+    expect(JSON.stringify(remote.service.getCached())).not.toContain("velvet plan");
+  });
+
+  it("never brings back a snapshot another version made, which may hold what this one leaves out", async () => {
+    const { service } = createRuntime(loadConfig({ root: dir, env: {} }), { cache, ingest: null, summarizer: null });
+    await service.rebuild();
+    expect(service.getCached()).not.toBeNull();
+    expect(service.latestCached()).not.toBeNull();
+    const db = new Database(path.join(dir, "cache.db"));
+    db.prepare("UPDATE snapshots SET config_fp = replace(config_fp, ?, '0.1.0')").run(VERSION);
+    db.close();
+    expect(service.getCached()).toBeNull();
+    expect(service.latestCached()).toBeNull();
+  });
+
+  it("is given up on when it never settles, without keeping anything", async () => {
+    let on = true;
+    const chats: Connector = { name: "chats", isEnabled: () => on, snapshot: () => Promise.resolve({}) };
+    const restless: Connector = {
+      name: "restless",
+      isEnabled: () => true,
+      async snapshot() {
+        on = !on;
+        return {};
+      },
+    };
+    const service = createSnapshotService(loadConfig({ root: dir, env: {} }), { cache, connectors: [chats, restless], summarizer: null });
+    await expect(service.getContext()).rejects.toThrow("Try again");
+    expect(service.latestCached()).toBeNull();
+  });
+});
 
 describe("service hints", () => {
   let dir: string;
@@ -221,7 +300,7 @@ describe("runtime vault registration", () => {
     const vault = mkdtempSync(path.join(os.tmpdir(), "cb-rt-vault-"));
     writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: vault, name: "wk" }] }));
     const config = loadConfig({ root: dir, env: {} });
-    const runtime = createRuntime(config, { cache: null, pro: null });
+    const runtime = createRuntime(config, { cache: null });
     expect(runtime.connectors.map((c) => c.name)).toContain("vault:wk");
     rmSync(dir, { recursive: true, force: true });
     rmSync(vault, { recursive: true, force: true });

@@ -1,38 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError, ServerGoneError } from "../lib/api";
+import { api, ServerGoneError, userMessage } from "../lib/api";
 import { formatDateTime, formatRelative } from "../lib/format";
 import { useCopy } from "../lib/hooks";
-import type { PlaybookEntry, ProFeatures } from "../lib/types";
+import type { PlaybookEntry } from "../lib/types";
 import { EmptyState } from "../components/EmptyState";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { ProLock } from "../components/ProLock";
 import { SearchInput } from "../components/SearchInput";
 import { Sheet } from "../components/Sheet";
 import { ViewSkeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 
-const FIXTURE_ENTRIES: PlaybookEntry[] = [
-  {
-    id: "p1",
-    title: "Educational pathway planning with constraints",
-    prompt:
-      "Identify a <student>'s academic <constraint> limiting direct entry to <subject> degrees. Research alternative pathways that lead to advanced standing... verify program-specific entry requirements, fee structures including mandatory extras, and credit-transfer rules across institutions.",
-    provenance: "distilled by ollama/qwen3:8b from 1 session in thread “Wayne education pathway”",
-    createdAt: "2026-07-13T21:00:00Z",
-  },
-  {
-    id: "p2",
-    title: "Ship a feature end to end",
-    prompt:
-      "Given <feature>, validate demand first, design the smallest correct schema change, keep writes append-safe, test every layer including the negative paths, then release: gate, versions together, publish in dependency order, deploy, verify live.",
-    provenance: "distilled by claude from 2 sessions in thread “ctxfile launch”",
-    createdAt: "2026-07-13T20:00:00Z",
-  },
-];
+/** MAX_TITLES in the core's `memory/stores.ts`: more than this would drown a tool's menu. */
+const OFFERED = 50;
 
 export interface PlaybooksProps {
-  features: ProFeatures;
   onServerGone: () => void;
 }
 
@@ -120,10 +102,15 @@ function PlaybookList({
   );
 }
 
-export function Playbooks({ features, onServerGone }: PlaybooksProps) {
+/** How many there are and who can use them. The server hands them to local (stdio) connections only. */
+function offered(count: number): string {
+  const which = count === 1 ? "it as a prompt" : count > OFFERED ? `the newest ${OFFERED} as prompts` : "them as prompts";
+  return `${count.toLocaleString()} distilled prompt${count === 1 ? "" : "s"}. AI tools connected on this computer can offer ${which}.`;
+}
+
+export function Playbooks({ onServerGone }: PlaybooksProps) {
   const [entries, setEntries] = useState<PlaybookEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [locked, setLocked] = useState(!features.memory);
   const [query, setQuery] = useState("");
   const [confirming, setConfirming] = useState<PlaybookEntry | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -131,7 +118,6 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
   const { toast } = useToast();
 
   useEffect(() => {
-    if (!features.memory) return;
     let cancelled = false;
     api
       .playbooks()
@@ -141,13 +127,12 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ServerGoneError) onServerGone();
-        if (err instanceof ApiError && err.status === 403) setLocked(true);
-        else setError(err instanceof Error ? err.message : "failed to load playbooks");
+        setError(userMessage(err, "Could not load the playbooks. Try again."));
       });
     return () => {
       cancelled = true;
     };
-  }, [features.memory, onServerGone]);
+  }, [onServerGone]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -172,33 +157,9 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
       })
       .catch((err: unknown) => {
         if (err instanceof ServerGoneError) onServerGone();
-        setError(err instanceof Error ? err.message : "failed to remove playbook");
+        setError(userMessage(err, "Could not remove that playbook. Try again."));
       });
   };
-
-  if (locked) {
-    return (
-      <div className="view">
-        <header className="view-header">
-          <div>
-            <h1>Playbooks</h1>
-            <p className="view-sub">Prompts distilled from the work you already did.</p>
-          </div>
-        </header>
-        <ProLock
-          feature="memory"
-          pitch="Reusable prompts, distilled by an AI from your own sessions: the method you already proved, ready to run again anywhere."
-          bullets={[
-            "Distilled from your real sessions and transcripts",
-            "Local models supported: nothing leaves your machine",
-            "Served as native MCP prompts in every connected client",
-          ]}
-        >
-          <PlaybookList entries={FIXTURE_ENTRIES} onCopy={() => undefined} onRemove={() => undefined} copiedId={null} expandedId={null} onToggle={() => undefined} />
-        </ProLock>
-      </div>
-    );
-  }
 
   if (entries === null && error === null) return <ViewSkeleton title="Playbooks" />;
 
@@ -207,9 +168,7 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
       <header className="view-header">
         <div>
           <h1>Playbooks</h1>
-          <p className="view-sub">
-            {(entries?.length ?? 0).toLocaleString()} distilled prompt{entries?.length === 1 ? "" : "s"}, served as MCP prompts to every client
-          </p>
+          <p className="view-sub">{offered(entries?.length ?? 0)}</p>
         </div>
         <div className="header-actions">
           <SearchInput value={query} onChange={setQuery} placeholder="Filter playbooks…" ariaLabel="Filter playbooks" slashShortcut />
@@ -219,7 +178,7 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
       <div className="trust-strip">
         <Icon name="sparkle" size={13} />
         <span>
-          Distilled by your configured models · AES-256-GCM at rest · ask any agent: <em>“distill a playbook from thread …”</em>
+          Distilled by your configured models · AES-256-GCM at rest · ask an agent on this computer: <em>“distill a playbook from thread …”</em>
         </span>
       </div>
 
@@ -234,7 +193,7 @@ export function Playbooks({ features, onServerGone }: PlaybooksProps) {
         <EmptyState
           icon="playbooks"
           title="No playbooks yet"
-          body="Ask any connected agent to run distill_playbook on a thread. It studies what you did and writes the reusable prompt."
+          body="Ask an agent that is connected on this computer to run distill_playbook on a thread. It studies what you did and writes the reusable prompt."
         />
       )}
 

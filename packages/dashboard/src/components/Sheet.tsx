@@ -12,18 +12,21 @@ export interface SheetProps {
 }
 
 /** Modal dialog with a glass backdrop; Escape and the scrim close it. Portaled
-    to <body> so no ancestor stacking context (animated views, locked Pro
-    previews) can paint over it. */
+    to <body> so no ancestor stacking context (such as animated views)
+    can paint over it. */
 export function Sheet({ title, onClose, children, tone = "neutral", size = "sm" }: SheetProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<Element | null>(null);
+  // Kept aside: pages pass a new function each time they render, and that must not move the focus.
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     previouslyFocused.current = document.activeElement;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        close.current();
         return;
       }
       if (event.key === "Tab" && panelRef.current !== null) {
@@ -51,7 +54,7 @@ export function Sheet({ title, onClose, children, tone = "neutral", size = "sm" 
       document.removeEventListener("keydown", onKey, true);
       if (previouslyFocused.current instanceof HTMLElement) previouslyFocused.current.focus();
     };
-  }, [onClose]);
+  }, []);
 
   return createPortal(
     <div className="sheet-backdrop" onClick={onClose}>
