@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import type { ResolvedConfig } from "./config.js";
 import { providersFromConfig } from "./consult/providers.js";
 import { providerTarget, sessionSources, settingsAllowed } from "./permissions.js";
-import { findWhisper } from "./voice/transcribe.js";
+import { findWhisper, NO_MODEL } from "./voice/transcribe.js";
 
 /**
  * What each local feature needs before it works. Nothing here is about
@@ -47,7 +47,7 @@ function voiceState(config: ResolvedConfig, allowed: boolean, env: NodeJS.Proces
   const { modelPath } = config.voice;
   const program = findWhisper(config, env);
   if ("problem" in program) return { status: "missing", detail: program.problem };
-  if (!modelPath) return { status: "missing", detail: "Set voice.modelPath in .ctxfile.json to a whisper.cpp model." };
+  if (!modelPath) return { status: "missing", detail: NO_MODEL };
   if (!allowed) return NEEDS_OK;
   if (!existsSync(modelPath)) return { status: "missing", detail: "The speech model in voice.modelPath isn't there." };
   return { status: "ready", detail: "Voice notes are turned into text on this computer." };

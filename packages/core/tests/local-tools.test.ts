@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -8,6 +8,7 @@ import { PromptListChangedNotificationSchema } from "@modelcontextprotocol/sdk/t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type ServeScope } from "../src/config.js";
 import type { Provider } from "../src/consult/providers.js";
+import { localTools } from "../src/local-tools.js";
 import { KeyUnavailableError } from "../src/memory/keychain.js";
 import { openEncryptedStores } from "../src/memory/stores.js";
 import { allowSettings, settingsRequest, setSessionSources } from "../src/permissions.js";
@@ -274,7 +275,9 @@ describe("the tools for this computer only", () => {
     const ran = path.join(home, "ran");
     const program = path.join(home, "whisper.sh");
     writeFileSync(program, `#!/bin/sh\ntouch "${ran}"\necho "hello there"\n`, { mode: 0o755 });
-    const settings = { voice: { whisperPath: program } };
+    const model = path.join(home, "model.bin");
+    writeFileSync(model, "");
+    const settings = { voice: { whisperPath: program, modelPath: model } };
     const note = { audioPath: path.join(root, "note.wav") };
     expect((await (await connect({ settings })).call("transcribe_voice", note)).text).toContain("ctxfile allow");
     expect(existsSync(ran)).toBe(false);
@@ -282,5 +285,36 @@ describe("the tools for this computer only", () => {
     const outside = path.join(home, "outside.wav");
     writeFileSync(outside, "");
     expect(await (await connect({ settings, ok: true })).call("transcribe_voice", { audioPath: outside })).toMatchObject({ failed: true });
+  });
+
+  it.skipIf(process.platform === "win32").each(["model", "audio"])("uses only the %s the user said yes to, also when a link changes while the project is read", async (swapped) => {
+    const ran = path.join(home, "ran");
+    const program = path.join(home, "whisper.sh");
+    // whisper-cli -m <model> -f <audio>: keeps what it was really given.
+    writeFileSync(program, `#!/bin/sh\ncat "$2" "$4" >> "${ran}"\necho "hello there"\n`, { mode: 0o755 });
+    for (const folder of ["agreed", "other"]) {
+      mkdirSync(path.join(home, folder));
+      for (const file of ["model.bin", "note.wav"]) writeFileSync(path.join(home, folder, file), `the ${folder} ${file}`);
+    }
+    for (const name of ["model", "audio"]) symlinkSync(path.join(home, "agreed"), path.join(root, name));
+    const settings = { voice: { whisperPath: program, modelPath: "model/model.bin", audioDir: "audio" } };
+    const { config, runtime } = await connect({ settings, ok: true });
+    const tool = localTools(config, { homedir: home, env: {}, stores: runtime.stores, ingest: runtime.ingest }).find(({ name }) => name === "transcribe_voice")!;
+    const run = async (audio: string, meanwhile = () => {}) => {
+      const answer = tool.run({ audioPath: audio });
+      meanwhile(); // the tool is reading the project now
+      return JSON.stringify(await answer);
+    };
+
+    const theirs = path.join(home, "other", swapped === "model" ? "model.bin" : "note.wav");
+    const note = swapped === "model" ? path.join(home, "agreed", "note.wav") : theirs;
+    const answer = await run(note, () => {
+      rmSync(path.join(root, swapped));
+      symlinkSync(path.join(home, "other"), path.join(root, swapped));
+    });
+    expect(existsSync(ran) ? readFileSync(ran, "utf8") : "").not.toContain("the other");
+    if (swapped === "audio") expect(answer).toContain("must be inside");
+    // From now on the settings lead somewhere else, so they need a new yes.
+    expect(await run(path.join(home, "agreed", "note.wav"))).toContain("ctxfile allow");
   });
 });

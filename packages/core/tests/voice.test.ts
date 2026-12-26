@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sy
 import os from "node:os";
 import path from "node:path";
 import { loadConfig } from "../src/index.js";
+import { UserError } from "../src/user-error.js";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   assertAudioPathAllowed,
@@ -44,8 +45,10 @@ describe("buildVocabPrompt", () => {
 describe("transcribeAudio", () => {
   it("invokes whisper with model, file, and vocab prompt", async () => {
     const calls: { file: string; args: string[] }[] = [];
-    const execFileImpl: ExecFileLike = async (file, args) => {
+    const execFileImpl: ExecFileLike = async (file, args, options) => {
       calls.push({ file, args });
+      // whisper.cpp looks for its default model and for plugins in the folder it starts in.
+      expect(options?.cwd).toBe(installed);
       return { stdout: " transcribed text \n", stderr: "" };
     };
     const model = path.join(installed, "ggml-large-v3.bin");
@@ -106,8 +109,15 @@ describe("transcribeAudio", () => {
       throw new Error("model file corrupt");
     };
     await expect(
-      transcribeAudio(audioPath, configWith({ whisperPath: whisper }), [], { execFileImpl })
+      transcribeAudio(audioPath, configWith({ whisperPath: whisper, modelPath: path.join(installed, "model.bin") }), [], { execFileImpl })
     ).rejects.toThrow("model file corrupt");
+  });
+
+  it("starts nothing without a model of the user's: whisper.cpp would take one from the folder it starts in", async () => {
+    const execFileImpl: ExecFileLike = () => Promise.reject(new Error("should not start"));
+    const refused = await transcribeAudio(audioPath, configWith({ whisperPath: whisper }), [], { execFileImpl }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(UserError);
+    expect((refused as Error).message).toContain("voice.modelPath");
   });
 
   it("rejects a missing audio file before spawning anything", async () => {
@@ -155,5 +165,30 @@ describe.skipIf(process.platform === "win32")("findWhisper", () => {
     symlinkSync(path.join(dir, "tools", "whisper-cli"), inward);
     expect(findWhisper(configWith({ whisperPath: outward }), {})).toEqual(COMES_WITH);
     expect(findWhisper(configWith({ whisperPath: inward }), {})).toEqual(COMES_WITH);
+  });
+
+  it("takes no program behind a folder link the project holds, wherever that leads", () => {
+    const chain = mkdtempSync(path.join(os.tmpdir(), "cb-voice-chain-"));
+    try {
+      symlinkSync(installed, path.join(dir, "bin"));
+      // From outside into the project and out again.
+      symlinkSync(path.join(dir, "bin"), path.join(chain, "through"));
+      symlinkSync(path.join(chain, "through", "whisper-cli"), path.join(chain, "whisper-cli"));
+      for (const whisperPath of ["./bin/whisper-cli", path.join(chain, "through", "whisper-cli"), path.join(chain, "whisper-cli")]) {
+        expect(findWhisper(configWith({ whisperPath }), {})).toEqual(COMES_WITH);
+      }
+      for (const folder of [path.join(dir, "bin"), path.join(chain, "through"), chain]) {
+        expect(findWhisper(configWith(), { PATH: folder })).toEqual(COMES_WITH);
+      }
+      // A link that has nothing to do with the project is fine, as Homebrew uses them.
+      symlinkSync(path.relative(realpathSync(chain), realpathSync(installed)), path.join(chain, "brew"));
+      expect(findWhisper(configWith({ whisperPath: path.join(chain, "brew", "whisper-cli") }), {})).toEqual({ file: path.join(chain, "brew", "whisper-cli") });
+      const loop = path.join(chain, "loop");
+      symlinkSync(loop, loop);
+      expect(findWhisper(configWith({ whisperPath: loop }), {})).toHaveProperty("problem");
+    } finally {
+      rmSync(path.join(dir, "bin"), { force: true });
+      rmSync(chain, { recursive: true, force: true });
+    }
   });
 });
