@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { clean } from "../protection.js";
 import type { Direction, Driver, Element, Key, View, Window } from "./driver.js";
-import { address, carries, isSaid, isTrick, typedAddress } from "./addresses.js";
+import { address, asSaid, carries, isSaid, isSearch, isTrick, search, theirs, typedAddress } from "./addresses.js";
 import { opensFreely, reachOf, type Reach } from "./apps.js";
-import { isField, isLookup, isSecretField, meaning, weight, written } from "./rules.js";
+import { filled, heldBy, isAddressBar, isField, isLookup, isSecretField, meaning, seemsPrivate, weight, written } from "./rules.js";
 
 /** A refusal the agent can read. */
 export class Refused extends Error {}
@@ -37,6 +37,8 @@ const kindred = ({ role, label }: Element) => role + "\0" + label;
 const known = (element: Element) => element.index + "\0" + kindred(element);
 const LONGEST = 30_000;
 const FIELDS = 5;
+/** How many of the user's own addresses open without a question after something was read. */
+const ADDRESSES = 3;
 type Place = Window & { bundle: string; reach: Reach };
 /** One element of a window, as both were when it was last read. */
 interface Spot {
@@ -52,31 +54,45 @@ interface Field {
   title: string;
   /** All of what was typed, when the user agreed to exactly that. */
   agreed?: string;
+  /** How much of the text was there at the user's last yes. What came after it has to be theirs as a whole. */
+  allowed?: number;
   /** The title the window had when something was pressed that may have sent it. */
   sent?: string;
 }
 /** What a field holds, or what was typed there when the app doesn't say. */
 interface Content {
-  label: string;
-  value?: string;
+  element: Element;
+  value: string;
   text: string;
+  /** The app shows that something may be there, but not what. */
+  unknown: boolean;
 }
 /** Counters of new messages and the mark for unsaved changes come and go. Any other new title is another page, chat or document. */
 const steady = (title: string) => title.replace(/^\s*(?:(?:[•●*]|\(\d{1,4}\+?\))\s*)+/, "").replace(/\s+[—–-]\s+edited$/i, "").trim();
+const within = (label: string) => (label ? " in " + quote(label) : "");
 const inside = ({ app, title }: Window) => " in " + app + (title.trim() && title.trim() !== app ? ", in the window " + quote(title) : "");
 const named = ({ label }: Element) => (label ? quote(label) : "a button without a name");
+/** One field for the question. Secrets are named, so the user knows about them, but never said aloud. */
+function said({ element, value, text, unknown }: Content): string[] {
+  const where = within(element.label);
+  if (value.trim() && isSecretField(element)) return ["with something" + (where || " in a field") + " that only you may fill in"];
+  const seems = text ? undefined : seemsPrivate(value);
+  if (seems) return ["with what looks like " + seems + where];
+  if (value.trim()) return ["with " + whole(value) + where];
+  if (text) return ["after typing " + whole(text) + where];
+  return unknown ? ["with something that can’t be read" + where] : [];
+}
 /** Everything a press may send, for the question. */
 function along(contents: Content[]): string {
-  const said = contents
-    .filter(({ value, text }) => value?.trim() || text)
-    .map(({ label, value, text }) => (value?.trim() ? "with " + whole(value) : "after typing " + whole(text)) + (label ? " in " + quote(label) : ""));
-  const rest = said.length - FIELDS;
-  return (said.length ? ", " : "") + said.slice(0, FIELDS).join(" and ") + (rest > 0 ? " and " + rest + " more fields" : "");
+  const all = [...new Set(contents.flatMap(said))];
+  const rest = all.length - FIELDS;
+  return (all.length ? ", " : "") + all.slice(0, FIELDS).join(" and ") + (rest > 0 ? " and " + rest + " more fields" : "");
 }
 
 /** What one agent may do on this computer for one task. Every rule is kept here, whatever the agent was told on screen. */
 export class Desk {
   private driver?: Driver;
+  private starting?: Promise<Driver>;
   private readonly views = new Map<number, { window: Place; view: View }>();
   /** By window: every field that was typed in, until something was sent and the field is seen to be empty, or left with its page. */
   private readonly fields = new Map<number, Field[]>();
@@ -87,6 +103,11 @@ export class Desk {
   private closed = false;
   /** Whether it has read anything that may have come from anyone, on screen or before. */
   private hasRead: boolean;
+
+  /** Addresses that open again without a question: the user said yes to them, or they opened without one. */
+  private readonly settled = new Set<string>();
+  /** Those of the user's own addresses that opened without a question after something was read. */
+  private readonly unasked: URL[] = [];
 
   constructor(private readonly options: DeskOptions) {
     this.hasRead = !!options.informed;
@@ -99,14 +120,42 @@ export class Desk {
 
   private async hands(): Promise<Driver> {
     if (this.closed) throw new Refused("The user stopped this.");
-    if (!this.options.driver) throw new Refused("Nothing on this computer can click or type yet. You can only open apps and websites.");
-    this.driver ??= await this.options.driver();
-    return this.driver;
+    if (this.driver) return this.driver;
+    const { driver } = this.options;
+    if (!driver) throw new Refused("Nothing on this computer can click or type yet. You can only open apps and websites.");
+    this.starting ??= this.begin(driver).finally(() => (this.starting = undefined));
+    return this.starting;
+  }
+  /** Starting takes a while, and the user may stop everything before it is done. Nobody else would close it then. */
+  private async begin(open: () => Promise<Driver>): Promise<Driver> {
+    const driver = await open();
+    if (this.closed) {
+      driver.close();
+      throw new Refused("The user stopped this.");
+    }
+    this.driver = driver;
+    return driver;
   }
 
   private async ask(what: string) {
     if (!(await this.options.permit(what))) throw new Refused("The user didn’t allow that. Don’t look for another way. Say what is left to do.");
     if (this.closed) throw new Refused("The user stopped this.");
+  }
+
+  /**
+   * The address to open without a question, if there is one. Once something was read it is the user's own,
+   * and only a few of them open like that: which ones an agent picks could say something too.
+   */
+  private free(url: URL): URL | undefined {
+    if (this.settled.has(url.href)) return url;
+    if (!this.hasRead) return carries(url, this.options.task) ? undefined : url;
+    const own = theirs(url, this.options.task);
+    if (!own || this.settled.has(own.href)) return own;
+    return this.unasked.length < ADDRESSES && !(isSearch(own) && this.unasked.some(isSearch)) ? own : undefined;
+  }
+  private settleOn(url: URL, asked: boolean) {
+    if (!asked && this.hasRead && !this.settled.has(url.href)) this.unasked.push(url);
+    this.settled.add(url.href);
   }
 
   async open({ app, website }: { app?: string; website?: string }): Promise<string> {
@@ -119,11 +168,14 @@ export class Desk {
     const place = url ? (url.protocol === "mailto:" ? "a new email" : url.hostname.replace(/^www\./, "")) : "";
     const { task } = this.options;
     const stranger = app && !opensFreely(app, task) ? quote(app) : "";
-    if (url && carries(url, { task, read: this.hasRead })) await this.ask("open " + whole(url.href) + (stranger && " in " + stranger));
+    const own = url && this.free(url);
+    if (url && !own) await this.ask("open " + whole(url.href) + (stranger && " in " + stranger));
     else if (stranger) await this.ask("open " + stranger);
+    const target = own ?? url;
+    if (target) this.settleOn(target, !own);
     this.options.step("Opening " + (place || app));
     try {
-      await launch([...(app ? ["-a", app] : []), ...(url ? [url.href] : [])]);
+      await launch([...(app ? ["-a", app] : []), ...(target ? [target.href] : [])]);
     } catch {
       throw new Refused(app ? "There is no app called " + app + " here." : "That couldn’t be opened.");
     }
@@ -220,19 +272,31 @@ export class Desk {
     if (!element || window.bundle !== before.bundle || steady(window.title) !== steady(before.title)) throw new Refused("The window changed in the meantime. Look at it again.");
     return { window, view, element };
   }
-  /** What the fields that were typed in hold by now, and the one this is about. */
-  private contents({ window, view, element }: Spot): Content[] {
-    const fields: Pick<Field, "element" | "text">[] = this.fields.get(window.id) ?? [];
-    const own = isField(element) && !fields.some((field) => known(field.element) === known(element));
-    return [...fields, ...(own ? [{ element, text: "" }] : [])].map((field) => ({
-      label: field.element.label,
-      value: view.elements.find((item) => known(item) === known(field.element))?.value,
-      text: field.text,
-    }));
+  /**
+   * Everything that goes along: what the fields that were typed in hold by now, the one this is about, and what
+   * was filled in before, such as who a message is for. Fields that look like a search come last, as they may not be one.
+   */
+  private contents({ window, view: { elements }, element }: Spot): Content[] {
+    const typed = this.fields.get(window.id) ?? [];
+    const now = (field: Element) => elements.find((item) => known(item) === known(field));
+    const content = (field: Element, text = "") => {
+      const item = now(field);
+      return { element: field, text, ...(item ? heldBy(item, elements) : { value: "", unknown: false }) };
+    };
+    // A browser shows where the page is from, which goes nowhere.
+    const page = (item: Element) => window.reach === "page" && isAddressBar(item, elements);
+    const others = elements.filter((item) => isField(item) && !typed.some((field) => known(field.element) === known(item)) && (known(item) === known(element) || !page(item)));
+    const last = (item: Element) => (known(item) === known(element) ? 0 : isLookup(item, elements) ? 2 : 1);
+    return [...typed.map((field) => content(field.element, field.text)), ...others.sort((a, b) => last(a) - last(b)).map((item) => content(item))];
   }
   /** Asks, then makes sure that all the user heard about still is as it was. An answer can take minutes. */
   private async confirm(what: string, spot: Spot): Promise<Spot> {
-    const about = (place: Spot) => JSON.stringify([meaning(place.element, place.view.elements), written(place.element, place.view.elements), this.contents(place)]);
+    const about = (place: Spot) => {
+      const { elements } = place.view;
+      // Fields may get other numbers, as long as they are the same otherwise.
+      const contents = this.contents(place).map(({ element, value, text }) => [element.label, value, text]);
+      return JSON.stringify([meaning(place.element, elements), written(place.element, elements), contents, filled(elements)]);
+    };
     // Reading the window again can change which fields are followed, so what was heard is noted first.
     const heard = about(spot);
     await this.ask(what);
@@ -257,24 +321,37 @@ export class Desk {
     return "Pressed " + name + ". Look at the window again to see what happened.";
   }
 
+  /** What a browser opens for a text in its own address field. Anywhere else an address is only text that somebody can read. */
+  private opens({ window: { reach }, view, element }: Spot, text: string): URL | undefined {
+    if (reach === "own" || reach === "shared" || !isAddressBar(element, view.elements)) return;
+    return typedAddress(text) ?? search(text.trim());
+  }
   /**
    * What goes beyond the user's own words, if anything does: an address to open, or text.
    * A page in a browser can read text as it is typed, and so can everyone who shares a document.
    */
-  private beyond({ reach }: Place, text: string): URL | "text" | undefined {
-    if (reach === "own") return;
-    const { task } = this.options;
-    const url = reach === "shared" ? undefined : typedAddress(text);
-    if (url) return carries(url, { task, read: this.hasRead }) ? url : undefined;
-    return isSaid(text, task) ? undefined : "text";
+  private beyond(spot: Spot, text: string): URL | "text" | undefined {
+    if (spot.window.reach === "own") return;
+    const url = typedAddress(text) && this.opens(spot, text);
+    if (url) return this.free(url)?.href === url.href ? undefined : url;
+    return isSaid(text, this.options.task) ? undefined : "text";
+  }
+  /** The user's own spelling of what is typed into an address field. Pieces with marks around them stay as they are. */
+  private spelled(spot: Spot, text: string): string {
+    const url = this.opens(spot, text);
+    if (!url) return text;
+    if (!typedAddress(text)) return (/^[\p{L}\p{N}](?:.*[\p{L}\p{N}])?$/u.test(text) && asSaid(text, this.options.task)) || text;
+    const own = this.free(url);
+    return own && own.href !== url.href ? own.href : text;
   }
   /** Fields that open what is typed in them would run some of it instead. */
   private refuseTricks({ reach }: Place, text = "") {
     if (reach !== "own" && reach !== "shared" && isTrick(text)) throw new Refused("Only websites can be opened.");
   }
 
-  async type(id: number, index: number, text: string): Promise<string> {
+  async type(id: number, index: number, given: string): Promise<string> {
     let spot = await this.element(id, index);
+    const text = this.spelled(spot, given);
     const { window, element } = spot;
     if (!isField(element)) throw new Refused("That isn’t a text field.");
     if (isSecretField(element)) throw new Refused("Passwords, codes and card details are only for the user to type. Ask them to do it.");
@@ -282,15 +359,21 @@ export class Desk {
     const all = (last?.text ?? "") + text;
     // It may be added to what is there already, or replace it.
     for (const result of [text, all, (element.value ?? "") + text]) this.refuseTricks(window, result);
-    const over = this.beyond(window, text);
+    const over = this.beyond(spot, text);
+    // Pieces that are the user's own words can still add up to something else.
+    const since = all.slice(last?.allowed ?? 0);
+    const adds = !over && !isSaid(since, this.options.task) && !!this.beyond(spot, since);
+    const where = within(element.label) + inside(window);
     // In many chats a line break already sends.
-    const lines = /[\r\n]/.test(text) && "type several lines" + inside(window) + ", starting with " + whole(text);
-    const what = lines || (over === "text" ? "type " + whole(text) + inside(window) : over && "open " + whole(over.href));
+    const lines = /[\r\n]/.test(text) && "type several lines" + where + ", starting with " + whole(text);
+    const what = lines || (over instanceof URL ? "open " + whole(over.href) : (over || adds) && "type " + whole(text) + where + (adds ? ", which makes " + whole(all) : ""));
     if (what) spot = await this.confirm(what, spot);
+    const url = typedAddress(text) && this.opens(spot, text);
+    if (url) this.settleOn(url, !!over);
     this.options.step("Typing in " + window.app);
     await (await this.hands()).type(spot.window, spot.view, spot.element, text);
     const others = (this.fields.get(id) ?? []).filter((field) => field !== last);
-    this.fields.set(id, [...others, { element, text: all, title: window.title, ...(what && !last ? { agreed: all } : {}) }]);
+    this.fields.set(id, [...others, { element, text: all, title: window.title, allowed: what ? all.length : last?.allowed, ...(what && !last ? { agreed: all } : {}) }]);
     this.focus.set(id, element);
     return "Typed. Look at the window again to check.";
   }
@@ -306,12 +389,16 @@ export class Desk {
     for (const text of [value, field?.text]) this.refuseTricks(window, text);
     const on = isField(element) ? "" : " on " + named(element);
     const all = "press Return" + on + inside(window) + along(this.contents(spot));
-    if (!isLookup(element) || !focused) return this.confirm(all, spot);
+    if (!isLookup(element, spot.view.elements) || !focused) return this.confirm(all, spot);
     if (window.reach === "own") return spot;
     const agreed = field && steady(field.title) === steady(window.title) ? field.agreed?.trim() : undefined;
-    const over = [value, field?.text].flatMap((text) => (text && text.trim() !== agreed ? [this.beyond(window, text)] : [])).find(Boolean);
-    if (over instanceof URL) return this.confirm("open " + whole(over.href), spot);
-    return over || value === undefined ? this.confirm(all, spot) : spot;
+    const texts = [value, field?.text].flatMap((text) => (text?.trim() && text.trim() !== agreed ? [text] : []));
+    const over = texts.map((text) => this.beyond(spot, text)).find(Boolean);
+    const urls = texts.flatMap((text) => this.opens(spot, text) ?? []);
+    const asks = !!over || value === undefined || urls.some((url) => this.free(url)?.href !== url.href);
+    const now = asks ? await this.confirm(over instanceof URL ? "open " + whole(over.href) : all, spot) : spot;
+    for (const url of urls.slice(0, 1)) this.settleOn(url, asks);
+    return now;
   }
 
   async press(id: number, key: Key, index?: number): Promise<string> {
@@ -331,7 +418,7 @@ export class Desk {
     await (await this.hands()).press(spot?.window ?? window, key, spot);
     if (key !== "delete") this.focus.delete(id);
     // Looking something up leaves the other fields as they are.
-    if (key === "return" && spot) this.sent(spot.window, isLookup(spot.element) ? spot.element : undefined);
+    if (key === "return" && spot) this.sent(spot.window, isLookup(spot.element, spot.view.elements) ? spot.element : undefined);
     return "Pressed. Look at the window again to see what happened.";
   }
   private sent({ id, title }: Place, only?: Element) {

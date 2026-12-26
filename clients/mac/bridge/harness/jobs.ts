@@ -43,6 +43,8 @@ export interface JobRequest {
   models: Partial<Record<AgentID, string>>;
   /** Asked again right before files change. A discussion takes minutes, and the person may have turned changes off by then. */
   mayEdit: () => boolean;
+  /** Whether another ctxfile on this computer is changing the same files. Also asked again by then. */
+  elsewhere?: () => boolean;
   /** Asks the user for one step on their computer. */
   permit?: (job: Job, what: string) => Promise<boolean>;
 }
@@ -192,14 +194,26 @@ export class Jobs {
     // When nobody could say anything, the lead included, there is nothing to conclude.
     const silent = job.replies.some(({ agent }) => agent === lead) && !job.replies.some(({ text }) => text);
     if (!silent) {
-      const refused = job.access === "edit" && !request.mayEdit();
+      const refused = job.access === "edit" ? this.claim(job, request) : undefined;
       if (refused) job.access = "read";
       const task = talk ? answerTask(job, talk) : request.task;
-      const note = refused ? "\n\nThe user has turned file changes off in the meantime. Change nothing, and say what you would have changed." : "";
+      const note = refused ? "\n\n" + refused + " Change nothing, and say what you would have changed." : "";
       await this.ask(job, request, signal, { agent: lead, task: task + note, access: job.access });
     }
     if (signal.aborted) return;
     this.settle(job, job.replies.at(-1)?.text ? "done" : "failed");
+  }
+
+  /** Takes the project for an edit, or says why that can't be. */
+  private claim(job: Job, { root, mayEdit, elsewhere }: JobRequest): string | undefined {
+    if (!mayEdit()) return "The user has turned file changes off in the meantime.";
+    if (root) this.writing.set(job, { root, since: Date.now(), allowed: mayEdit });
+    // Others hear about it before this looks for them. Of two that start at once, both may give way, but never none.
+    this.events.changed();
+    if (!elsewhere?.()) return;
+    this.writing.delete(job);
+    this.events.changed();
+    return "Another ctxfile on this computer is changing this project.";
   }
 
   private async discuss(job: Job, talk: Discussion, request: JobRequest, signal: AbortSignal) {
@@ -231,7 +245,7 @@ export class Jobs {
 
   private async ask(
     job: Job,
-    { models, root, context, mayEdit, permit }: JobRequest,
+    { models, root, context, permit }: JobRequest,
     stopped: AbortSignal,
     { agent, task, access, round, late }: { agent: AgentID; task: string; access: Access; round?: number; late?: AbortSignal },
   ) {
@@ -240,7 +254,6 @@ export class Jobs {
     const said = transcript(job);
     const material = [context.slice(said.length - 62_000), said].filter(Boolean).join("\n\n");
     job.active.set(agent, undefined);
-    if (access === "edit" && root) this.writing.set(job, { root, since: Date.now(), allowed: mayEdit });
     this.events.changed();
     const started = Date.now();
     const step = (value: string) => {

@@ -10,6 +10,12 @@ export type HistoryQuery = { client: Client; cwd: string; sessionID: string; cur
 export type Entry = { role: "user" | "assistant"; text: string };
 type Turn = { id: string; messages: Entry[] };
 const limit = 16 * 1024 * 1024;
+/** What one message may have to be shared, and what is read at once. */
+const messageLimit = 100_000;
+const batchLimit = 500_000;
+const shortened = "\n\n(Shortened here. All of it is in the original chat.)";
+/** After this long without a new line, whatever Claude said last was its answer. */
+const quiet = 60_000;
 const unsupported = Symbol("unsupported");
 const rpcResponse = z.object({
   id: z.number().optional(),
@@ -52,7 +58,7 @@ function codexTurn(value: z.infer<typeof turn>): Turn {
 }
 
 // Read from the official local app server. No thread/resume, execution or history listing.
-export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQuery): Promise<Turn[]> {
+export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQuery, patience = 12_000): Promise<Turn[]> {
   const child = spawn(
     client.binary,
     ["app-server", "--listen", "stdio://", "--disable", "hooks", "--disable", "plugins", "--disable", "apps"],
@@ -60,11 +66,16 @@ export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQu
   );
   const family = child.pid ? new Family(child.pid) : undefined;
   const lines = createInterface({ input: child.stdout });
-  const timer = setTimeout(() => child.kill("SIGKILL"), 12000);
+  // Ending the program isn't enough: whatever it started can keep its output open, and reading would never end.
+  const giveUp = () => {
+    lines.close();
+    child.stdout.destroy();
+  };
+  const timer = setTimeout(giveUp, patience);
   let size = 0;
   child.stdout.on("data", (chunk: Buffer) => {
     size += chunk.length;
-    if (size > limit) child.kill("SIGKILL");
+    if (size > limit) giveUp();
   });
   child.on("error", () => lines.close());
   child.stdin.on("error", () => lines.close());
@@ -143,12 +154,18 @@ function claudeQuestion(content: unknown): string {
     .trim();
 }
 
+const usesTool = (content: unknown) => {
+  const parsed = textBlock.array().safeParse(content);
+  return parsed.success && parsed.data.some(({ type }) => type === "tool_use" || type === "tool_result");
+};
+
 // Only the transcript created for this dedicated folder and exact --resume ID.
-export function claudeHistory({ client, cwd, sessionID }: HistoryQuery): Turn[] {
+export function claudeHistory({ client, cwd, sessionID, cursor }: HistoryQuery): Turn[] {
   const path = join(client.home, ".claude/projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), sessionID + ".jsonl");
   if (realpathSync(path) !== path) throw new Error("Linked transcript");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let raw: string;
+  let still: boolean;
   try {
     const file = fstatSync(fd);
     if (
@@ -159,12 +176,34 @@ export function claudeHistory({ client, cwd, sessionID }: HistoryQuery): Turn[] 
       realpathSync(path) !== path
     )
       throw new Error("Invalid transcript");
+    still = Date.now() - file.mtimeMs > quiet;
     raw = readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
   }
   const turns: Turn[] = [];
-  const pending: Entry[] = [];
+  let questions: Entry[] = [];
+  let said: { id: string; text: string }[] = [];
+  /** Everything Claude said before it last used a tool was only on the way to its answer. */
+  let onTheWay = 0;
+  let stop: string | null | undefined;
+  const finish = (over: boolean) => {
+    const read = said.findIndex(({ id }) => id === cursor);
+    // The cursor can be in the middle of a turn. What came up to there is already shared, questions included.
+    if (read >= 0) {
+      turns.push({ id: said[read]?.id ?? "", messages: [] });
+      questions = [];
+    }
+    const answer = said.slice(Math.max(onTheWay, read + 1));
+    const last = answer.at(-1);
+    if (over && last && (questions.length || read >= 0)) {
+      const text = answer.map((part) => part.text).join("\n\n");
+      turns.push({ id: last.id, messages: [...questions, { role: "assistant", text }] });
+      questions = [];
+    }
+    said = [];
+    onTheWay = 0;
+  };
   // Ignore a partial final line while the provider is appending to its transcript.
   for (const line of raw.split("\n").slice(0, -1)) {
     if (!line.trim()) continue;
@@ -174,16 +213,34 @@ export function claudeHistory({ client, cwd, sessionID }: HistoryQuery): Turn[] 
     if (sessionId !== sessionID || type !== message.role || isSidechain || isMeta || isCompactSummary)
       continue;
     const text = type === "user" ? claudeQuestion(message.content) : plainText(message.content);
-    if (!text || message.stop_reason === "tool_use") continue;
-    if (type === "user") {
-      pending.push({ role: "user", text });
-    } else if (pending.length) {
-      turns.push({ id: uuid, messages: [...pending, { role: "assistant", text }] });
-      pending.length = 0;
+    if (type === "assistant") {
+      stop = message.stop_reason;
+      if (text) said.push({ id: uuid, text });
+    }
+    if (stop === "tool_use" || usesTool(message.content)) onTheWay = said.length;
+    if (type === "user" && text) {
+      finish(true);
+      questions.push({ role: "user", text });
     }
   }
+  // Claude writes down each part of a reply on its own, and at first not always whether more follows. Older
+  // versions never said so. The first reply is the one ctxfile itself waited for.
+  finish(stop !== null || still || !turns.length);
   return turns;
 }
+
+/** Without half a sign at the end. */
+const shorten = (text: string, most: number) =>
+  text.length > most ? text.slice(0, Math.max(0, most - shortened.length)).replace(/[\uD800-\uDBFF]$/, "") + shortened : text;
+/** One message that is too long must not hold up everything after it, so it goes out shortened. */
+function fitting(messages: Entry[]): Entry[] {
+  const capped = messages.map(({ role, text }) => ({ role, text: shorten(text, messageLimit) }));
+  if (sizeOf(capped) <= batchLimit) return capped;
+  const share = batchLimit / capped.length;
+  // Three bytes are the most that one unit of text takes up.
+  return capped.map(({ role, text }) => ({ role, text: Buffer.byteLength(text) > share ? shorten(text, Math.floor(share / 3)) : text }));
+}
+const sizeOf = (messages: Entry[]) => messages.reduce((total, { text }) => total + Buffer.byteLength(text), 0);
 
 export async function updates(query: HistoryQuery, clean: (text: string) => string) {
   const turns = query.client.agent === "chatgpt" ? await codexHistory(query) : claudeHistory(query);
@@ -194,10 +251,9 @@ export async function updates(query: HistoryQuery, clean: (text: string) => stri
   const messages: Entry[] = [];
   let bytes = 0;
   for (const record of turns.slice(anchor + 1)) {
-    const items = record.messages.map(({ role, text }) => ({ role, text: clean(text) }));
-    const count = items.reduce((total, m) => total + Buffer.byteLength(m.text), 0);
-    if (count > 500000) throw new Error("Turn too large");
-    if (bytes + count > 500000) break;
+    const items = fitting(record.messages.map(({ role, text }) => ({ role, text: clean(text) })));
+    const count = sizeOf(items);
+    if (messages.length && bytes + count > batchLimit) break;
     bytes += count;
     messages.push(...items);
     cursor = record.id;

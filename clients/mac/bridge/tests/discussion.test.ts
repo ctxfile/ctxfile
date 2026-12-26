@@ -278,7 +278,7 @@ describe("limits that hold while agents talk", () => {
     kit.harness.context.place = normal;
     expect((await call("steer_discussion", { say: "Hello" })).message).toBe("No agents are discussing anything right now.");
     const status = await call("check_agents");
-    expect(status.message).toMatch(/^Claude and ChatGPT have been working for \d+ seconds\.$/);
+    expect(status.message).toBe("Nobody is working right now.");
     expect(status.working).toEqual([]);
     const id = kit.harness.jobs.all[0]?.id ?? "";
     kit.station.attach(screen("phone"));

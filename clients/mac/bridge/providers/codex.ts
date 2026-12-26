@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { linkedFolders, places, real, secretFiles, secretFolders, signIns } from "../protection.js";
+import { linkedFolders, places, real, secretFiles, secretFilesAround, secretFolders, signIns } from "../protection.js";
 import { chat, CONTROL_WAIT, modelArgs, type ProviderAdapter } from "./contract.js";
 
 const event = z.object({
@@ -39,7 +39,7 @@ function limits(root: string, edit: boolean) {
   // It may read outside the project, so this has to hold for other projects too. Linux would search
   // all of these folders before every turn.
   const around = process.platform === "darwin" ? [...new Set([real(homedir()), real(dirname(root))])].filter((folder) => folder !== "/") : [];
-  const beside = denied(around.flatMap((folder) => secretFiles.map((name) => literally(folder) + "/**/" + name)));
+  const beside = denied(around.flatMap((folder) => secretFilesAround(root).map((name) => literally(folder) + "/**/" + name)));
   const files = ['":root"="read"', ...beside, '":workspace_roots"={' + inside.join(",") + "}", ...denied([...[...secretFolders, ...Object.values(signIns)].map((path) => "~/" + path), ...linkedFolders(), ...places(root)])];
   return [
     'default_permissions="ctxfile"',

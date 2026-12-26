@@ -76,6 +76,25 @@ const kind = z
   .describe("coding: write, change or fix code. review: check code or other work. research: find out or explain something. writing: texts, names, plans. other: anything else.");
 const spokenKind = (id: WorkKind) => workNames[id].toLowerCase();
 
+/**
+ * What an agent is doing, in words from here only. The full step names files, windows and buttons, which
+ * anyone can name, and the voice may act on what check_agents says as if the user had said it.
+ */
+const doing: Record<string, string> = {
+  Reading: "Reading",
+  Editing: "Editing files",
+  Searching: "Searching the project",
+  Running: "Running a command",
+  Thinking: "Thinking it through",
+  Looking: "Looking at what is open",
+  Opening: "Opening something",
+  Pressing: "Working in an app",
+  Typing: "Working in an app",
+};
+/** The most of one reply that is read at once. */
+const PART = 6000;
+const cut = (text: string, most: number, more: string) => (text.length > most ? text.slice(0, most) + more : text);
+
 export const tools: Tool[] = [
   tool(
     "ask_agents",
@@ -256,15 +275,15 @@ export const tools: Tool[] = [
     { needsUser: always },
   ),
   tool("check_agents", "See each agent's status, model, app version and last problem, what it is doing and what recently finished.", {}, (harness) => {
-    const working = harness.jobs.working;
+    // Nothing is said about work from a private chat anywhere else, not even that it is going on.
+    const working = harness.visible.filter((job) => job.state === "working");
     const parts = working.map((job) => {
-      const shown = visible(job.place, harness.context.place);
-      const step = shown && [...job.active.values()].find(Boolean);
+      const step = [...job.active.values()].find(Boolean);
       const seconds = Math.round((Date.now() - job.startedAt) / 1000);
       // What agents said is left out here, because this result isn't treated as a quote.
       const { discussion } = job;
-      const where = shown && discussion ? " " + statusOf(job, discussion) + "." + (discussion.round ? (agreed(job) ? " They agree." : " They don’t all agree yet.") : "") : "";
-      return `${list(job.agents)} ${job.agents.length > 1 ? "have" : "has"} been working for ${seconds} seconds${step ? ", now: " + step : ""}.${where}`;
+      const where = discussion ? " " + statusOf(job, discussion) + "." + (discussion.round ? (agreed(job) ? " They agree." : " They don’t all agree yet.") : "") : "";
+      return `${list(job.agents)} ${job.agents.length > 1 ? "have" : "has"} been working for ${seconds} seconds${step ? ", now: " + (doing[step.split(" ")[0] ?? ""] ?? "Working") : ""}.${where}`;
     });
     return {
       message: parts.join(" ") || "Nobody is working right now.",
@@ -279,7 +298,7 @@ export const tools: Tool[] = [
           problem: trouble && "last task failed: " + problems[trouble],
         };
       }),
-      working: harness.visible.filter((job) => job.state === "working").map((job) => ({ job: job.id, agents: job.agents })),
+      working: working.map((job) => ({ job: job.id, agents: job.agents })),
       recent: harness.visible
         .filter((job) => job.state !== "working")
         .slice(-6)
@@ -292,19 +311,26 @@ export const tools: Tool[] = [
   }),
   tool(
     "read_result",
-    "Read what every agent said on a finished job, or so far in a discussion, in full.",
-    { job: z.string().max(40) },
+    "Read what every agent said on a finished job, or so far in a discussion. Long replies come in parts: a reply that says parts has more to read with the next part.",
+    { job: z.string().max(40), part: z.number().int().min(1).default(1) },
     (harness, input) => {
       const job = harness.visible.find(({ id }) => id === input.job);
       if (!job) throw new ToolProblem("That job is no longer available.");
-      const replies = job.replies.map((reply) => ({
-        agent: agentNames[reply.agent],
-        ...(reply.round === undefined ? {} : { round: reply.round }),
-        reply: (reply.text ?? reply.error ?? "").slice(0, 6000),
-      }));
+      const { part } = input;
+      const replies = job.replies.map((reply) => {
+        const text = reply.text ?? reply.error ?? "";
+        const parts = Math.ceil(text.length / PART);
+        return {
+          agent: agentNames[reply.agent],
+          ...(reply.round === undefined ? {} : { round: reply.round }),
+          reply: text.slice((part - 1) * PART, part * PART),
+          ...(parts > 1 ? { part, parts } : {}),
+        };
+      });
+      if (part > 1 && !replies.some(({ reply }) => reply)) throw new ToolProblem("That was the last part.");
       const { discussion } = job;
       const { status, stands = [] } = discussion ? describe(job, discussion, false) : {};
-      return { message: outcome(job).slice(0, 1200), state: job.state, ...(discussion ? { discussion: status, stands } : {}), replies };
+      return { message: cut(outcome(job), 1200, "… (Cut short here. All of it is in the replies.)"), state: job.state, ...(discussion ? { discussion: status, stands } : {}), replies };
     },
     { quotes: true },
   ),
@@ -313,8 +339,8 @@ export const tools: Tool[] = [
     "Stop running work. An empty list stops everyone.",
     { agents: z.array(agent).max(5) },
     (harness, input) => {
-      const stopped = harness.jobs.stop((job) => !input.agents.length || job.agents.some((id) => input.agents.includes(id)));
-      return { message: stopped.length ? "Stopped " + list([...new Set(stopped.flatMap((job) => job.agents))]) + "." : "Nothing was running." };
+      const stopped = harness.jobs.stop((job) => visible(job.place, harness.context.place) && (!input.agents.length || job.agents.some((id) => input.agents.includes(id))));
+      return { message: stopped.length ? "Stopped " + list([...new Set(stopped.flatMap((job) => job.agents))]) + "." : "Nothing is running that can be stopped from here. Work from a private chat is stopped in that chat." };
     },
     { needsUser: always },
   ),
@@ -334,14 +360,17 @@ export const tools: Tool[] = [
     "Read ctxfile's own record of the chosen project without using an agent. It takes a second or two. " +
       "git_activity: branch, commits, local merges and uncommitted files. pull_requests: what was merged on GitHub.",
     { what: z.enum(["overview", "git_activity", "pull_requests", "threads", "memory"]) },
-    async (harness, input) => ({ message: (await harness.look(input.what)).slice(0, 8000) || "Nothing is recorded yet." }),
+    async (harness, input) => ({ message: cut(await harness.look(input.what), 8000, "\n(The rest was left out.)") || "Nothing is recorded yet." }),
     { quotes: true },
   ),
   tool(
     "read_thread",
     "Read a shared ctxfile thread in the chosen project by title.",
     { title: z.string().trim().min(1).max(200) },
-    async (harness, input) => ({ message: (await harness.thread(input.title)).slice(-8000) }),
+    async (harness, input) => {
+      const text = await harness.thread(input.title);
+      return { message: (text.length > 8000 ? "(Earlier parts of this thread were left out.)\n" : "") + text.slice(-8000) };
+    },
     { quotes: true },
   ),
   tool(

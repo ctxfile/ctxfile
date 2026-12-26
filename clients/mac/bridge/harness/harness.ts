@@ -67,6 +67,17 @@ export interface HarnessEvents {
 }
 
 const simple = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const literal = (name: string) => name.trim().toLowerCase();
+/** Who is meant by a spoken name: what is written the same, or else what sounds the same, or else what contains it. */
+function meant<Item>(items: Item[], nameOf: (item: Item) => string, wanted: string): Item[] {
+  const sound = simple(wanted);
+  const ways = [
+    (name: string) => literal(name) === literal(wanted),
+    // Without letters or digits it would be part of every name.
+    ...(sound ? [(name: string) => simple(name) === sound, (name: string) => simple(name).includes(sound)] : []),
+  ];
+  return ways.map((fits) => items.filter((item) => fits(nameOf(item)))).find((found) => found.length) ?? [];
+}
 function sameFolder(folder: string, root: string | undefined): boolean {
   try {
     return projectRoot(folder) === root;
@@ -102,6 +113,8 @@ export class Harness {
   private readonly work: WorkLog;
   private checked = 0;
   private unasked = 0;
+  /** How often the user has said something, so turns are only given back while they still count. */
+  private period = 0;
   private closed = false;
   private waiting?: { request: PermissionRequest; job: Job; answer: (allow: boolean) => void };
 
@@ -193,7 +206,9 @@ export class Harness {
       const others = controllers.map((id) => agentNames[id]).join(" or ");
       throw new ToolProblem(agentNames[agent] + " can’t use the computer from here. Offer to have " + others + " do it.");
     }
-    if (this.jobs.working.some((job) => job.access === "control")) throw new ToolProblem("An agent is already using the computer. Wait for it or stop it first.");
+    const busy = this.jobs.working.find((job) => job.access === "control");
+    if (busy && !this.visible.includes(busy)) throw new ToolProblem("An agent from another chat is already using the computer. Wait for it, or have the user stop it there.");
+    if (busy) throw new ToolProblem("An agent is already using the computer. Wait for it or stop it first.");
     const free = controllers.filter((id) => this.availability[id] === "ready");
     const lead = agent ?? free.find((id) => !this.jobs.on(id)) ?? free[0];
     if (!lead) throw new ToolProblem("That needs " + controllers.map((id) => agentNames[id]).join(" or ") + ", signed in on this computer.");
@@ -228,6 +243,7 @@ export class Harness {
   /** The user said something, so agents may take on work of their own accord again. */
   heard() {
     this.unasked = 0;
+    this.period++;
   }
 
   get project() {
@@ -358,8 +374,15 @@ export class Harness {
       const turns = asked ? 0 : tool.turns(value);
       if (turns && this.unasked + turns > UNASKED)
         throw new ToolProblem("The agents have done a lot since the user last said something. Tell them what you would do next and wait for a yes.");
-      result = await tool.call(this, value);
+      // Counted before the work starts, because several requests can come at once.
       this.unasked += turns;
+      const { period } = this;
+      try {
+        result = await tool.call(this, value);
+      } catch (error) {
+        if (period === this.period) this.unasked -= turns;
+        throw error;
+      }
     } catch (error) {
       outcome = error instanceof ToolProblem ? "refused" : "failed";
       result = { problem: true, message: error instanceof ToolProblem ? error.message : "That didn’t work. Try again." };
@@ -379,6 +402,7 @@ export class Harness {
       if (status === "missing") throw new ToolProblem(agentNames[id] + " isn’t installed on this computer.");
       if (status === "signIn") throw new ToolProblem(agentNames[id] + " needs you to sign in on the computer first.");
       const job = this.jobs.on(id);
+      if (job && !this.visible.includes(job)) throw new ToolProblem(agentNames[id] + " is busy with something from another chat. Wait for it, or have the user stop it there.");
       if (job) throw new ToolProblem(agentNames[id] + " is still working on something. Wait for it or stop it first.");
     }
     if (requests.some((item) => item.access === "read" || item.access === "edit") && !root)
@@ -393,9 +417,13 @@ export class Harness {
     if (taken) throw new ToolProblem("The agent that was changing this project is still stopping. Try again in a few seconds.");
     if (editing && root && this.work.elsewhere(root))
       throw new ToolProblem("Another ctxfile on this computer is changing this project. Wait for it to finish.");
-    const context = this.context.render(this.project, this.saved());
-    const { place } = this.context;
-    return requests.map((item) => this.jobs.start({ ...item, context, root, place, models, mayEdit: () => this.mayEdit(root), permit: (job, what) => this.permit(job, what) }));
+    // The open thread may be about another project than the one chosen by voice. Neither its text nor the results cross over.
+    const { place: open, root: home } = this.context;
+    const apart = !open.private && !!root && !!home && !sameFolder(home, root);
+    const context = this.context.render(this.project, this.saved(), apart ? "" : undefined);
+    const place = apart ? { private: false } : open;
+    const elsewhere = () => !!root && this.work.elsewhere(root);
+    return requests.map((item) => this.jobs.start({ ...item, context, root, place, models, mayEdit: () => this.mayEdit(root), elsewhere, permit: (job, what) => this.permit(job, what) }));
   }
 
   private get cache(): string {
@@ -463,9 +491,7 @@ export class Harness {
   /** A spoken name only ever selects from known projects. It never becomes a path. */
   async choose(name: string): Promise<string> {
     const known = await this.projects();
-    const wanted = simple(name);
-    const exact = known.filter((item) => simple(item.name) === wanted);
-    const matches = exact.length ? exact : known.filter((item) => wanted && simple(item.name).includes(wanted));
+    const matches = meant(known, (item) => item.name, name);
     const [match, ...others] = matches;
     if (!match) throw new ToolProblem("There’s no project called " + name + ". Known projects: " + known.map((p) => p.name).join(", "));
     if (others.length)
@@ -505,9 +531,12 @@ export class Harness {
   async thread(title: string): Promise<string> {
     const { root } = this;
     const { threads = [] } = await perform({ action: "threads", root }, this.services);
-    const wanted = simple(title);
-    const match = threads.find((item) => simple(item.title) === wanted) ?? threads.find((item) => simple(item.title).includes(wanted));
+    const matches = meant(threads, (item) => item.title, title);
+    const [match] = matches;
     if (!match) throw new ToolProblem("There’s no thread with that title.");
+    // Of several with the very same title, the latest one comes first.
+    if (matches.some((item) => literal(item.title) !== literal(match.title)))
+      throw new ToolProblem("More than one thread matches: " + matches.slice(0, 5).map((item) => "“" + item.title.slice(0, 100) + "”").join(", ") + ". Ask which one.");
     const reply = await perform({ action: "resume", root, id: match.id }, this.services);
     if (!reply.text) throw new ToolProblem("That thread isn’t available.");
     return reply.text;

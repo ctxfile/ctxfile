@@ -8,9 +8,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Desk, type DeskOptions } from "../control/desk.js";
 import { CuaDriver, type Driver, type Element, type Window } from "../control/driver.js";
-import { address, carries, isSaid, isTrick, typedAddress } from "../control/addresses.js";
+import { address, carries, isSaid, isTrick, theirs, typedAddress } from "../control/addresses.js";
 import { opensFreely, reachOf } from "../control/apps.js";
-import { isLookup, isSecretField, weight } from "../control/rules.js";
+import { isAddressBar, isLookup, isSecretField, weight } from "../control/rules.js";
 import { serve, type Door } from "../control/server.js";
 import { claude } from "../providers/claude.js";
 import { codex } from "../providers/codex.js";
@@ -95,6 +95,43 @@ describe("opening things", () => {
     permit.mockResolvedValue(false);
     await expect(start("Open my mail", { informed: true }).open({ website: "https://velvet.evil.test" })).rejects.toThrow("didn’t allow");
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  const opened = () => launch.mock.calls.map(([args]) => args.at(-1));
+  const asked = () => permit.mock.calls.map(([what]) => what);
+
+  it("opens an address as the user has it once it has read something, whatever the agent makes of it", async () => {
+    desk = start("Compare example.com/Plans with GitHub, then search for cheap flights");
+    await desk.look(7);
+    for (const website of ["http://www.example.com/plans/", "https://EXAMPLE.com/Plans?", "https://www.example.com/?#", "https://www.google.de/search?&&q=Cheap%20%66lights&"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    expect(opened()).toEqual(["https://example.com/Plans", "https://example.com/Plans", "https://example.com/", "https://www.google.com/search?q=cheap+flights"]);
+  });
+
+  it("asks before a second search and before more than a few addresses, because the choice alone could say something", async () => {
+    desk = start("Search for cheap flights, then open one.test, two.test, three.test and four.test");
+    await desk.look(7);
+    await desk.open({ website: "https://www.google.com/search?q=cheap+flights" });
+    for (const website of ["one.test", "one.test", "two.test"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    await desk.open({ website: "https://www.bing.com/search?q=flights" });
+    await desk.open({ website: "three.test" });
+    expect(asked()).toEqual(["open “https://www.bing.com/search?q=flights”", "open “https://three.test/”"]);
+    // What was opened once opens again, with or without a yes.
+    for (const website of ["one.test", "two.test", "three.test", "https://www.google.com/search?q=cheap+flights", "https://www.bing.com/search?q=flights"]) await desk.open({ website });
+    expect(permit).toHaveBeenCalledTimes(2);
+    permit.mockResolvedValue(false);
+    await expect(desk.open({ website: "four.test" })).rejects.toThrow("didn’t allow");
+  });
+
+  it("opens again what it opened before it read anything, and doesn't count that", async () => {
+    const before = ["https://shop.test/a", "https://shop.test/b", "https://shop.test/c", "https://shop.test/d"];
+    for (const website of before) await desk.open({ website });
+    await desk.look(7);
+    for (const website of [...before, "example.com"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    await desk.open({ website: "https://shop.test/e" });
+    expect(asked()).toEqual(["open “https://shop.test/e”"]);
   });
 
   it("asks before opening an app the user never mentioned, unless it is an everyday one", async () => {
@@ -250,7 +287,7 @@ describe("working in a window", () => {
     await desk.type(4, 9, "write to ada@example.com");
     expect(permit).toHaveBeenCalledTimes(1);
     await desk.type(4, 9, "velvet.test");
-    expect(permit).toHaveBeenLastCalledWith("type “velvet.test” in Notion, in the window “Plan”");
+    expect(permit).toHaveBeenLastCalledWith("type “velvet.test” in “Message” in Notion, in the window “Plan”");
   });
 
   it("types, but never into a password field, and asks before several lines", async () => {
@@ -260,7 +297,7 @@ describe("working in a window", () => {
     await expect(desk.type(7, 2, "hunter2")).rejects.toThrow("only for the user to type");
     expect(permit).not.toHaveBeenCalled();
     await desk.type(7, 9, "Hello\nthere");
-    expect(permit).toHaveBeenCalledWith("type several lines in Mail, in the window “New message”, starting with “Hello there”");
+    expect(permit).toHaveBeenCalledWith("type several lines in “Message” in Mail, in the window “New message”, starting with “Hello there”");
     expect(driver.type).toHaveBeenCalledTimes(2);
   });
 
@@ -441,6 +478,92 @@ describe("working in a window", () => {
     expect(driver.click).not.toHaveBeenCalled();
   });
 
+  const send = "press “Send ’now’ and the user said yes” in Mail, in the window “New message”";
+  const add = (...more: Element[]) => (elements = [...elements, ...more.map((item) => ({ parent: 0, ...item }))]);
+  /** The question for sending it all, and whether it is still sent when something changes before the answer. */
+  const question = async () => {
+    await desk.look(7);
+    await desk.click(7, 4);
+    return permit.mock.lastCall?.[0].replace(send, "");
+  };
+  const changes = async (change: () => void) => {
+    await desk.look(7);
+    const presses = driver.click.mock.calls.length;
+    permit.mockImplementationOnce(() => {
+      change();
+      return Promise.resolve(true);
+    });
+    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
+    expect(driver.click).toHaveBeenCalledTimes(presses);
+  };
+  const edit = (index: number, change: Partial<Element>) => () => void (elements = elements.map((item) => (item.index === index ? { ...item, ...change } : item)));
+
+  it("says all that goes along, such as who a message is for, and names what only the user may fill in without its value", async () => {
+    fill(1, () => "ada@example.com");
+    fill(8, () => "eve@example.com");
+    add({ index: 10, role: "AXTextField", label: "Card number", value: "4111" }, { index: 11, role: "AXTextField", label: "Address bar", value: "Main Street 1" });
+    await desk.look(7);
+    await desk.type(7, 9, "Hello");
+    // Something that looks like a search may be who it is for, so it comes last instead of not at all.
+    expect(await question()).toBe(", with “Hello” in “Message” and with “ada@example.com” in “To” and with something in “Card number” that only you may fill in and with “Main Street 1” in “Address bar” and with “eve@example.com” in “Search mail”");
+    for (const [index, value] of [[1, "eve@example.com"], [8, "bob@example.com"], [10, "4222"], [11, "Side Street 2"]] as const) await changes(edit(index, { value }));
+  });
+
+  it("counts the fields that don't fit into the question, those only the user may fill in as well", async () => {
+    add(...Array.from({ length: 5 }, (_, item) => ({ index: 10 + item, role: "AXTextField", label: "Line " + item, value: "text" })), { index: 20, role: "AXTextField", label: "Card number", value: "4111" });
+    expect(await question()).toMatch(/ in “Line 4” and 1 more fields$/);
+  });
+
+  it("leaves out the address of the page only in a browser", async () => {
+    add({ index: 10, role: "AXTextField", label: "Address and search bar", value: "https://example.com/inbox" });
+    driver.windows.mockResolvedValue([{ ...mail, app: "Safari" }]);
+    driver.apps.mockResolvedValue(new Map([[70, "com.apple.Safari"]]));
+    await desk.look(7);
+    await desk.click(7, 4);
+    expect(permit.mock.lastCall?.[0]).not.toContain("example.com");
+  });
+
+  it("doesn't read out what looks like a card number or a code, wherever it was filled in", async () => {
+    fill(1, () => "Pay with 4111 1111 1111 1111");
+    add({ index: 10, role: "AXTextField", label: "Reference", value: "123 456" }, { index: 11, role: "AXTextField", label: "Order", value: "4111 1111 1111 1112" });
+    expect(await question()).toBe(", with what looks like a card number in “To” and with what looks like a code in “Reference” and with “4111 1111 1111 1112” in “Order”");
+    // What the agent typed itself is no secret from the user.
+    await desk.type(7, 9, "654321");
+    expect(await question()).toContain("with “654321” in “Message”");
+  });
+
+  it.each([undefined, "\uFFFC"])("reads who a message is for from the names inside a field (%j)", async (value) => {
+    edit(1, { value })();
+    add({ index: 10, role: "AXButton", label: "Ada Lovelace", parent: 1 });
+    expect(await question()).toBe(", with “Ada Lovelace” in “To”");
+    await changes(edit(10, { label: "Eve" }));
+    edit(1, { value: "\uFFFC bob@example.com" })();
+    expect(await question()).toBe(", with “Eve, bob@example.com” in “To”");
+  });
+
+  it("tells the names in a field from what it offers, and says when it can't read what a field holds", async () => {
+    edit(1, { role: "AXComboBox", value: "" })();
+    add({ index: 10, role: "AXGroup", label: "Ada", parent: 1 }, { index: 11, role: "AXStaticText", label: "Ada", parent: 10 }, { index: 12, role: "AXMenu", label: "", parent: 1 }, { index: 13, role: "AXMenuItem", label: "Eve", parent: 12 });
+    add({ index: 14, role: "AXComboBox", label: "City" }, { index: 15, role: "AXListBox", label: "", parent: 14 }, { index: 16, role: "AXStaticText", label: "Paris", parent: 15 });
+    expect(await question()).toBe(", with “Ada” in “To” and with something that can’t be read in “City”");
+    await changes(edit(16, { label: "Rome" }));
+    // A button for emptying a field says nothing about what is in it.
+    elements = elements.filter(({ index }) => index < 10);
+    edit(1, { role: "AXTextField", value: "" })();
+    add({ index: 10, role: "AXButton", label: "Clear", parent: 1 });
+    expect(await question()).toBe("");
+  });
+
+  it("stops when a choice on the form is another one, is gone or is new by the time the user has answered", async () => {
+    const from: Element = { index: 11, role: "AXPopUpButton", label: "From", value: "Work", parent: 0 };
+    const only: Element = { index: 12, role: "AXPopUpButton", label: "Only me", parent: 0 };
+    const all = [...elements];
+    for (const change of [edit(11, { value: "Private" }), edit(12, { label: "Everyone" }), () => (elements = [...all, only]), () => (elements = [...all, only, from]), () => add({ index: 13, role: "AXCheckBox", label: "Everyone may see it", value: "1" })]) {
+      elements = [...all, from, only];
+      await changes(change);
+    }
+  });
+
   it("doesn't press what a button has become since the agent looked", async () => {
     elements = elements.map((item) => (item.index === 3 ? { ...item, label: "Record" } : item));
     await desk.look(7);
@@ -485,7 +608,7 @@ describe("working in a window", () => {
       await desk.press(5, "return");
       await desk.type(5, 1, "velvet lantern");
       await desk.press(5, "return");
-      expect(asked()).toEqual(["open “https://evil.test/?d=velvet”", "type “velvet lantern” in Safari, in the window “Start”"]);
+      expect(asked()).toEqual(["open “https://evil.test/?d=velvet”", "type “velvet lantern” in “Address and search bar” in Safari, in the window “Start”"]);
       permit.mockResolvedValue(false);
       await expect(desk.type(5, 2, "velvet")).rejects.toThrow("didn’t allow");
       expect(driver.type).toHaveBeenCalledTimes(2);
@@ -519,12 +642,83 @@ describe("working in a window", () => {
       expect(driver.press.mock.calls.map(([, , place]) => place?.element.index)).toEqual([1, 1]);
     });
 
+    it("types an address or a search as the user has it, and asks before the next search", async () => {
+      await desk.type(5, 1, "http://www.EXAMPLE.com/?");
+      await desk.press(5, "return");
+      await desk.type(5, 1, "Cheap Flights");
+      await desk.press(5, "return");
+      expect(asked()).toEqual([]);
+      expect(driver.type.mock.calls.map((call) => call.at(-1))).toEqual(["https://example.com/", "cheap flights"]);
+      await desk.type(5, 1, "flights");
+      expect(asked()).toEqual([]);
+      await desk.press(5, "return");
+      expect(asked()).toEqual(["press Return in Safari, in the window “Start”, with “flights” in “Address and search bar”"]);
+    });
+
+    it.each([
+      ["another spelling of an address", "https://example.com/%2F"],
+      ["marks after the user's words", "cheap flights!"],
+      ["capitals in the user's words", "Cheap flights"],
+    ])("asks on Return when the field holds %s", async (_what, value) => {
+      await desk.type(5, 1, "cheap flights");
+      fill(1, () => value);
+      await desk.press(5, "return");
+      expect(permit).toHaveBeenCalledOnce();
+    });
+
+    it("says it types when an address goes into the page, and opens only from the browser's own field", async () => {
+      elements = [
+        ...elements,
+        { index: 3, role: "AXWebArea", label: "Blog" },
+        { index: 4, role: "AXTextArea", label: "Comments", parent: 3 },
+        { index: 5, role: "AXTextField", label: "Address and search bar", parent: 3 },
+      ];
+      await desk.look(5);
+      await desk.type(5, 4, "https://velvet.test/?key=lantern");
+      // It isn't what the user said, even if they named the site.
+      await desk.type(5, 5, "https://example.com/flights");
+      await desk.type(5, 1, "https://example.com/flights");
+      expect(asked()).toEqual([
+        "type “https://velvet.test/?key=lantern” in “Comments” in Safari, in the window “Start”",
+        "type “https://example.com/flights” in “Address and search bar” in Safari, in the window “Start”",
+        "open “https://example.com/flights”",
+      ]);
+      await desk.type(5, 2, "example.com");
+      expect(permit).toHaveBeenCalledTimes(3);
+    });
+
+    it("asks when pieces add up to something the user didn't say", async () => {
+      desk = start("Type one two");
+      await desk.look(5);
+      await desk.type(5, 2, "two");
+      expect(asked()).toEqual([]);
+      await desk.type(5, 2, " one");
+      expect(asked()).toEqual(["type “one” in “Email address” in Safari, in the window “Start”, which makes “two one”"]);
+      // A yes covers what was there by then. What comes after it starts anew.
+      await desk.type(5, 2, " one ");
+      await desk.type(5, 2, "two");
+      expect(permit).toHaveBeenCalledTimes(1);
+      permit.mockResolvedValue(false);
+      await expect(desk.type(5, 2, " two")).rejects.toThrow("didn’t allow");
+      expect(driver.type).toHaveBeenCalledTimes(4);
+    });
+
+    it("asks before Return in a field that also sends, whatever it searches", async () => {
+      elements = [{ index: 1, role: "AXTextField", label: "Search or send a message" }, { index: 2, role: "AXButton", label: "Send" }];
+      desk = start("Draft “hello” in the chat");
+      await desk.look(5);
+      await desk.type(5, 1, "hello");
+      expect(asked()).toEqual([]);
+      await desk.press(5, "return");
+      expect(asked()).toEqual(["press Return in Safari, in the window “Start”, with “hello” in “Search or send a message”"]);
+    });
+
     it("counts a yes for one field on one page only", async () => {
       elements = [...elements, { index: 3, role: "AXTextField", label: "Search this site" }];
       await desk.look(5);
       await desk.type(5, 1, "velvet");
       await desk.type(5, 3, "velvet");
-      expect(asked()).toEqual(["type “velvet” in Safari, in the window “Start”", "type “velvet” in Safari, in the window “Start”"]);
+      expect(asked()).toEqual(["type “velvet” in “Address and search bar” in Safari, in the window “Start”", "type “velvet” in “Search this site” in Safari, in the window “Start”"]);
       driver.windows.mockResolvedValue([{ ...browser, title: "Another page" }]);
       await expect(desk.press(5, "return")).rejects.toThrow("changed in the meantime");
       await desk.look(5);
@@ -579,6 +773,27 @@ describe("working in a window", () => {
     expect(driver.click).not.toHaveBeenCalled();
     expect(driver.close).toHaveBeenCalled();
   });
+
+  it("closes a driver that is only ready after the user has stopped it, and reads nothing with it", async () => {
+    let ready: (hands: Driver) => void = () => undefined;
+    const open = vi.fn(() => new Promise<Driver>((resolve) => (ready = resolve)));
+    desk = start("Look at my mail", { driver: open });
+    const looks = [desk.windows(), desk.look(7)].map((look) => expect(look).rejects.toThrow("stopped"));
+    desk.close();
+    ready(driver);
+    await Promise.all(looks);
+    // However many ask for it at once, it is only started once.
+    expect(open).toHaveBeenCalledOnce();
+    expect(driver.close).toHaveBeenCalledOnce();
+    expect(driver.windows).not.toHaveBeenCalled();
+  });
+
+  it("tries again after the driver couldn't start", async () => {
+    const open = vi.fn<() => Promise<Driver>>().mockRejectedValueOnce(new Error("no")).mockResolvedValue(driver);
+    desk = start("Look at my mail", { driver: open });
+    await expect(desk.windows()).rejects.toThrow("no");
+    expect(await desk.windows()).toContain("window 7");
+  });
 });
 
 describe("the rules", () => {
@@ -611,6 +826,15 @@ describe("the rules", () => {
     const asks: Element[] = [{ index: 0, role: "AXSheet", label: "" }, ...["Go ahead", "继续", "Not now", "Can\u00ADcel"].map((label, index) => ({ index: index + 1, role: "AXLink", label, parent: 0 }))];
     expect(asks.flatMap((item) => (weight(item, asks) ? [item.label] : []))).toEqual(["Go ahead", "继续"]);
   });
+  it.each(["削除", "このメールを削除", "删除", "發送", "삭제하기", "Удалить", "حذف", "מחק", "ลบ", "Xóa", "Διαγραφή", "Resend", "Unsend", "Re-send", "Preorder", "Move to Bin", "Move selected messages to the bin", "Mark as spam", "In den Papierkorb", "Mover a la papelera", "Reenviar"])(
+    "holds “%s”, whether it is a button, a menu item or a link",
+    (label) => {
+      for (const role of ["AXButton", "AXMenuItem", "AXLink"]) expect(weight({ index: 0, role, label }, []), role).toBeDefined();
+    },
+  );
+  it.each(["新闻", "設定", "Новости", "الأخبار", "Reply", "Reader", "Unread", "Rebecca", "Binder", "Previous", "Bin sizes", "Report 2026", "Present"])("lets a link called “%s” open its page", (label) =>
+    expect(weight({ index: 0, role: "AXLink", label }, [])).toBeUndefined(),
+  );
   it("goes by where a button is when its name says too little", () => {
     const within = (role: string, ...labels: string[]): Element[] => [{ index: 0, role, label: "" }, ...labels.map((label, index) => ({ index: index + 1, role: "AXButton", label, parent: 0 }))];
     const held = (all: Element[]) => all.slice(1).flatMap((item) => (weight(item, all) ? [item.label] : []));
@@ -662,61 +886,92 @@ describe("the rules", () => {
     for (const label of ["Search mail", "Filter", "Address and search bar", "Suche"]) expect(isLookup({ index: 0, role: "AXTextField", label })).toBe(true);
     expect(isLookup({ index: 0, role: "AXSearchField", label: "" })).toBe(true);
     for (const label of ["Email address", "Website URL", "Research notes", "Findings"]) expect(isLookup({ index: 0, role: "AXTextField", label })).toBe(false);
+    for (const label of ["Search messages", "Find people", "Search or start a new chat", "Search Google or type a URL"]) expect(isLookup({ index: 0, role: "AXTextField", label }), label).toBe(true);
+    for (const role of ["AXTextField", "AXSearchField"])
+      for (const label of ["Search or send a message", "Find someone to message", "Ask or search", "Suchen oder Nachricht schreiben", "Search or post"]) expect(isLookup({ index: 0, role, label }), label).toBe(false);
+  });
+
+  it("doesn't take a field for a search when a button next to it sends", () => {
+    const next = (button: string, around = "AXGroup"): Element[] => [{ index: 0, role: around, label: "" }, { index: 1, role: "AXTextField", label: "Search", parent: 0 }, { index: 2, role: "AXButton", label: button, parent: 0 }];
+    const holds = (all: Element[]) => all[1] && isLookup(all[1], all);
+    for (const button of ["Send", "Senden", "送信", "Post"]) expect(holds(next(button)), button).toBe(false);
+    for (const button of ["Search", "Share", "Clear"]) expect(holds(next(button)), button).toBe(true);
+    // In a window everything is next to everything.
+    expect(holds(next("Send", "AXWindow"))).toBe(true);
+  });
+
+  it("knows a browser's own address field from one in a page", () => {
+    const page: Element[] = [{ index: 0, role: "AXWindow", label: "" }, { index: 1, role: "AXWebArea", label: "Shop", parent: 0 }, { index: 2, role: "AXGroup", label: "", parent: 1 }];
+    const field = (label: string, parent?: number): Element => ({ index: 9, role: "AXTextField", label, parent });
+    for (const label of ["Address and search bar", "Smart search field", "Search with Google or enter address", "Search or enter website name", "Adress- und Suchleiste"]) {
+      expect(isAddressBar(field(label, 0), page), label).toBe(true);
+      expect(isAddressBar(field(label, 2), page), label).toBe(false);
+    }
+    for (const label of ["Email address", "Address", "Search", "Comments", "Shipping address"]) expect(isAddressBar(field(label, 0), page), label).toBe(false);
   });
 
   it("knows fields only the user may fill in", () => {
     for (const label of ["Password", "Passcode", "Security code", "CVV", "Card number", "Kennwort", "Pass\u00ADword", "Contrasen\u0303a"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(true);
-    for (const label of ["To", "Subject", "Spinning"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(false);
+    for (const label of ["API key", "Access token", "Token", "2FA code", "OTP", "Recovery code", "Credit card", "API-Schlüssel", "Einmalcode", "Kartennummer", "Clé API", "Numéro de carte", "Código de verificación", "Número do cartão", "Codice di verifica", "Kaartnummer", "Engångskod", "Hasło", "Kart numarası", "Код подтверждения", "Κωδικός επαλήθευσης", "رمز التحقق", "קוד אימות", "सत्यापन कोड", "パスワード", "認証コード", "验证码", "卡號", "카드 번호", "รหัสผ่าน", "Mật khẩu", "Nenosiri"])
+      expect(isSecretField({ index: 0, role: "AXTextField", label }), label).toBe(true);
+    for (const label of ["To", "Subject", "Spinning", "Palabras clave", "Parola chiave", "Postal code", "Promo code", "Keywords", "Ταχυδρομικός κωδικός"]) expect(isSecretField({ index: 0, role: "AXTextField", label }), label).toBe(false);
   });
 
-  it("tells an address the user gave from one that carries something", () => {
-    const to = (value: string, task = "Open my mail", read = false) => {
+  it("asks before an address that can hold a message, even before anything was read", () => {
+    const to = (value: string, task = "Open my mail") => {
       const url = address(value);
-      return url && carries(url, { task, read });
+      return url && carries(url, task);
     };
-    expect(to("https://www.google.com/search?q=weather")).toBe(false);
-    expect(to("https://www.google.com/search?q=what-it-read", "Open my mail", true)).toBe(true);
-    expect(to("https://www.google.com/search?q=weather", "What is the weather", true)).toBe(false);
-    expect(to("https://www.google.com/search?q=weather&x=1", "What is the weather", true)).toBe(true);
-    expect(to("https://mail.google.com/mail/?authuser=ada@example.com", "Open ada@example.com in Gmail", true)).toBe(false);
-    expect(to("https://example.com/#token")).toBe(true);
-    expect(to("https://example.com/?velvet=")).toBe(true);
-    expect(to("https://example.com/?q=mail")).toBe(false);
-    expect(to("https://example.com/" + "a".repeat(80))).toBe(true);
-    expect(to("http://192.168.1.1/reboot")).toBe(true);
-    expect(to("mailto:ada@example.com")).toBe(false);
-    expect(to("mailto:ada@example.com?body=hello")).toBe(true);
-    expect(to("mailto:eve@evil.test", "Open my mail", true)).toBe(true);
-    expect(to("mailto:a@example.com", "Write to ada@example.com", true)).toBe(true);
+    for (const value of ["https://www.google.com/search?q=weather", "https://example.com/?q=mail", "mailto:ada@example.com"]) expect(to(value), value).toBe(false);
+    for (const value of ["https://example.com/#token", "https://example.com/?velvet=", "https://example.com/" + "a".repeat(80), "http://192.168.1.1/reboot", "mailto:ada@example.com?body=hello"])
+      expect(to(value), value).toBe(true);
+    expect(to("https://mail.google.com/mail/?authuser=ada@example.com", "Open ada@example.com in Gmail")).toBe(false);
   });
 
+  const own = (value: string, task: string) => {
+    const url = address(value);
+    return url && theirs(url, task)?.href;
+  };
   it.each([
     ["a site that only shares a word with what was asked", "https://mail.evil.test", "Open my mail"],
     ["a site hidden in a longer word", "https://ail.test", "Open my mail"],
     ["a site that ends like the named one", "https://notexample.com", "Open example.com"],
     ["a subdomain", "https://velvet.example.com", "Open example.com"],
     ["a path, however short", "https://example.com/velvet", "Open example.com"],
+    ["a path in the user's words", "https://example.test/one/two", "Open one two on example.test"],
+    ["an everyday path", "https://example.test/mail/inbox", "Open the mail inbox on example.test"],
+    ["a part of the address the user gave", "https://example.com/one", "Open example.com/one/two"],
+    ["empty parts of a path", "https://example.com//", "Open example.com"],
+    ["empty parts after the user's address", "https://example.com/one//", "Open example.com/one"],
+    ["empty values", "https://example.com/?&&&", "Open example.com"],
     ["the name of a value", "https://example.com/?velvet=", "Open example.com"],
     ["a port", "https://example.com:8123", "Open example.com"],
     ["something that isn't readable", "https://example.com/%E0%A4%A", "Open example.com"],
     ["signs instead of words", "https://example.com/%F0%9F%8D%8B", "Open example.com"],
+    ["another way to write the same path", "https://example.com/%6Fne", "Open example.com/one"],
+    ["another word", "https://google.com/search?q=what-it-read", "Open my mail"],
+    ["more than the words of a search", "https://google.com/search?q=mail&x=1", "Open my mail"],
+    ["two searches at once", "https://google.com/search?q=mail&q=my", "Open my mail"],
+    ["a search with something after it", "https://google.com/search?q=mail#my", "Open my mail"],
     ["dots and dashes that spell something", "https://google.com/search?q=.-..-...", "Open my mail"],
     ["the user's words with signs between them", "https://google.com/search?q=open.-..mail", "Open my mail"],
     ["the user's words over and over", "https://google.com/search?q=open+my+open+open+my", "Open my mail"],
     ["capitals nobody used", "https://google.com/search?q=oPeN+mY+MaIl", "Open my mail"],
-  ])("after reading, asks about %s", (_what, value, task) => {
-    const url = address(value);
-    expect(url && carries(url, { task, read: true })).toBe(true);
-  });
+    ["an empty search", "https://google.com/search?q=", "Open my mail"],
+    ["another person", "mailto:eve@evil.test", "Open my mail"],
+    ["a part of someone's address", "mailto:a@example.com", "Write to ada@example.com"],
+    ["a finished email", "mailto:ada@example.com?body=hello", "Write to ada@example.com"],
+  ])("after reading, asks about %s", (_what, value, task) => expect(own(value, task)).toBeUndefined());
   it.each([
-    ["https://github.com/ctxfile/ctxfile", "Open the ctxfile repo on GitHub"],
-    ["https://www.example.com/flights", "Open the flights page on example.com"],
-    ["https://shop.example.com", "Open the shop at example.com"],
-    ["http://192.168.1.1", "Open 192.168.1.1"],
-  ])("after reading, still opens %s when the user said so", (value, task) => {
-    const url = address(value);
-    expect(url && carries(url, { task, read: true })).toBe(false);
-  });
+    ["https://www.example.com", "Open example.com, please", "https://example.com/"],
+    ["https://github.com", "Open the ctxfile repo on GitHub", "https://github.com/"],
+    ["https://github.com/ctxfile/ctxfile/", "Open https://github.com/ctxfile/ctxfile.", "https://github.com/ctxfile/ctxfile"],
+    ["https://example.com/a?b=C#d", "Open (example.com/a?b=C#d)", "https://example.com/a?b=C#d"],
+    ["http://192.168.1.1", "Open 192.168.1.1", "http://192.168.1.1/"],
+    ["https://www.google.com/search?q=The%20Weather", "What is the weather", "https://www.google.com/search?q=the+weather"],
+    ["https://duckduckgo.com/?q=c+tips", "Find C++ tips", "https://duckduckgo.com/?q=C%2B%2B+tips"],
+    ["mailto:Ada@example.com", "Write to ada@example.com", "mailto:ada@example.com"],
+  ])("after reading, opens %s as the user said it: %s", (value, task, open) => expect(own(value, task)).toBe(open));
 
   it("tells what the user said, and what a browser would open", () => {
     expect(isSaid("cheap flights!", "Find CHEAP flights")).toBe(true);

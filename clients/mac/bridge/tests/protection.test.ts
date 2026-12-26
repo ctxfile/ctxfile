@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeniedPath } from "ctxfile";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { antigravity } from "../providers/antigravity.js";
 import { claude } from "../providers/claude.js";
 import { codex } from "../providers/codex.js";
 import { grok } from "../providers/grok.js";
-import { boundary, isSecret, overlap, places, secretsIn } from "../protection.js";
+import { boundary, isSecret, overlap, places, secretFiles, secretsIn } from "../protection.js";
 
 let home: string;
 let root: string;
@@ -21,9 +22,30 @@ const put = (path: string, text = "value") => writeFileSync(path, text);
 
 describe("files agents may never open", () => {
   it("knows them by name, however they are written", () => {
-    for (const name of [".env", ".ENV", ".env.local", ".env-prod", ".env_backup", ".envrc", "server.pem", "Server.PEM", "app.key", "AuthKey_1.p8", "id_rsa", "id_ed25519.pub", ".netrc", "credentials.json"])
+    for (const name of [".env", ".ENV", ".env.local", ".env-prod", ".env_backup", ".envrc", "server.pem", "Server.PEM", "app.key", "AuthKey_1.p8", "id_rsa", "id_ed25519.pub", ".netrc", "credentials.json", ".npmrc", "aws_credentials", "CredentialsForm.tsx"])
       expect(isSecret(name), name).toBe(true);
-    for (const name of ["env.ts", "my.env.ts", "keyboard.ts", "CredentialsForm.tsx", "monkey.png", "README.md", ".npmrc"]) expect(isSecret(name), name).toBe(false);
+    for (const name of ["env.ts", "my.env.ts", "keyboard.ts", "monkey.png", "README.md", "npmrc.md"]) expect(isSecret(name), name).toBe(false);
+  });
+
+  it("closes to agents all that ctxfile never reads itself, by name and by the patterns clients are told", () => {
+    const names = [".env", ".env.local", "a.pem", "a.key", "id_rsa", "id_rsa.pub", "id_ed25519", "id_ecdsa", "id_dsa.old", "a.p12", "a.pfx", "a.p8", "a.ppk", ".npmrc", ".netrc", "credentials", ".credentials.json", "gcloud-credentials.json", "aws_credentials", "awsCredentials.json", "a.keystore"];
+    const patterns = secretFiles.map((pattern) => new RegExp("^" + pattern.replaceAll(".", "\\.").replaceAll("*", ".*") + "$"));
+    for (const name of names) {
+      expect(isDeniedPath(name), name).toBe(true);
+      expect(isSecret(name), name).toBe(true);
+      expect(patterns.some((pattern) => pattern.test(name)), name).toBe(true);
+    }
+  });
+
+  it("tells Codex where files with unusual capitals are, and leaves it a project whose own folder has such a name", () => {
+    const shop = join(home, "credentials-shop");
+    mkdirSync(join(shop, "src"), { recursive: true });
+    for (const file of ["Server.PEM", "server.pem", "src/CREDENTIALS.txt"]) put(join(shop, file));
+    const told = codex.work({ prompt: "Go", promptFile: () => "/tmp/q", root: shop, edit: false }).args.join("\n");
+    expect(told).toContain(JSON.stringify(join(shop, "src/CREDENTIALS.txt")) + '="deny"');
+    expect(told).toContain('"**/*credentials*"="deny"');
+    if (process.platform === "darwin") expect(told).toContain(JSON.stringify(home + "/**/*.pem") + '="deny"');
+    expect(told).not.toContain("/**/*credentials*");
   });
 
   it("finds the ones a project has, hidden folders included, and names the usual ones even before they exist", () => {
@@ -175,6 +197,18 @@ describe("files agents may never open", () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     expect(rules()).not.toContain(closed);
     vi.restoreAllMocks();
+  });
+
+  it.runIf(process.platform === "darwin")("closes files named after credentials, and still shows what is in folders with such a name", () => {
+    const shop = join(home, "credentials-shop");
+    for (const folder of [join(shop, "user-credentials"), join(home, "credentials-lib")]) mkdirSync(folder, { recursive: true });
+    symlinkSync(join(home, "credentials-lib"), join(shop, "lib"));
+    for (const file of [join(shop, "gcloud-Credentials.json"), join(shop, ".npmrc"), join(shop, "user-credentials/form.ts"), join(home, "credentials-lib/index.ts")]) put(file, "CANARY\n");
+    const run = (...command: string[]) => spawnSync("/usr/bin/sandbox-exec", ["-p", boundary(shop, home), ...command], { cwd: shop, encoding: "utf8" }).stdout;
+    for (const file of ["gcloud-Credentials.json", ".npmrc"]) expect(run("/bin/cat", file), file).toBe("");
+    for (const file of ["user-credentials/form.ts", "lib/index.ts"]) expect(run("/bin/cat", file), file).toBe("CANARY\n");
+    expect(run("/bin/ls", ".")).toContain("user-credentials");
+    expect(run("/bin/ls", "user-credentials")).toBe("form.ts\n");
   });
 
   it.runIf(process.platform === "darwin")("stays closed under the Mac's own limits when a protected file or folder is a link", () => {

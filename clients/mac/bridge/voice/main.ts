@@ -93,6 +93,7 @@ async function local() {
     configure(value) {
       const { harness } = station;
       harness.context.reference = value.reference;
+      harness.context.root = value.root;
       station.enter({ thread: value.thread, private: value.private });
       // A project chosen by voice stays until the person picks a different one in the app.
       const moved = value.root !== root;
