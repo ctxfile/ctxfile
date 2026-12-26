@@ -6,6 +6,7 @@ import type { Turn } from "./digest.js";
 import {
   createTranscriptConnector,
   readFirstLine,
+  sessionIdOr,
   textFromContent,
   type TranscriptFile,
 } from "./transcript.js";
@@ -37,7 +38,7 @@ export function defaultStateDir(env: NodeJS.ProcessEnv): string {
 
 interface OpenClawHeader {
   type?: string;
-  id?: string;
+  id?: unknown;
   cwd?: string;
   timestamp?: string;
 }
@@ -116,7 +117,7 @@ export function createOpenClawConnector(options: OpenClawConnectorOptions = {}):
             try {
               files.push({
                 filePath,
-                sessionId: header?.id ?? path.basename(entry.name, ".jsonl"),
+                sessionId: sessionIdOr(header?.id, path.basename(entry.name, ".jsonl")),
                 mtimeMs: statSync(filePath).mtimeMs,
               });
             } catch {

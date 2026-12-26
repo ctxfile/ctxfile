@@ -18,7 +18,7 @@ describe("openclaw session connector", () => {
     for (const dir of [projectRoot, stateDir]) rmSync(dir, { recursive: true, force: true });
   });
 
-  function header(id: string, cwd: string): string {
+  function header(id: unknown, cwd: string): string {
     last = null;
     return JSON.stringify({ type: "session", id, cwd, timestamp: "2026-07-10T08:00:00.000Z" });
   }
@@ -125,6 +125,18 @@ describe("openclaw session connector", () => {
       writeSession("main", "s.jsonl", [header("s", projectRoot), plain("user", "one"), plain("assistant", "two")]);
       expect(await digest()).toBe("user: one\n---\nassistant: two");
     });
+  });
+
+  it("goes by the file's name when the chat's id is no text", async () => {
+    writeSession("main", "number.jsonl", [header(42, projectRoot), message("user", "hello")]);
+    writeSession("main", "empty.jsonl", [header("", projectRoot), message("user", "hello")]);
+    expect((await snapshot()).sessions?.map((s) => s.sessionId).sort()).toEqual(["empty", "number"]);
+  });
+
+  it("reads a chat with a long first line", async () => {
+    const long = JSON.stringify({ type: "session", id: "s", cwd: projectRoot, notes: "x".repeat(60_000) });
+    writeSession("main", "s.jsonl", [long, message("user", "hello", { parentId: null })]);
+    expect((await snapshot()).sessions?.map((s) => s.digest)).toEqual(["user: hello"]);
   });
 
   it("caps at maxSessions by file recency", async () => {

@@ -124,6 +124,10 @@ export default function Connectors() {
         and deletes it afterwards</em>. Tool output, reasoning traces, and system/injected turns are excluded
         from digests everywhere; only real user and assistant turns count.
       </p>
+      <p>
+        Codex, Gemini and OpenClaw keep the chats of all projects together. There the connector looks at the
+        beginning of each file, which says where the chat took place, and reads on only when that is this project.
+      </p>
 
       <h2>How session connectors degrade</h2>
       <p>
