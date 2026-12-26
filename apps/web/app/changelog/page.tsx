@@ -40,6 +40,11 @@ export default function Changelog() {
                   these, run it once.
                 </li>
                 <li>
+                  <code>ctxfile export</code> holds your chats, notes or Notion pages only when you name the profile
+                  with <code>--profile</code>. If a project&apos;s settings choose such a profile, it says so and
+                  stops.
+                </li>
+                <li>
                   In <code>.ctxfile.json</code>, <code>~</code> now means your home folder in every path, and a
                   relative path starts at the project. If your <code>cacheDir</code> had a <code>~</code>, earlier data
                   is in a folder named <code>~</code> where ctxfile was started.

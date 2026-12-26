@@ -100,7 +100,8 @@ export default function Privacy() {
       <p>
         For sharing files, <code>ctxfile export</code> defaults to the <strong>repo-safe</strong> profile. It includes the plan, Git state and a key-file
         manifest, and excludes file bodies, Notion pages, and session digests entirely. The <code>full</code>{" "}
-        profile requires an explicit flag and prints a loud warning. Every profile re-runs secret redaction on
+        profile, and a custom one with your chats, notes or Notion pages, requires an explicit flag and prints a loud
+        warning. Private threads never go into an export. Every profile re-runs secret redaction on
         every exported text field, and your absolute local path never appears in an export (directory basename
         only). Details: the <a href="/docs/export">export guide</a> and the{" "}
         <a href="/convention">convention spec</a>.

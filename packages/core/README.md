@@ -92,7 +92,7 @@ Files are selected by rank (plan docs → README → manifests → entry points 
 
 **Your chats in other tools** are off until you run `ctxfile sessions on`. The snapshot then gains `sessions`: redacted digests of your recent sessions about this project from **Claude Code, Cursor, Codex CLI, OpenCode, Gemini CLI, Aider, OpenClaw, and Hermes Agent**, so an agent in one tool picks up where an agent in another left off.
 
-**A project's settings can't act on their own.** When `.ctxfile.json` names a model provider, a program, Notion pages, notes outside the project, another data folder, the usage ping, or who may connect to `ctxfile serve`, ctxfile shows what it asks for and waits for `ctxfile allow`. Your answer is kept in `~/.ctxfile`, never in the project. [Turn features on](https://ctxfile.dev/docs/pro) covers each step.
+**A project's settings can't act on their own.** When `.ctxfile.json` names a model provider, a program, Notion pages, notes outside the project, another data folder, the usage ping, or who may connect to `ctxfile serve`, ctxfile shows what it asks for and waits for `ctxfile allow`. Only a model on this computer that needs no key works without it. Your answer is kept in `~/.ctxfile`, never in the project. [Turn features on](https://ctxfile.dev/docs/pro) covers each step.
 
 On any *other* harness (or when a parser breaks), the fallback is `ingest_context`: paste a short prompt, the agent digests its own session and pushes it in — strict schema, redacted, provenance-stamped `reported_by: agent`, reviewable via `ctxfile ingest list` / `rm <id>`. Parsers win on conflicts. The prompt is the adapter, so every MCP-speaking harness is supported, including ones that don't exist yet.
 
@@ -112,7 +112,7 @@ ctxfile export --stdout    # pipe the JSON envelope anywhere
 ctxfile hooks install      # pre-commit: refresh + stage the artifact on every commit
 ```
 
-The default **repo-safe** profile ships plan, git state, and a key-file manifest only — no file bodies, Notion content, or session digests (those need an explicit `--profile full`, which warns loudly). Every profile re-runs secret redaction, and your absolute local path never appears in an export. The versioned file format is a public spec: [the .ctxfile convention](https://ctxfile.dev/convention).
+The default **repo-safe** profile ships plan, git state, and a key-file manifest only — no file bodies, Notion content, or session digests (those need an explicit `--profile full` or `custom` on the command line, which warns loudly). Every profile re-runs secret redaction, and your absolute local path never appears in an export. The versioned file format is a public spec: [the .ctxfile convention](https://ctxfile.dev/convention).
 
 ## Local dashboard
 
@@ -129,7 +129,7 @@ A cockpit bound to `127.0.0.1` (token-gated URL, strict CSP, never network-expos
 - The default path (files + git) makes **zero network calls**.
 - Secret-looking content (AWS keys, GitHub/Notion/Slack tokens, private keys, JWTs, quoted `password=`/`api_key=` assignments) is **redacted** before it enters the snapshot; `.env*`, key files, and credential files are **never read at all**.
 - The Notion connector activates only when you set `NOTION_TOKEN`, list page IDs in config **and** say yes to them with `ctxfile allow`.
-- Summarization activates only when you set `ollama.summarize: true`, and it talks to your **local** Ollama.
+- Summarization activates only when you set `ollama.summarize: true`, and it talks to your **local** Ollama. One on another computer also needs your yes with `ctxfile allow`.
 - **No telemetry by default.** An anonymous weekly ping (random install UUID, version, OS platform name, and four whole-number counts of how often work moves between AI tools: cross-vendor threads, handoffs saved, handoffs resumed by a different client, resumes with a suggested first prompt; never titles, ids, code, paths, or content) only runs if you explicitly set `telemetry.enabled: true` and say yes to it with `ctxfile allow`. See [privacy](https://ctxfile.dev/docs/privacy).
 
 ## Configuration

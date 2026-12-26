@@ -152,7 +152,8 @@ ctxfile resume            # re-enable`}</code>
               <td>repo-safe (or <code>export.profile</code> from config)</td>
               <td>
                 Redaction profile. <code>full</code> prints a loud warning; <code>custom</code> uses the{" "}
-                <code>export.include</code> allowlist.
+                <code>export.include</code> allowlist. A profile with your chats, notes or Notion pages counts only
+                when you name it here, not when the config does.
               </td>
             </tr>
             <tr>
@@ -287,7 +288,7 @@ ctxfile sessions off [<tool>...]     # stop reading them
       <h2>ctxfile cleanup</h2>
       <p>
         Lists the license and add-on files an earlier Pro installation left in <code>~/.ctxfile/</code>.{" "}
-        <code>--yes</code> removes them. Your memory, playbooks, keys and vault are never touched. The former{" "}
+        <code>--yes</code> removes them, and leaves anything else you keep in those folders. Your memory, playbooks, keys and vault are never touched. The former{" "}
         <code>ctxfile activate</code> and <code>ctxfile pro</code> commands only explain that nothing needs
         activating, and will be removed in a later release.
       </p>
