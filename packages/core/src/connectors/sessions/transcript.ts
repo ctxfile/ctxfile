@@ -54,29 +54,18 @@ export function createTranscriptConnector(
     },
 
     async snapshot({ config }) {
-      const files = adapter
-        .listFiles(config)
-        .sort((a, b) => b.mtimeMs - a.mtimeMs)
-        .slice(0, maxSessions);
-
-      const sessions: SessionDigest[] = [];
-      for (const file of files) {
-        let turns: Turn[];
-        try {
-          turns = adapter.parseTurns(readFileSync(file.filePath, "utf8"));
-        } catch {
-          continue; // unreadable/corrupt transcript: skip, never fail the run
-        }
-        if (turns.length === 0) continue;
-        sessions.push({
+      const sessions = newestSessions(adapter.listFiles(config), maxSessions, (file) => {
+        const turns = adapter.parseTurns(readFileSync(file.filePath, "utf8"));
+        if (turns.length === 0) return null;
+        return {
           source: adapter.source,
           sessionId: file.sessionId,
           startedAt: turns[0]?.timestamp ?? null,
           lastActiveAt: turns[turns.length - 1]?.timestamp ?? new Date(file.mtimeMs).toISOString(),
           turnCount: turns.length,
           digest: buildDigest(turns, maxTokensPerSession),
-        });
-      }
+        };
+      });
       return { sessions };
     },
   };
@@ -94,15 +83,53 @@ export function readBytes(filePath: string, start: number, length: number): stri
   }
 }
 
-/** First line of a file (up to maxBytes), or null if unreadable. */
-export function readFirstLine(filePath: string, maxBytes = 16 * 1024): string | null {
+const CHUNK_BYTES = 4 * 1024;
+const NEWLINE = 0x0a;
+
+/** The whole first line of a file and no more of it, or null when it can't be read or has no end within maxBytes. */
+export function readFirstLine(filePath: string, maxBytes = 1024 * 1024): string | null {
   try {
-    const head = readBytes(filePath, 0, maxBytes);
-    const nl = head.indexOf("\n");
-    return nl === -1 ? head : head.slice(0, nl);
+    const fd = openSync(filePath, "r");
+    try {
+      const chunks: Buffer[] = [];
+      for (let start = 0; start < maxBytes; start += CHUNK_BYTES) {
+        const chunk = Buffer.alloc(CHUNK_BYTES);
+        const read = readSync(fd, chunk, 0, CHUNK_BYTES, start);
+        const end = chunk.subarray(0, read).indexOf(NEWLINE);
+        chunks.push(chunk.subarray(0, end === -1 ? read : end));
+        if (end !== -1 || read < CHUNK_BYTES) return Buffer.concat(chunks).toString("utf8");
+      }
+      return null;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
+}
+
+/** An id as a tool wrote it, or the file's name when it is missing or no text. */
+export function sessionIdOr(id: unknown, fromName: string): string {
+  return typeof id === "string" && id.trim() ? id : fromName;
+}
+
+/** The newest sessions that hold a conversation. One without a word takes no other's place. */
+export function newestSessions<File extends { mtimeMs: number }>(
+  files: File[],
+  maxSessions: number,
+  digest: (file: File) => SessionDigest | null
+): SessionDigest[] {
+  const sessions: SessionDigest[] = [];
+  for (const file of [...files].sort((a, b) => b.mtimeMs - a.mtimeMs)) {
+    if (sessions.length >= maxSessions) break;
+    try {
+      const session = digest(file);
+      if (session) sessions.push(session);
+    } catch {
+      // unreadable, damaged or gone: skip it, never fail the run
+    }
+  }
+  return sessions;
 }
 
 /** Extracts plain text from the string-or-blocks content shapes most tools use. */

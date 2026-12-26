@@ -8,6 +8,7 @@ import { hasNamesake, loosely, realPath } from "../../paths.js";
 import { UserError } from "../../user-error.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
+import { newestSessions } from "./transcript.js";
 
 export interface CursorConnectorOptions {
   /** ~/.cursor override (newer agent transcripts). */
@@ -148,7 +149,7 @@ function listTranscripts(transcriptsDir: string): Transcript[] {
       // unreadable: skip
     }
   }
-  return files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return files;
 }
 
 function transcriptSessions(
@@ -165,20 +166,18 @@ function transcriptSessions(
   const files = all.filter(({ mtimeMs }) => mtimeMs >= since);
   if (files.length === 0) throw new UserError(UNKNOWN_FOLDER);
 
-  const sessions: SessionDigest[] = [];
-  for (const file of files.slice(0, maxSessions)) {
+  return newestSessions(files, maxSessions, (file) => {
     const turns = parseTranscript(file.filePath);
-    if (turns.length === 0) continue;
-    sessions.push({
+    if (turns.length === 0) return null;
+    return {
       source: "cursor",
       sessionId: file.id,
       startedAt: null,
       lastActiveAt: new Date(file.mtimeMs).toISOString(),
       turnCount: turns.length,
       digest: buildDigest(turns, maxTokens),
-    });
-  }
-  return sessions;
+    };
+  });
 }
 
 interface ComposerHeader {
