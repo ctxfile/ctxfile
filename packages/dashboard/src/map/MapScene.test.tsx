@@ -94,6 +94,29 @@ describe("Map scene", () => {
     expect(frames.length).toBeGreaterThan(0);
   });
 
+  it("starts over when the graphics card is taken away, and leaves nothing waiting for that once it is closed", async () => {
+    let lose = () => {};
+    const lost = new Promise<void>((resolve) => (lose = resolve));
+    const waits = vi.spyOn(lost, "then");
+    vi.mocked(openStudio).mockResolvedValue({ device: { lost } } as unknown as Studio);
+    for (let visit = 0; visit < 3; visit += 1) {
+      const { unmount } = render(scene(false));
+      await opened();
+      unmount();
+    }
+    render(scene(false));
+    await opened();
+    expect(gpuPainter).toHaveBeenCalledTimes(4);
+    // A promise never lets go of what waits for it, and with it every closed map.
+    expect(waits).toHaveBeenCalledTimes(1);
+
+    vi.mocked(openStudio).mockResolvedValue({ device: { lost: new Promise(() => undefined) } } as unknown as Studio);
+    lose();
+    await opened();
+    await opened();
+    expect(gpuPainter).toHaveBeenCalledTimes(5);
+  });
+
   it("opens the canvas only once when it is started twice, so the first can't close what the second draws on", async () => {
     vi.mocked(openStudio).mockResolvedValue({ device: { lost: new Promise(() => undefined) } } as unknown as Studio);
     render(<StrictMode>{scene(false)}</StrictMode>);

@@ -18,29 +18,44 @@ export interface SessionToolsProps {
   access: SessionAccess;
   /** The choice is made for the first time: every tool is ticked, and none at all is no choice. */
   first?: boolean;
-  onSaved: () => void;
+  /** Saved. The notice says so when the choice was changed elsewhere in the meantime. */
+  onSaved: (notice: string | null) => void;
   onServerGone: () => void;
+}
+
+const nameOf = (tool: string): string => NAMES[tool] ?? tool;
+
+/** What to tell the user when other tools are on now than the page showed. */
+function changedElsewhere(on: string[], shown: string[]): string | null {
+  if (on.length === shown.length && on.every((tool) => shown.includes(tool))) return null;
+  const names = on.length === 0 ? "no tool" : new Intl.ListFormat("en").format(on.map(nameOf));
+  return `Saved. It was changed elsewhere too: ctxfile now reads the chats of ${names}.`;
 }
 
 /** Which tools' chats ctxfile may read about this project. */
 export function SessionTools({ access, first = false, onSaved, onServerGone }: SessionToolsProps) {
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(first ? access.tools : access.on));
+  /** Only what the user ticked or unticked: the rest follows the state, and saving leaves it alone. */
+  const [changes, setChanges] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const toggle = (tool: string): void =>
-    setPicked((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(tool)) next.add(tool);
-      return next;
-    });
+  const isOn = (tool: string): boolean => first || access.on.includes(tool);
+  const picked = access.tools.filter((tool) => changes.get(tool) ?? isOn(tool));
+
+  const toggle = (tool: string): void => {
+    const next = new Map(changes);
+    if (!next.delete(tool)) next.set(tool, !isOn(tool));
+    setChanges(next);
+  };
 
   const save = (): void => {
     setSaving(true);
     setError(null);
+    // The first time every tool is the user's choice, ticked or not.
+    const chosen = access.tools.filter((tool) => first || changes.has(tool));
     api
-      .setSessionTools(access.tools.filter((tool) => picked.has(tool)))
-      .then(onSaved)
+      .setSessionTools({ on: chosen.filter((tool) => picked.includes(tool)), off: chosen.filter((tool) => !picked.includes(tool)) })
+      .then(({ on }) => onSaved(changedElsewhere(on, picked)))
       .catch((err: unknown) => {
         if (err instanceof ServerGoneError) onServerGone();
         setError(userMessage(err, "Could not save your choice. Try again."));
@@ -52,10 +67,10 @@ export function SessionTools({ access, first = false, onSaved, onServerGone }: S
     <>
       <div className="tool-picks">
         {access.tools.map((tool) => (
-          <label key={tool} className={`tool-pick${picked.has(tool) ? " is-on" : ""}`}>
-            <input type="checkbox" checked={picked.has(tool)} onChange={() => toggle(tool)} />
+          <label key={tool} className={`tool-pick${picked.includes(tool) ? " is-on" : ""}`}>
+            <input type="checkbox" checked={picked.includes(tool)} onChange={() => toggle(tool)} />
             <Icon name={sourceIcon(tool)} size={14} />
-            <span>{NAMES[tool] ?? tool}</span>
+            <span>{nameOf(tool)}</span>
           </label>
         ))}
       </div>
@@ -67,7 +82,7 @@ export function SessionTools({ access, first = false, onSaved, onServerGone }: S
         </div>
       )}
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary" onClick={save} disabled={saving || (first && picked.size === 0)}>
+        <button type="button" className="btn btn-primary" onClick={save} disabled={saving || (first && picked.length === 0)}>
           <Icon name="check" size={14} />
           {first ? "Read these chats" : "Save"}
         </button>

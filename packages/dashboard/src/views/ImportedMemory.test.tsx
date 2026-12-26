@@ -71,6 +71,35 @@ afterEach(() => {
 });
 
 describe("ImportedMemory", () => {
+  it.each([
+    ["global", 3, "Concise answers", "Global"],
+    ["project", 4, "Rebuild better-sqlite3 on Node 26", "Project"],
+    ["pending", 5, "Never add attribution lines", "Pending"],
+  ])("opens at one %s entry when asked to, and lets the user move on from there", async (_, id, text, tab) => {
+    const scrolled: Element[] = [];
+    // jsdom has no layout, so nothing to scroll either.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    installFetch();
+    render(<Memory focus={id} onServerGone={vi.fn()} />);
+    const row = (await screen.findByText(text)).closest("li");
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scrolled).toEqual([row]);
+    expect(screen.getByRole("tab", { name: new RegExp(tab) })).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByRole("tab", { name: tab === "Global" ? /Project/ : /Global/ }));
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it("just opens when the entry it was asked for is gone", async () => {
+    installFetch();
+    render(<Memory focus={99} onServerGone={vi.fn()} />);
+    expect(await screen.findByText("Concise answers")).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
   it("groups active global entries by category in behavior-first order and shows provenance", async () => {
     installFetch();
     render(<ImportedMemory onServerGone={vi.fn()} />);

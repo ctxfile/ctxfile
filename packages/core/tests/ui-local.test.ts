@@ -8,7 +8,7 @@ import type { Provider } from "../src/consult/providers.js";
 import { createSnapshotService } from "../src/engine/service.js";
 import { KeyUnavailableError } from "../src/memory/keychain.js";
 import { openEncryptedStores, type EncryptedStores } from "../src/memory/stores.js";
-import { sessionSources, settingsAllowed, settingsRequest } from "../src/permissions.js";
+import { changeSessionSources, sessionSources, setSessionSources, settingsAllowed, settingsRequest } from "../src/permissions.js";
 import { generateToken } from "../src/ui/security.js";
 import { createUiServer, listenOnAvailablePort } from "../src/ui/server.js";
 
@@ -35,12 +35,12 @@ describe("the dashboard's local features", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function start(settings: object = {}, providers?: Provider[]): Promise<void> {
+  async function start(settings: object = {}, providers?: Provider[], env: NodeJS.ProcessEnv = {}): Promise<void> {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
-    config = loadConfig({ root, env: {}, homedir: home });
+    config = loadConfig({ root, env, homedir: home });
     stores = openEncryptedStores(config.cacheDir, getKey);
     const service = createSnapshotService(config, { cache: null, connectors: [], summarizer: null });
-    server = createUiServer({ config, service, token, homedir: home, stores, env: {}, ...(providers ? { providers: () => providers } : {}) });
+    server = createUiServer({ config, service, token, homedir: home, stores, env, ...(providers ? { providers: () => providers } : {}) });
     port = await listenOnAvailablePort(server, 0);
   }
   const api = (route: string, init: RequestInit = {}) =>
@@ -73,6 +73,18 @@ describe("the dashboard's local features", () => {
     expect(await json(await post("permissions/sessions", { on: [] }))).toEqual({ on: [] });
     for (const body of [{}, { on: "codex" }, { on: ["codex", "/etc"] }]) expect((await post("permissions/sessions", body)).status).toBe(400);
     expect(sessionSources(root, home)).toEqual([]);
+  });
+
+  it("changes only the tools it is told to, and leaves what was changed elsewhere", async () => {
+    await start();
+    setSessionSources(root, ["codex", "aider"], home);
+    // The page still shows codex and aider; in the meantime aider was turned off and cursor on.
+    changeSessionSources(root, { on: ["cursor"], off: ["aider"] }, home);
+    expect(await json(await post("permissions/sessions", { on: ["gemini"], off: ["codex"] }))).toEqual({ on: ["cursor", "gemini"] });
+    expect(sessionSources(root, home)).toEqual(["cursor", "gemini"]);
+    expect(await json(await post("permissions/sessions", { on: [], off: [] }))).toEqual({ on: ["cursor", "gemini"] });
+    for (const body of [{ on: [], off: "codex" }, { on: [], off: ["/etc"] }, { off: ["cursor"] }]) expect((await post("permissions/sessions", body)).status).toBe(400);
+    expect(sessionSources(root, home)).toEqual(["cursor", "gemini"]);
   });
 
   it("shows the Notion pages a project names, also when the dashboard has no token", async () => {
@@ -114,6 +126,40 @@ describe("the dashboard's local features", () => {
     expect(shown.consult.providers.map(({ remote }) => remote)).toEqual([false, true, true]);
   });
 
+  /** How everything that can call out stands: Notion, the summary, each model, the ping. */
+  const standing = async () => {
+    const { config: shown } = (await json(await api("state"))) as {
+      config: { notion: { status: string }; ollama: { status: string }; consult: { providers: { status: string }[] }; telemetry: { status: string } };
+    };
+    return [shown.notion.status, shown.ollama.status, shown.consult.providers.map(({ status }) => status), shown.telemetry.status];
+  };
+
+  it("tells what is really used apart from what is only set, or waits for the user's OK", async () => {
+    const settings = {
+      notion: { pageIds: ["page-1"] },
+      ollama: { summarize: true, baseUrl: "http://models.example" },
+      consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x" }, { type: "ollama", model: "m", baseUrl: "http://localhost:11434" }] },
+      telemetry: { enabled: true },
+    };
+    await start(settings, undefined, { NOTION_TOKEN: "ntn_test", ANTHROPIC_API_KEY: "sk-test" });
+    expect(await standing()).toEqual(["needs_ok", "needs_ok", ["needs_ok", "missing", "needs_ok"], "needs_ok"]);
+    await post("permissions/settings", { hash: settingsRequest(config)!.hash });
+    expect(await standing()).toEqual(["ready", "ready", ["ready", "missing", "ready"], "ready"]);
+  });
+
+  it("doesn't call Notion on while the token or the pages are missing", async () => {
+    await start({}, undefined, { NOTION_TOKEN: "ntn_test" });
+    expect(await standing()).toEqual(["missing", "off", [], "off"]);
+    await new Promise((resolve) => server?.close(resolve));
+    stores.close();
+    await start({ notion: { pageIds: ["page-1"] }, ollama: { summarize: true } });
+    expect(await standing()).toEqual(["missing", "ready", [], "off"]);
+    await new Promise((resolve) => server?.close(resolve));
+    stores.close();
+    await start();
+    expect(await standing()).toEqual(["off", "off", [], "off"]);
+  });
+
   it("lists and forgets encrypted memories, and reads no key while there are none", async () => {
     await start();
     expect(await json(await api("memory"))).toEqual({ entries: [] });
@@ -131,6 +177,16 @@ describe("the dashboard's local features", () => {
     expect(await json(await api(`memory/${id}`, { method: "DELETE" }))).toEqual({ forgotten: true });
     expect(await json(await api(`memory/${id}`, { method: "DELETE" }))).toEqual({ forgotten: false });
     for (const bad of ["%zz", "a%2Fb"]) expect((await api(`memory/${bad}`, { method: "DELETE" })).status).toBe(400);
+  });
+
+  it("lists every entry of an agent that remembered a lot", async () => {
+    await start();
+    const memory = await stores.memory();
+    const oldest = memory.remember({ agentId: "claude", kind: "fact", content: "the very first", provenance: "test" });
+    for (let i = 1; i < 520; i += 1) memory.remember({ agentId: "claude", kind: "fact", content: `entry ${i}`, provenance: "test" });
+    const { entries } = (await json(await api("memory"))) as { entries: { id: string }[] };
+    expect(entries).toHaveLength(520);
+    expect(entries.map(({ id }) => id)).toContain(oldest.id);
   });
 
   it("lists and removes playbooks", async () => {

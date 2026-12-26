@@ -201,6 +201,49 @@ describe("map: movement", () => {
   });
 });
 
+describe("map: new memory while someone looks around", () => {
+  /** The same map a little later: one entry more in a thread. */
+  const later: MemoryMap = { ...map, points: map.points.map((point) => (point.title === "Press list" ? { ...point, note: "9 entries" } : point)) };
+  const looks = ({ zoom, touched, held, wanted: { yaw, pitch }, view, ring, names }: MapStage) => structuredClone({ zoom, touched, held, yaw, pitch, view, ring, names });
+
+  it.each([["nothing", undefined], ["a thread", "Checkout webhooks"]])("leaves the view alone with %s chosen", (_, title) => {
+    const stage = shown();
+    if (title !== undefined) choose(stage, find(title, stage));
+    run(stage, 2);
+    orbit(stage, 1.2, 0.3);
+    zoom(stage, 0.5);
+    run(stage, 1);
+    nameMap(stage, { ...screen(stage), elapsed: 1, most: 22 });
+    const before = looks(stage);
+    const lit = [...stage.related];
+    show(stage, later);
+    expect(looks(stage)).toEqual(before);
+    expect(stage.chosen === undefined ? undefined : stage.map.points[stage.chosen]?.title).toBe(title);
+    expect(stage.related).toEqual(lit);
+  });
+
+  it("lights up what is new around the choice", () => {
+    const stage = shown();
+    const kept = find("Checkout webhooks", stage);
+    choose(stage, kept);
+    zoom(stage, 0.5);
+    const fresh = { ...map.points[kept]!, id: "decision:new", kind: "decision" as const, title: "New" };
+    show(stage, { ...map, points: [...map.points, fresh], links: [...map.links, [kept, map.points.length]] });
+    expect(stage.related.at(-1)).toBe(true);
+    expect(stage.zoom).toBe(0.5);
+  });
+
+  it("goes back to all of it when the choice is gone", () => {
+    const stage = shown();
+    const gone = find("Press list", stage);
+    choose(stage, gone);
+    zoom(stage, 0.5);
+    show(stage, { ...map, points: map.points.filter((_, index) => index !== gone), links: [] });
+    expect(stage.chosen).toBeUndefined();
+    expect(stage.zoom).toBe(1);
+  });
+});
+
 describe("map: what the graphics card is told", () => {
   it("lists projects, then threads, then the small things, then the ring around the choice", () => {
     const stage = shown();

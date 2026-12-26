@@ -11,6 +11,9 @@ import { Sheet } from "../components/Sheet";
 import { ViewSkeleton } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 
+/** MAX_TITLES in the core's `memory/stores.ts`: more than this would drown a tool's menu. */
+const OFFERED = 50;
+
 export interface PlaybooksProps {
   onServerGone: () => void;
 }
@@ -99,6 +102,12 @@ function PlaybookList({
   );
 }
 
+/** How many there are and who can use them. The server hands them to local (stdio) connections only. */
+function offered(count: number): string {
+  const which = count === 1 ? "it as a prompt" : count > OFFERED ? `the newest ${OFFERED} as prompts` : "them as prompts";
+  return `${count.toLocaleString()} distilled prompt${count === 1 ? "" : "s"}. AI tools connected on this computer can offer ${which}.`;
+}
+
 export function Playbooks({ onServerGone }: PlaybooksProps) {
   const [entries, setEntries] = useState<PlaybookEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,9 +168,7 @@ export function Playbooks({ onServerGone }: PlaybooksProps) {
       <header className="view-header">
         <div>
           <h1>Playbooks</h1>
-          <p className="view-sub">
-            {(entries?.length ?? 0).toLocaleString()} distilled prompt{entries?.length === 1 ? "" : "s"}, served as MCP prompts to every client
-          </p>
+          <p className="view-sub">{offered(entries?.length ?? 0)}</p>
         </div>
         <div className="header-actions">
           <SearchInput value={query} onChange={setQuery} placeholder="Filter playbooks…" ariaLabel="Filter playbooks" slashShortcut />
@@ -171,7 +178,7 @@ export function Playbooks({ onServerGone }: PlaybooksProps) {
       <div className="trust-strip">
         <Icon name="sparkle" size={13} />
         <span>
-          Distilled by your configured models · AES-256-GCM at rest · ask any agent: <em>“distill a playbook from thread …”</em>
+          Distilled by your configured models · AES-256-GCM at rest · ask an agent on this computer: <em>“distill a playbook from thread …”</em>
         </span>
       </div>
 
@@ -186,7 +193,7 @@ export function Playbooks({ onServerGone }: PlaybooksProps) {
         <EmptyState
           icon="playbooks"
           title="No playbooks yet"
-          body="Ask any connected agent to run distill_playbook on a thread. It studies what you did and writes the reusable prompt."
+          body="Ask an agent that is connected on this computer to run distill_playbook on a thread. It studies what you did and writes the reusable prompt."
         />
       )}
 

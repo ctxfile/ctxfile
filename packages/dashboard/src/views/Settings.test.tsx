@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { dashboardState, FRESH_CAPABILITIES } from "../test-state";
-import type { DashboardState } from "../lib/types";
+import type { CapabilityStatus, DashboardConfig, DashboardState } from "../lib/types";
 import { Settings } from "./Settings";
 
 function show(overrides: Partial<DashboardState> = {}) {
@@ -9,6 +9,8 @@ function show(overrides: Partial<DashboardState> = {}) {
   render(<Settings state={dashboardState(overrides)} {...props} />);
   return props;
 }
+
+const row = (name: string) => screen.getAllByText(name).map((found) => found.closest(".setting-row")).find((found) => found !== null)!;
 
 describe("Settings", () => {
   it("says how every feature stands and what to do next, and nothing about a license", () => {
@@ -23,16 +25,44 @@ describe("Settings", () => {
 
   it("counts what may leave this computer only once the user said yes", () => {
     const { config } = dashboardState();
-    const wants = { ...config, consult: { providers: [{ type: "anthropic", model: null, remote: true }] }, ollama: { summarize: true, model: "m", baseUrl: "http://models.example", remote: true }, notion: { configured: true, pageCount: 2 }, telemetry: { enabled: true } };
+    const wants = (status: CapabilityStatus): DashboardConfig => ({
+      ...config,
+      consult: { providers: [{ type: "anthropic", model: null, remote: true, status }] },
+      ollama: { summarize: true, model: "m", baseUrl: "http://models.example", remote: true, status },
+      notion: { configured: true, pageCount: 2, status },
+      telemetry: { enabled: true, status },
+    });
     const request = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"], restart: false };
-    const { rerender } = render(<Settings state={dashboardState({ config: wants, permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: false } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
+    const { rerender } = render(<Settings state={dashboardState({ config: wants("needs_ok"), permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: false } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
     expect(screen.getByText("Fully local")).toBeInTheDocument();
     expect(screen.getByText("Connectors").closest("section")!.textContent).not.toContain("Consult");
-    rerender(<Settings state={dashboardState({ config: wants, permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: true } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
+    for (const name of ["Notion", "Ollama summarize", "Telemetry"]) expect(row(name)).toHaveTextContent("needs your OK");
+    rerender(<Settings state={dashboardState({ config: wants("ready"), permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: true } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
     expect(screen.getByText("Network calls enabled")).toBeInTheDocument();
     const gauge = within(screen.getByRole("region", { name: "Network activity" }));
     for (const label of ["Consult providers", "Ollama summarize", "Notion", "Telemetry"]) expect(gauge.getByText(label)).toBeInTheDocument();
     expect(gauge.getByText("4")).toBeInTheDocument();
+    for (const name of ["Notion", "Ollama summarize", "Telemetry"]) expect(row(name)).toHaveTextContent(/on$/);
+  });
+
+  it("doesn't count what is set but can't be used yet", () => {
+    const { config } = dashboardState();
+    show({
+      config: {
+        ...config,
+        notion: { configured: true, pageCount: 0, status: "missing" },
+        consult: { providers: [{ type: "anthropic", model: null, remote: true, status: "missing" }] },
+      },
+    });
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
+    expect(row("Notion")).toHaveTextContent("Name the pages to read under notion.pageIds in .ctxfile.json.");
+    expect(row("Notion")).toHaveTextContent("needs setup");
+  });
+
+  it("asks for a Notion token where only the pages are named", () => {
+    const { config } = dashboardState();
+    show({ config: { ...config, notion: { configured: false, pageCount: 0, status: "missing" } } });
+    expect(row("Notion")).toHaveTextContent("Set NOTION_TOKEN in the environment ctxfile starts in.");
   });
 
   it("doesn't count models that run on this computer", () => {
@@ -40,8 +70,8 @@ describe("Settings", () => {
     show({
       config: {
         ...config,
-        ollama: { summarize: true, model: "m", baseUrl: "http://127.0.0.1:11434", remote: false },
-        consult: { providers: [{ type: "ollama", model: "m", remote: false }] },
+        ollama: { summarize: true, model: "m", baseUrl: "http://127.0.0.1:11434", remote: false, status: "ready" },
+        consult: { providers: [{ type: "ollama", model: "m", remote: false, status: "ready" }] },
       },
     });
     expect(screen.getByText("Fully local")).toBeInTheDocument();
@@ -49,7 +79,7 @@ describe("Settings", () => {
 
   it("names only the models that are somewhere else", () => {
     const { config } = dashboardState();
-    show({ config: { ...config, consult: { providers: [{ type: "ollama", model: "m", remote: false }, { type: "anthropic", model: null, remote: true }] } } });
+    show({ config: { ...config, consult: { providers: [{ type: "ollama", model: "m", remote: false, status: "ready" }, { type: "anthropic", model: null, remote: true, status: "ready" }] } } });
     expect(screen.getByText("anthropic")).toBeInTheDocument();
   });
 

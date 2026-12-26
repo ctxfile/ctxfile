@@ -31,7 +31,7 @@ export default function PlaybooksPage() {
           full <a href="/docs/webchat">transcripts</a>.
         </li>
         <li>
-          Ask any connected agent: <em>&quot;distill a playbook from the &lt;thread&gt; thread&quot;</em>.
+          Ask an agent connected on this computer: <em>&quot;distill a playbook from the &lt;thread&gt; thread&quot;</em>.
           The <code>distill_playbook</code> tool runs your sessions through the models configured under{" "}
           <code>consult.providers</code>: a local Ollama model means <strong>nothing leaves your
           machine</strong>; a cloud key is your explicit choice.
@@ -43,8 +43,9 @@ export default function PlaybooksPage() {
         </li>
         <li>
           Reuse anywhere: playbooks appear in the <code>ctxfile ui</code> dashboard with one-click copy, and
-          they are also served as <strong>native MCP prompts</strong>, so clients with a prompt picker list
-          them automatically. No copy-paste between tools.
+          the newest 50 are also served as <strong>native MCP prompts</strong> to clients that start ctxfile on
+          this computer (stdio), so those with a prompt picker list them automatically. Clients connected through{" "}
+          <code>ctxfile serve</code> don&apos;t get them.
         </li>
       </ol>
 

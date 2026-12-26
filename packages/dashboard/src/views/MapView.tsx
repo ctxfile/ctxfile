@@ -55,21 +55,25 @@ export interface MapViewProps {
   root?: string;
   /** The map is a night sky in the dark theme and a day sky in the light one. */
   theme: "dark" | "light";
-  onNavigate: (view: ViewId) => void;
+  /** For a fact, with its number in Memory. */
+  onNavigate: (view: ViewId, memory?: number) => void;
   onServerGone: () => void;
 }
 
-/** Everything the agents remember on this computer, as a place to walk around in. */
+/** What the agents share across every project on this computer, as a place to walk around in.
+    What an agent noted down for itself isn't on it: that is on the Memory page. */
 export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps) {
   const { map: loaded, problem, load } = useMemoryMap(onServerGone);
   const map = loaded ?? nothing;
   const still = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [chosenId, setChosenId] = useState<string>();
   const [query, setQuery] = useState("");
-  const [listing, setListing] = useState(false);
+  /** Nothing chosen: the results come and go with the search. */
+  const [listing, setListing] = useState<boolean>();
   const [off, setOff] = useState<ReadonlySet<MapKind>>(new Set());
   const page = useRef<HTMLElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const lister = useRef<HTMLButtonElement>(null);
 
   const chosen = useMemo(() => {
     const index = map.points.findIndex(({ id }) => id === chosenId);
@@ -77,6 +81,7 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
   }, [chosenId, map]);
   const point = chosen === undefined ? undefined : map.points[chosen];
   const typed = query.trim() !== "";
+  const listed = listing ?? typed;
   const found = useMemo(() => search(map, query).filter((index) => !off.has(map.points[index]?.kind ?? "core")), [map, off, query]);
   const matches = useMemo(() => {
     if (!typed) return undefined;
@@ -86,11 +91,16 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
   const hidden = useMemo(() => (off.size ? map.points.map(({ kind }) => off.has(kind)) : undefined), [map, off]);
 
   const choose = useCallback((index?: number) => setChosenId(index === undefined ? undefined : map.points[index]?.id), [map]);
+  const look = (words: string) => {
+    setQuery(words);
+    // New words bring back results that were put away.
+    setListing((now) => now || undefined);
+  };
   const open = (index: number) => {
     // A link in a card can lead to a kind that is switched off.
     setOff((old) => new Set([...old].filter((kind) => kind !== map.points[index]?.kind)));
     setQuery("");
-    setListing(false);
+    setListing(undefined);
     choose(index);
     // The button that was pressed is gone, so the keyboard continues in the card.
     requestAnimationFrame(() => card.current?.focus());
@@ -123,8 +133,11 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
       aria-label="Map"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
-        if (listing) setListing(false);
-        else if (point) close();
+        if (listed) {
+          // The keyboard may be on one of the results, which are gone now.
+          if ((event.target as Element).closest(".map__results")) lister.current?.focus();
+          setListing(false);
+        } else if (point) close();
       }}
     >
       <MapScene
@@ -141,12 +154,12 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
       <div className="map__top">
         <h1>Map</h1>
         <div className="map__find">
-          <SearchInput value={query} onChange={setQuery} placeholder="Search memory" ariaLabel="Search memory" slashShortcut />
-          <button type="button" className="btn" aria-expanded={listing || typed} onClick={() => setListing((now) => !now)} disabled={map.points.length < 2}>
+          <SearchInput value={query} onChange={look} placeholder="Search memory" ariaLabel="Search memory" slashShortcut />
+          <button ref={lister} type="button" className="btn" aria-expanded={listed} onClick={() => setListing(!listed)} disabled={map.points.length < 2}>
             <Icon name="list" size={14} /> List
           </button>
         </div>
-        {(typed || listing) && <Results map={map} found={found} onOpen={open} />}
+        {listed && <Results map={map} found={found} onOpen={open} />}
         {problem && (
           <div className="map__problem" role="alert">
             <span>Your saved memory couldn’t be read.</span>
@@ -180,7 +193,7 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
       {loaded && !parts.length && (
         <div className="map__empty">
           <h2>Nothing is saved yet.</h2>
-          <p>Ask a connected agent to save its session to ctxfile, or import what it remembers about you. Everything appears here with the agent it came from.</p>
+          <p>Ask a connected agent to save its session to a named thread, or import what it remembers about you. Both appear here with the agent they came from.</p>
           <button type="button" className="btn btn-primary" onClick={() => onNavigate("memory")}>
             Open Memory
           </button>
@@ -228,7 +241,7 @@ function Symbol({ kind, agent }: { kind: MapKind; agent?: MapAgent }) {
 function Results({ map, found, onOpen }: { map: MemoryMap; found: number[]; onOpen: (index: number) => void }) {
   return (
     <div className="map__results">
-      {found.length === 0 && <p>Nothing saved matches that.</p>}
+      {found.length === 0 && <p>Nothing on the map matches that.</p>}
       <ul>
         {found.map((index) => {
           const point = map.points[index];
@@ -257,7 +270,7 @@ interface CardProps {
   here: boolean;
   onOpen: (index: number) => void;
   onClose: () => void;
-  onNavigate: (view: ViewId) => void;
+  onNavigate: MapViewProps["onNavigate"];
 }
 function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProps) {
   const now = useNow(30_000);
@@ -268,6 +281,10 @@ function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProp
   const spoken = kind === "fact" || kind === "decision";
   const words = spoken ? (text ?? title) : text;
   const page = kind === "fact" ? "memory" : kind === "task" ? "tasks" : undefined;
+  const go = () => {
+    if (page === "memory") onNavigate(page, Number(point.id.replace("fact:", "")));
+    else if (page) onNavigate(page);
+  };
   return (
     <>
       <header>
@@ -308,7 +325,7 @@ function Card({ map, index, point, here, onOpen, onClose, onNavigate }: CardProp
         </ul>
       )}
       {page && here && (
-        <button type="button" className="btn" onClick={() => onNavigate(page)}>
+        <button type="button" className="btn" onClick={go}>
           Open in {page === "memory" ? "Memory" : "Tasks"}
         </button>
       )}

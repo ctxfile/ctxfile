@@ -32,6 +32,26 @@ describe("the encrypted stores", () => {
     expect(forget).toHaveBeenCalledWith("m1");
   });
 
+  it("shows a long list in parts, and still counts and finds all of it", async () => {
+    const entries = Array.from({ length: 130 }, (_, i) => ({ id: `m${i}`, agentId: "codex", content: `Entry ${i}.`, createdAt: new Date(Date.parse(CREATED) - i * 1000).toISOString(), provenance: "mcp" }));
+    entries.push({ id: "other", agentId: "claude", content: "Something else.", createdAt: CREATED, provenance: "mcp" });
+    vi.spyOn(api, "memory").mockResolvedValue({ entries });
+    render(<Memory onServerGone={vi.fn()} />);
+    expect(await screen.findByText("131 entries across 2 agents")).toBeInTheDocument();
+    expect(screen.getByText("Entry 99.")).toBeInTheDocument();
+    expect(screen.queryByText("Entry 100.")).not.toBeInTheDocument();
+
+    const filter = screen.getByRole("searchbox", { name: "Filter memory entries" });
+    fireEvent.change(filter, { target: { value: "Entry 129" } });
+    expect(screen.getByText("Entry 129", { selector: "mark" })).toBeInTheDocument();
+    expect(screen.getByText("1 of 131 entries matches")).toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: "" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 30 more from codex" }));
+    expect(screen.getByText("Entry 129.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Show .* more/ })).not.toBeInTheDocument();
+  });
+
   it("lists playbooks, copies nothing by itself, and removes one after asking", async () => {
     vi.spyOn(api, "playbooks").mockResolvedValue({ entries: [{ id: "p1", title: "Ship it", prompt: "Test <feature>.", createdAt: CREATED, provenance: "distilled" }] });
     const remove = vi.spyOn(api, "rmPlaybook").mockResolvedValue({ removed: true });

@@ -5,11 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
-import type { SnapshotService } from "../src/engine/service.js";
+import type { Connector } from "../src/connectors/types.js";
+import { createSnapshotService, type SnapshotService } from "../src/engine/service.js";
 import { filterScope } from "../src/engine/build.js";
 import type { ContextObject } from "../src/engine/types.js";
 import { generateToken } from "../src/ui/security.js";
 import { createUiServer, listenOnAvailablePort } from "../src/ui/server.js";
+import { SnapshotCache } from "../src/storage/cache.js";
+import { UserError } from "../src/user-error.js";
 
 function makeContext(root: string): ContextObject {
   return {
@@ -194,6 +197,100 @@ describe("snapshot + SSE", () => {
     await api("/api/internal/snapshot", { method: "POST" });
     const events = await readSseUntilDone(sse);
     expect(events.at(-1)).toBe("error");
+  });
+
+  /** Every event up to and including the first of the named kind, and whatever came with it. */
+  async function readSseData(response: Response, last: string): Promise<{ event: string; data: unknown }[]> {
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let frames: { event: string; data: unknown }[] = [];
+    while (!frames.some((frame) => frame.event === last)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const whole = buffer.slice(0, buffer.lastIndexOf("\n\n") + 2);
+      frames = [...whole.matchAll(/^event: (.+)\ndata: (.+)\n\n/gm)].map((match) => ({
+        event: match[1] ?? "",
+        data: JSON.parse(match[2] ?? "null") as unknown,
+      }));
+    }
+    await reader.cancel();
+    return frames;
+  }
+
+  async function serve(service: SnapshotService): Promise<void> {
+    token = generateToken();
+    server = createUiServer({ config, service, token, homedir: home });
+    port = await listenOnAvailablePort(server, 0);
+  }
+
+  it("says a snapshot is done once, when it is saved, even if it had to be made again", async () => {
+    let builds = 0;
+    const changing: Connector = {
+      name: "changing",
+      isEnabled: () => true,
+      snapshot: async () => {
+        builds += 1;
+        // The user changes what counts while the first two are made.
+        if (builds < 3) config.maxFileTokens += 1;
+        return { plan: `build ${builds}` };
+      },
+    };
+    const cache = new SnapshotCache(path.join(dir, "cache.db"));
+    await serve(createSnapshotService(config, { cache, connectors: [changing], summarizer: null, homedir: home }));
+    try {
+      const sse = await api("/api/internal/events");
+      await api("/api/internal/snapshot", { method: "POST" });
+      const frames = await readSseData(sse, "done");
+      expect(builds).toBe(3);
+      const kinds = frames.map((frame) => frame.event);
+      expect(kinds.filter((kind) => kind === "connector:start")).toHaveLength(3);
+      expect(kinds.filter((kind) => kind === "done")).toHaveLength(1);
+      expect(kinds.at(-1)).toBe("done");
+      const saved = await readJson<{ latest: { generatedAt: string } }>(await api("/api/internal/state"));
+      expect(frames.at(-1)?.data).toEqual({ type: "done", generatedAt: saved.latest.generatedAt });
+    } finally {
+      cache.close();
+    }
+  });
+
+  it("tells the page why a snapshot failed, never that it is done", async () => {
+    const ctx = makeContext(config.root);
+    await serve({
+      ...stubService(ctx),
+      getCached: () => null,
+      rebuild: async (onEvent) => {
+        onEvent?.({ type: "connector:start", name: "stub" });
+        onEvent?.({ type: "done", generatedAt: ctx.meta.generatedAt });
+        throw new UserError("This project's settings keep changing. Try again in a moment.");
+      },
+    });
+    const text = "This project's settings keep changing. Try again in a moment.";
+    const posted = await api("/api/internal/events");
+    await api("/api/internal/snapshot", { method: "POST" });
+    expect((await readSseData(posted, "error")).slice(1)).toEqual([{ event: "error", data: { type: "error", message: text } }]);
+
+    // A page that asks for the context starts the same snapshot, and hears the same.
+    const asked = await api("/api/internal/events");
+    const context = await api("/api/internal/context");
+    expect(context.status).toBe(409);
+    expect(await readJson(context)).toEqual({ error: text });
+    expect((await readSseData(asked, "error")).slice(1)).toEqual([{ event: "error", data: { type: "error", message: text } }]);
+  });
+
+  it("keeps what went wrong inside out of the page", async () => {
+    await serve({
+      ...stubService(makeContext(config.root)),
+      rebuild: async () => {
+        throw new Error("EACCES: /private/place");
+      },
+    });
+    const sse = await api("/api/internal/events");
+    await api("/api/internal/snapshot", { method: "POST" });
+    expect(await readSseData(sse, "error")).toEqual([
+      { event: "error", data: { type: "error", message: "The snapshot could not be built. Try again." } },
+    ]);
   });
 
   it("returns the same jobId with alreadyRunning=true for a concurrent POST", async () => {

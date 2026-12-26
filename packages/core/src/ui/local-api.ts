@@ -5,7 +5,7 @@ import type { ResolvedConfig } from "../config.js";
 import type { Provider } from "../consult/providers.js";
 import { consultProject } from "../local-tools.js";
 import type { EncryptedStores } from "../memory/stores.js";
-import { agreedDataDir, allowSettings, SESSION_SOURCES, sessionSources, setSessionSources, wholeAllowed, wholeRequest } from "../permissions.js";
+import { agreedDataDir, allowSettings, changeSessionSources, SESSION_SOURCES, sessionSources, wholeAllowed, wholeRequest } from "../permissions.js";
 import { UserError } from "../user-error.js";
 import { openEventStream, readJsonBody, sendJson } from "./http.js";
 
@@ -25,10 +25,9 @@ export interface LocalApiDeps {
   providers?: () => Provider[];
 }
 
-/** Listed at once; a page for one person, not an API with pages. */
-const LIST_LIMIT = 500;
-
-const sessionsBody = z.object({ on: z.array(z.enum(SESSION_SOURCES)) });
+const sources = z.array(z.enum(SESSION_SOURCES));
+/** With `off`, only the named tools change. `on` alone is the whole list, as pages from before `off` send it. */
+const sessionsBody = z.object({ on: sources, off: sources.optional() });
 const settingsBody = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) });
 const consultBody = z.object({ question: z.string().trim().min(1) });
 
@@ -85,8 +84,8 @@ async function route(deps: LocalApiDeps, req: IncomingMessage, res: ServerRespon
     const body = await readBody(req, sessionsBody);
     if (!body) sendJson(res, 400, { error: "Choose from the tools in the list." });
     else {
-      setSessionSources(config.root, body.on, homedir);
-      sendJson(res, 200, { on: sessionSources(config.root, homedir) });
+      const { on, off = SESSION_SOURCES } = body;
+      sendJson(res, 200, { on: changeSessionSources(config.root, { on, off }, homedir) });
     }
     return true;
   }
@@ -110,7 +109,8 @@ async function route(deps: LocalApiDeps, req: IncomingMessage, res: ServerRespon
 
   if (called === "GET memory") {
     const memory = await stores.savedMemory();
-    const entries = memory?.agentIds().flatMap((agentId) => memory.recall(agentId, "", LIST_LIMIT)) ?? [];
+    // All of them: an entry the user can't see is one they can't check or forget.
+    const entries = memory?.agentIds().flatMap((agentId) => memory.recall(agentId, "", Number.POSITIVE_INFINITY)) ?? [];
     entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     sendJson(res, 200, {
       entries: entries.map(({ id, agentId, content, createdAt, provenance }) => ({ id, agentId, content, createdAt, provenance })),

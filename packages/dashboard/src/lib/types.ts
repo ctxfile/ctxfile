@@ -45,12 +45,13 @@ export interface DashboardConfig {
   cacheMaxAgeMs: number;
   include: string[];
   exclude: string[];
-  notion: { configured: boolean; pageCount: number };
-  ollama: { summarize: boolean; model: string | null; baseUrl: string; remote: boolean };
+  /** Each `status` says whether it is really used: what is set may still miss something, or wait for the user's OK. */
+  notion: { configured: boolean; pageCount: number; status: CapabilityStatus };
+  ollama: { summarize: boolean; model: string | null; baseUrl: string; remote: boolean; status: CapabilityStatus };
   /** Remote ones are not on this computer. */
-  consult: { providers: { type: string; model: string | null; remote: boolean }[] };
+  consult: { providers: { type: string; model: string | null; remote: boolean; status: CapabilityStatus }[] };
   voice: { configured: boolean };
-  telemetry: { enabled: boolean };
+  telemetry: { enabled: boolean; status: CapabilityStatus };
 }
 
 export interface LatestSnapshot {

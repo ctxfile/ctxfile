@@ -27,8 +27,8 @@ export const VIEWS: readonly ViewDef[] = [
   { id: "context", label: "Context", description: "Browse the captured ContextObject", group: "workspace", shortcut: "2" },
   { id: "git", label: "Git", description: "Branch, changes, commits, diff summary", group: "workspace", shortcut: "3" },
   { id: "memory", label: "Memory", description: "What your assistants and agents remember", group: "workspace", shortcut: "4" },
-  // The same memory in 3D, across every project on this computer. Shortcut 0 so 1–9 keep their keys.
-  { id: "map", label: "Map", description: "Everything your agents remember, in 3D", group: "workspace", shortcut: "0" },
+  // What agents share across every project on this computer. Shortcut 0 so 1–9 keep their keys.
+  { id: "map", label: "Map", description: "Threads, facts and open tasks of every project, in 3D", group: "workspace", shortcut: "0" },
   // The human side of cross-agent tasks. Shortcut 9 so 1–8 keep their keys.
   { id: "tasks", label: "Tasks", description: "Approve work agents leave for each other", group: "workspace", shortcut: "9" },
   { id: "sessions", label: "Sessions", description: "What your other AI tools worked on", group: "agents", shortcut: "5" },

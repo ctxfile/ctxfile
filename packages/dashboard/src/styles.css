@@ -1353,6 +1353,11 @@ mark {
   margin-top: 2px;
 }
 
+.banner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .banner-err {
   background: var(--err-soft);
   color: var(--err);
@@ -3350,6 +3355,15 @@ mark {
   gap: 8px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
+  animation: fade-in var(--dur-fast) var(--ease);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: outline-color var(--dur-slow);
+}
+
+/* The entry someone came for from the map, also when they came with the mouse. */
+.memory-row:focus {
+  outline-color: var(--accent);
 }
 
 .memory-row:last-child {
@@ -3358,6 +3372,13 @@ mark {
 
 .memory-row:hover {
   background: var(--surface-0);
+}
+
+.memory-more {
+  width: 100%;
+  min-height: 44px;
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 
 .memory-content p {
@@ -3930,9 +3951,7 @@ mark {
 .setting-detail {
   font-size: var(--fs-xs);
   color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .feature-grid {
@@ -4583,6 +4602,10 @@ button.feature-tile:hover {
 
 .sheet-panel {
   width: min(460px, 100%);
+  /* The backdrop's padding stays free above and below. */
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 20px;
   border-radius: var(--radius-xl);
   background: var(--glass-strong);
@@ -5476,6 +5499,7 @@ img.map__symbol {
   .sheet-panel,
   .palette,
   .toast,
+  .memory-row,
   .map,
   .map__results,
   .map__card,

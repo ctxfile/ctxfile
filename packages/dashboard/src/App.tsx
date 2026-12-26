@@ -69,6 +69,7 @@ function Shell({ demo }: { demo: boolean }) {
   const [collapsedStored, setCollapsedStored] = useLocalStorage<"true" | "false">("cb-sidebar", "false", isBool);
   const collapsed = collapsedStored === "true";
   const [contextPath, setContextPath] = useState<string | null>(null);
+  const [memoryId, setMemoryId] = useState<number>();
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -79,6 +80,7 @@ function Shell({ demo }: { demo: boolean }) {
   // Hash routing: refresh and back/forward keep the view.
   const setView = useCallback((next: ViewId): void => {
     setViewState(next);
+    setMemoryId(undefined);
     if (window.location.hash !== hashForView(next)) {
       window.history.pushState(null, "", hashForView(next));
     }
@@ -218,6 +220,10 @@ function Shell({ demo }: { demo: boolean }) {
     setContextPath(path ?? null);
     setView("context");
   };
+  const openFromMap = (next: ViewId, memory?: number): void => {
+    setView(next);
+    setMemoryId(memory);
+  };
 
   return (
     <div className={`app${collapsed ? " sidebar-collapsed" : ""}${demo ? " is-demo" : ""}`}>
@@ -267,8 +273,8 @@ function Shell({ demo }: { demo: boolean }) {
               ) : (
                 <ConnectingView />
               ))}
-            {view === "memory" && <Memory onServerGone={reportServerGone} />}
-            {view === "map" && <MapView root={state?.root} theme={theme} onNavigate={setView} onServerGone={reportServerGone} />}
+            {view === "memory" && <Memory focus={memoryId} onServerGone={reportServerGone} />}
+            {view === "map" && <MapView root={state?.root} theme={theme} onNavigate={openFromMap} onServerGone={reportServerGone} />}
             {view === "tasks" && <Tasks onServerGone={reportServerGone} />}
             {view === "playbooks" && <Playbooks onServerGone={reportServerGone} />}
             {view === "consult" &&
