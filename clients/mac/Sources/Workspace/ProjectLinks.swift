@@ -54,12 +54,13 @@ extension Conversation {
 extension WorkspaceModel {
     func follow(_ updated: ProjectLinks) {
         guard root != nil, !locked else { return }
-        if isAutomatic, updated.thread != active.links?.thread {
+        if isAutomatic {
             let pending = draft
-            if let target = updated.thread, target != active.mirror {
+            // What was followed during a pause isn't what the conversation is saved to. That is the mirror.
+            if let target = updated.thread, target != active.mirror ?? active.links?.thread {
                 open(recent.first(where: { $0.root == root && $0.mirror == target && $0.temporary != true })
                     ?? Conversation(root: root, lead: lead, chatMode: mode, mirror: target))
-            } else if updated.thread == nil {
+            } else if updated.thread == nil, active.links?.thread != nil {
                 open(Conversation(root: root, lead: lead, chatMode: mode, separate: true))
             }
             draft = pending

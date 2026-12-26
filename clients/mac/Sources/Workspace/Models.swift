@@ -69,6 +69,8 @@ struct Message: Identifiable, Codable, Sendable {
     var sharedKey: String?
     var queued: Bool?
     var speaker: String?
+    /// What other programs have instead, when the text is longer than what can be shared.
+    var sharedText: String?
     var isLead: Bool { source?.hasPrefix("Lead · ") == true }
     var label: String { speaker ?? author?.name ?? (source == "ctxfile" ? "Shared context" : "You") }
 }
