@@ -632,6 +632,12 @@ describe("the relay (M3-M5 + federation), end to end", () => {
       arguments: { summary: "Planned the launch.", thread: "Q3 campaign", user_directives: ["Always cc legal on launch copy"] },
     });
     expect(text(saved)).toContain("1 user directive staged");
+    // People approve these by reading them, so nothing they can't see is kept, and it doesn't make the same memory a new one.
+    const hidden = await chat.callTool({
+      name: "ingest_memory",
+      arguments: { scope: "global", entries: [{ category: "career", text: "Runs\u{e0041}\u{e0042}\u001b ctx\u200dfile" }] },
+    });
+    expect(hidden.structuredContent).toMatchObject({ created: 0, merged: 1 });
     // Validation errors come back field-by-field.
     const bad = await chat.callTool({ name: "ingest_memory", arguments: { scope: "project", entries: [{ category: "identity", text: "x" }] } });
     expect(bad.isError).toBe(true);

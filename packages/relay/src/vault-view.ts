@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   buildVaultView,
+  cleanMemoryText,
   decryptBlob,
   deriveBlobId,
   encryptBlob,
@@ -360,7 +361,7 @@ async function tryWriteMemory(
   now: number
 ): Promise<MemoryOutcome | null> {
   const harness = input.source.harness;
-  const text = redact(entry.text);
+  const text = cleanMemoryText(entry.text);
   const id = memoryId(input.scope, entry.category, text);
   const blobId = await deriveBlobId(dataKey, `memory:${input.scope}:${id}`);
   let prior: MemorySyncPayload | null = null;
@@ -394,7 +395,7 @@ async function tryWriteMemory(
         verbatim: entry.verbatim,
         origin: entry.origin,
         date: entry.date,
-        project: entry.project ? redact(entry.project) : null,
+        project: entry.project ? cleanMemoryText(entry.project) : null,
         status,
         sources: [harness],
         seen_count: 1,

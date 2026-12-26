@@ -170,6 +170,18 @@ describe("memory map: what is on it", () => {
     expect(text).not.toContain("a1B2c3D4");
   });
 
+  it("never shows less than there is to read, since memories are approved here", () => {
+    const shop = folder("shop");
+    const hidden = "\u{e0041}\u200b\u202e";
+    const found = rows();
+    found.threads.push({ id: 1, root: shop, title: `Launch${hidden}`, at: NOW });
+    found.entries.push({ id: 1, threadId: 1, harness: "claude-code", sessionId: "s", summary: `Planned${hidden}`, decisions: [`Friday${hidden}`], at: NOW });
+    found.facts.push({ id: 1, root: shop, text: `Use tabs${hidden}`, status: "pending", sources: [], at: NOW });
+    const text = JSON.stringify(memoryMap(found, { cacheDir: dir, homedir: dir, now: NOW }));
+    for (const word of ["Launch", "Planned", "Friday", "Use tabs"]) expect(text).toContain(word);
+    expect(text).not.toMatch(/[\u200b\u202e]|\u{e0041}/u);
+  });
+
   it("names projects from Windows folders, folders that are gone, and chats without a project", () => {
     const cache = path.join(dir, "cache");
     save("C:\\Users\\ada\\code\\shop", "Launch", "cursor");

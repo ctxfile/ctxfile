@@ -211,6 +211,18 @@ describe("what is on the map", () => {
     expect(map.hidden).toBe(0);
   });
 
+  it("shows a memory as it will be read, since it can be approved here", () => {
+    const hidden = "\u{e0041}\u200b\u202e";
+    save(shop, "Launch" + hidden, "a", { summary: "Planned" + hidden, key_decisions: ["Friday" + hidden] });
+    remember(shop, "Use tabs");
+    const db = new DatabaseSync(join(cache, "ingest.db"));
+    db.prepare("UPDATE memories SET text = ?").run("Use tabs" + hidden);
+    db.close();
+    const map = memoryMap(cache);
+    for (const title of ["Launch", "Friday", "Use tabs"]) named(map, title);
+    expect(JSON.stringify(map)).not.toMatch(/[\u200b\u202e]|\u{e0041}/u);
+  });
+
   it("leaves out the rules that were stated in a private thread, and nothing else that is remembered", () => {
     const rule = (thread: string, id: string, text: string) =>
       store((open) => open.ingest(shop, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude-code" }, session: { session_id: id, thread, summary: "Rules", user_directives: [text] } })));

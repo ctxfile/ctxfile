@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import {
   buildContextMemory,
+  cleanMemoryText,
   GLOBAL_MEMORY_ROOT,
   initialMemoryStatus,
   MEMORY_CATEGORIES,
@@ -14,7 +15,6 @@ import {
   type MemoryScope,
   type MemoryStatus,
 } from "../memory.js";
-import { redactContent } from "../redact.js";
 import { setUp } from "./database.js";
 import type { SyncEntry } from "../sync/client.js";
 import type { MemorySyncPayload } from "../sync/payload.js";
@@ -80,15 +80,6 @@ const IS_PUBLIC = "NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = memories.thr
 
 const textEncoder = new TextEncoder();
 
-/** Steers a terminal, turns the order of letters around, or spells out words nobody sees. People approve a
-    memory by reading it. The joiners that some languages and emoji are written with stay. */
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
-
-/** Hidden characters go first, since one inside a secret would keep it from being recognized. */
-function clean(text: string): string {
-  return redactContent(text.replace(HIDDEN, "")).text;
-}
-
 function parseSources(json: string): string[] {
   try {
     const parsed: unknown = JSON.parse(json);
@@ -109,11 +100,11 @@ function rowToRecord(row: MemoryRow): MemoryRecord {
     scope: row.root === GLOBAL_MEMORY_ROOT ? "global" : "project",
     memoryId: row.memory_id,
     category: toCategory(row.category),
-    text: row.text,
+    text: cleanMemoryText(row.text),
     verbatim: row.verbatim === 1,
     origin: row.origin === "stored" ? "stored" : "inferred",
     date: row.date,
-    project: row.project,
+    project: row.project === null ? null : cleanMemoryText(row.project),
     status: row.status === "pending" ? "pending" : "active",
     sources: parseSources(row.sources),
     seenCount: row.seen_count,
@@ -183,8 +174,8 @@ export class MemoryStore {
     const isPrivate = saidIn !== null && this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND private = 1").get(saidIn) !== undefined;
     const apply = this.db.transaction(() => {
       for (const entry of input.entries) {
-        const text = clean(entry.text);
-        const project = entry.project ? clean(entry.project) : null;
+        const text = cleanMemoryText(entry.text);
+        const project = entry.project ? cleanMemoryText(entry.project) : null;
         const id = memoryId(input.scope, entry.category, text);
         const existing = select.get(target, id) as
           | Pick<MemoryRow, "id" | "verbatim" | "origin" | "date" | "sources" | "deleted" | "thread_id">
@@ -285,7 +276,7 @@ export class MemoryStore {
     const row = this.db.prepare("SELECT * FROM memories WHERE id = ? AND root IN (?, ?) AND deleted = 0").get(id, GLOBAL_MEMORY_ROOT, root) as MemoryRow | undefined;
     if (!row) return false;
     const { scope, category } = rowToRecord(row);
-    const next = clean(text);
+    const next = cleanMemoryText(text);
     if (memoryId(scope, category, next) !== row.memory_id) return false;
     this.db.prepare("UPDATE memories SET text = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(next, now, id);
     return true;

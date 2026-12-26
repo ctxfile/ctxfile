@@ -14,6 +14,7 @@ import type { ContextObject } from "../src/engine/types.js";
 import type { SnapshotService } from "../src/engine/service.js";
 import {
   buildContextMemory,
+  cleanMemoryText,
   describeMemoryImport,
   extractJsonPayload,
   formatMemoryErrors,
@@ -269,6 +270,39 @@ describe("MemoryStore", () => {
     const text = "می‌خواهم 👩‍💻 ❤️";
     store.memory.import(root, memInput({ entries: [{ category: "preference", text, origin: "stored", verbatim: false, date: null }] }));
     expect(store.memory.list(root, { scope: "all", status: "all" }).map((record) => record.text)).toContain(text);
+  });
+
+  it.each([
+    ["a joiner between Latin letters", "s\u200de\u200cnd", "send"],
+    ["several joiners in a row", "می\u200c\u200c\u200dخواهم", "میخواهم"],
+    ["a variation selector on a letter", "a\ufe0fb", "ab"],
+    ["several variation selectors on an emoji", "❤\ufe0f\ufe0e\ufe0f", "❤"],
+    ["fillers that count as letters", "a\u3164\u200d\u3164b", "ab"],
+    ["line separators", "one\u2028two", "one\ntwo"],
+    ["a joiner at the end of a word that needs it", "അവന്\u200d വന്നു", "അവന്\u200d വന്നു"],
+    ["a number in a box", "1\ufe0f\u20e3", "1\ufe0f\u20e3"],
+    ["a flag and a skin tone", "🏳\ufe0f\u200d🌈 👩🏽\u200d🚀", "🏳\ufe0f\u200d🌈 👩🏽\u200d🚀"],
+  ])("takes out what hides text and keeps what writing needs: %s", (_, text, expected) => {
+    expect(cleanMemoryText(text)).toBe(expected);
+    expect(cleanMemoryText(expected)).toBe(expected);
+  });
+
+  // Another computer, an older version or an agent that writes through the relay may have left hidden text.
+  const planted = "Use tabs.\u001b[8m\u{e0041}\u{e0042}\u00ad\u200e\u3164\ufe0f\u{e0101} Key: AKIA\u200dIOSFODNN7EXAMPLE";
+  const shown = "Use tabs.[8m Key: [REDACTED:aws-access-key]";
+
+  it("shows no hidden text that came in some other way", () => {
+    store.memory.import(root, memInput({ scope: "project", entries: [{ category: "convention", text: "Use tabs.", origin: "stored", verbatim: false, date: null }] }));
+    const entry = store.exportSyncEntries(root).find((e) => parseSyncPayload(e.payload)?.kind === "memory")!;
+    const payload = JSON.parse(new TextDecoder().decode(entry.payload)) as Record<string, unknown>;
+    const synced = { ...entry, payload: new TextEncoder().encode(JSON.stringify({ ...payload, text: planted, project: "App\u202e", updated_at: Number(payload.updated_at) + 1 })) };
+    expect(store.importSyncEntries(root, [synced])).toBe(1);
+
+    expect(store.memory.list(root, { scope: "project" })).toMatchObject([{ text: shown, project: "App" }]);
+    expect(store.memory.contextMemory(root)?.project).toMatchObject([{ text: shown }]);
+    expect(buildVaultView([parseSyncPayload(synced.payload)!]).memories).toMatchObject([{ text: shown, project: "App" }]);
+    // The same entry again is still nothing new.
+    expect(store.importSyncEntries(root, [synced])).toBe(0);
   });
 
   it("stages instructions and identity as pending, everything else active", () => {

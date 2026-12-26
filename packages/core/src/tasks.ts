@@ -819,6 +819,31 @@ export function sanitizeTaskText(text: string): string {
     .replace(INVISIBLE_CHARACTERS, "");
 }
 
+/** Four of them that some writing needs, one at a time: they join letters of
+    scripts other than Latin, and build or choose emoji. */
+const JOINERS = /[\u200C\u200D\uFE0E\uFE0F]/u;
+const NEEDED_JOINERS = new RegExp(
+  [
+    /(?<=(?![\p{Script=Latin}\uFE0E\uFE0F])[\p{L}\p{M}])[\u200C\u200D](?![\u200C\u200D\uFE0E\uFE0F])/u,
+    /(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/u,
+    /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F](?![\uFE0E\uFE0F])/u,
+    /(?<=[0-9#*])\uFE0F(?=\u20E3)/u,
+  ]
+    .map(({ source }) => source)
+    .join("|"),
+  "gu"
+);
+
+/** Like sanitizeTaskText, for text that is kept as its author wrote it: words
+    and emoji stay whole, and nothing in it is hidden from a person. */
+export function visibleText(text: string): string {
+  const plain = text
+    .replace(/[\u2028\u2029\u0085]/g, "\n")
+    .replace(INVISIBLE_CHARACTERS, (character) => (JOINERS.test(character) ? character : ""));
+  const needed = new Set(Array.from(plain.matchAll(NEEDED_JOINERS), ({ index }) => index));
+  return plain.replace(new RegExp(JOINERS, "gu"), (character, index: number) => (needed.has(index) ? character : ""));
+}
+
 /** One line of agent-written text: sanitized, every run of whitespace
     (newlines included) collapsed to one space. Used for every field shown
     outside a fenced data block, so none can start a line of its own. */

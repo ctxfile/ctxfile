@@ -145,6 +145,7 @@ export {
   sanitizeTaskText,
   SIDE_EFFECT_CAPABILITIES,
   singleLine,
+  visibleText,
   summarizeTask,
   TASK_AGENT_ACTIONS,
   TASK_CAPABILITIES,
@@ -210,6 +211,7 @@ export {
 } from "./approval-keys.js";
 export {
   buildContextMemory,
+  cleanMemoryText,
   describeDirectives,
   describeMemoryImport,
   extractJsonPayload,

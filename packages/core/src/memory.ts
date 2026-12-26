@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { estimateTokens } from "./engine/tokens.js";
 import { inferHarnessFromClientName, ingestSourceSchema } from "./ingest.js";
+import { redactContent } from "./redact.js";
+import { visibleText } from "./tasks.js";
 
 /**
  * Memory import: what an assistant already knows about the user, exported
@@ -144,6 +146,13 @@ export function initialMemoryStatus(category: MemoryCategory): MemoryStatus {
 
 function normalizeMemoryText(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").replace(/[.!\s]+$/, "").trim();
+}
+
+/** What a memory may say, wherever it came from. People approve memories by
+    reading them, so nothing in them is hidden. That goes first, since a hidden
+    character inside a secret would keep it from being recognized. */
+export function cleanMemoryText(text: string): string {
+  return redactContent(visibleText(text)).text;
 }
 
 /** Content identity: the same fact from two assistants is one memory. */

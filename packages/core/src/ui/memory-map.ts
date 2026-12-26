@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
 import path from "node:path";
-import { GLOBAL_MEMORY_ROOT } from "../memory.js";
-import { redactContent } from "../redact.js";
+import { cleanMemoryText, GLOBAL_MEMORY_ROOT } from "../memory.js";
 import type { MapRows } from "../storage/ingest-store.js";
 import type { TaskRecord } from "../tasks.js";
 import { arrange, type Unplaced } from "./memory-map-layout.js";
@@ -62,7 +61,7 @@ const TASK_STATES: Partial<Record<TaskRecord["state"], string>> = {
 };
 
 function line(text: string, limit: number): string {
-  const flat = redactContent(text).text.replace(/\s+/g, " ").trim();
+  const flat = cleanMemoryText(text).replace(/\s+/g, " ").trim();
   return flat.length > limit ? `${flat.slice(0, limit - 1).trimEnd()}…` : flat;
 }
 const list = (names: string[]): string => new Intl.ListFormat("en", { type: "conjunction" }).format(names);

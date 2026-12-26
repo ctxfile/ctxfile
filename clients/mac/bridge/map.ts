@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { isOpenState, isTaskApproved, normalizeTask, parseTaskRecord, presentTask, trustedApproverKeys, type TaskRecord } from "ctxfile";
+import { isOpenState, isTaskApproved, normalizeTask, parseTaskRecord, presentTask, trustedApproverKeys, visibleText, type TaskRecord } from "ctxfile";
 import { z } from "zod";
 import { agentIDs, agentNames, type AgentID, type MemoryMap } from "../shared/voice.js";
 import { arrange, type Unplaced } from "./map-layout.js";
@@ -47,7 +47,7 @@ function strings(json: string): string[] {
   }
 }
 const line = (text: string, limit: number) => {
-  const flat = clean(text).replace(/\s+/g, " ").trim();
+  const flat = clean(visibleText(text)).replace(/\s+/g, " ").trim();
   return flat.length > limit ? flat.slice(0, limit - 1).trimEnd() + "…" : flat;
 };
 const list = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);

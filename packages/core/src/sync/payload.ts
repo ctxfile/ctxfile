@@ -1,5 +1,5 @@
 import type { IngestArtifact, IngestedSession, ThreadSummary } from "../ingest.js";
-import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryRecord } from "../memory.js";
+import { cleanMemoryText, MEMORY_CATEGORIES, type MemoryCategory, type MemoryRecord } from "../memory.js";
 import { parseTaskRecord, type TaskRecord } from "../tasks.js";
 
 /**
@@ -183,11 +183,11 @@ export function memoryPayloadToRecord(payload: MemorySyncPayload, id: number, ro
     scope: payload.scope === "global" ? "global" : "project",
     memoryId: payload.memory_id,
     category,
-    text: payload.text,
+    text: cleanMemoryText(payload.text),
     verbatim: payload.verbatim,
     origin: payload.origin === "stored" ? "stored" : "inferred",
     date: payload.date,
-    project: payload.project,
+    project: payload.project === null ? null : cleanMemoryText(payload.project),
     status: payload.status === "pending" ? "pending" : "active",
     sources: payload.sources,
     seenCount: payload.seen_count,
