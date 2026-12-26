@@ -12,10 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0" /></a>
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-2025--11--25-black" alt="MCP" /></a>
   <a href="https://github.com/ctxfile/ctxfile/stargazers"><img src="https://img.shields.io/github/stars/ctxfile/ctxfile?style=social" alt="GitHub stars" /></a>
-</p>
-
-<p align="center">
-  <a href="https://glama.ai/mcp/servers/ctxfile/ctxfile"><img src="https://glama.ai/mcp/servers/ctxfile/ctxfile/badge" alt="ctxfile MCP server on Glama" /></a>
+  <a href="https://glama.ai/mcp/servers/ctxfile/ctxfile"><img src="https://glama.ai/mcp/servers/ctxfile/ctxfile/badges/score.svg" alt="ctxfile MCP server on Glama" /></a>
 </p>
 
 <p align="center">
