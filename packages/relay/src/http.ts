@@ -33,6 +33,9 @@ import { VERSION } from "./version.js";
  */
 
 const MAX_BODY_BYTES = 512 * 1024;
+/** One record of a device. The longest session that ingest.ts takes has 371,000
+    characters: up to 6 bytes each as JSON, and a third more as base64. */
+const MAX_BLOB_BODY_BYTES = 4 * 1024 * 1024;
 /** MCP tool calls (JSON-RPC) can carry a full session digest, so they get a
     larger ceiling than the metadata routes — but still bounded, so a public
     relay cannot be memory-exhausted by one giant POST. */
@@ -103,25 +106,39 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function readBody(req: http.IncomingMessage): Promise<unknown> {
+/** A request that is wrong in itself: the sender gets this text as the answer. */
+class RequestRefused extends Error {
+  constructor(
+    readonly status: 400 | 413,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+function readBody(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<object> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        reject(new Error("body too large (512KB cap)"));
-        req.destroy();
+      if (size <= maxBytes) {
+        chunks.push(chunk);
         return;
       }
-      chunks.push(chunk);
+      // The rest is read and dropped. On a closed connection the sender would
+      // see a network error instead of the answer.
+      chunks = [];
+      reject(new RequestRefused(413, `this is too large for the relay (at most ${maxBytes < 1024 * 1024 ? `${maxBytes / 1024} KB` : `${maxBytes / 1024 / 1024} MB`})`));
     });
     req.on("end", () => {
       try {
-        resolve(chunks.length === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        const body: unknown = chunks.length === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (typeof body === "object" && body !== null) return resolve(body);
       } catch {
-        reject(new Error("invalid JSON body"));
+        // Refused below, like anything else that is no object.
       }
+      reject(new RequestRefused(400, "the request is not a JSON object"));
     });
     req.on("error", reject);
   });
@@ -450,7 +467,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
           json(res, 429, { error: "blob write rate limit reached; retry shortly" });
           return;
         }
-        const body = (await readBody(req)) as { version?: number; deleted?: boolean; data_b64?: string };
+        const body = (await readBody(req, MAX_BLOB_BODY_BYTES)) as { version?: number; deleted?: boolean; data_b64?: string };
         if (typeof body.version !== "number" || typeof body.data_b64 !== "string") {
           json(res, 400, { error: "blob put requires version (number) and data_b64" });
           return;
@@ -718,6 +735,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     handle(req, res).catch((error: unknown) => {
       if (error instanceof GrantRefused) {
         json(res, 400, { error: error.message });
+        return;
+      }
+      if (error instanceof RequestRefused) {
+        json(res, error.status, { error: error.message });
         return;
       }
       console.error(`ctxfile-relay: ${error instanceof Error ? error.message : String(error)}`);

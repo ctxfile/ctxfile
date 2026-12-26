@@ -50,7 +50,7 @@ fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Docker
 | `GET /v1/vaults/me` | bearer | Vault name, mode and salt; for a full device token (read + write) also the key wraps a new device needs to unlock |
 | `POST /v1/vaults/enroll-key` | bearer (read + write) | Standard mode only: the data key, immediately wrapped by the keyring; another key than the enrolled one gets `409`, unless the relay can no longer open that one |
 | `DELETE /v1/vaults/me` | bearer (read + write) and header `x-ctxfile-confirm-delete: <vault id>` | Deletes the vault and everything stored for it (blobs, key wraps, tokens, grants, approver keys, push targets), overwritten in place; `ctxfile vault delete` calls it. Operators: `ctxfile-relay vaults delete --vault <id> --confirm <id>` |
-| `GET /v1/blobs`, `GET/PUT /v1/blobs/:id` | bearer (read/write) | Ciphertext sync; LWW versions enforced server-side too; compare-and-set on `PUT` with `If-Match` / `If-None-Match: *` (`409` on mismatch); 512KB cap, per-token rate limits |
+| `GET /v1/blobs`, `GET/PUT /v1/blobs/:id` | bearer (read/write) | Ciphertext sync; LWW versions enforced server-side too; compare-and-set on `PUT` with `If-Match` / `If-None-Match: *` (`409` on mismatch); 4 MB cap (other routes 512 KB), per-token rate limits |
 | `POST /v1/grants`, `GET /v1/grants`, `POST /v1/grants/:id/revoke` | bearer (read to list, read + write to issue or revoke) | Handoff grants (Standard vaults); `mcp_url` is `null` when the relay does not know its public address |
 | `POST /v1/federation/grants` | bearer (read + write) | Org-signed federation grant for an audience org |
 | `POST /v1/federation/redeem` | signatures, not bearer | Trusted-peer redemption; every denial is audited |
