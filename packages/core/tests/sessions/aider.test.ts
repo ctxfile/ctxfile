@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig, TokenBudget } from "../../src/index.js";
@@ -46,6 +46,10 @@ describe("parseAiderHistory", () => {
     const second = sessions[1]!;
     expect(second.turns.map((t) => t.role)).toEqual(["user", "assistant"]);
     expect(second.turns[1]?.text).toContain("pinning the clock");
+  });
+
+  it("reads a file with Windows line endings the same way", () => {
+    expect(parseAiderHistory(HISTORY.replaceAll("\n", "\r\n"))).toEqual(parseAiderHistory(HISTORY));
   });
 
   it("returns nothing for content before any session header", () => {
@@ -109,6 +113,19 @@ describe("aider session connector", () => {
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+
+  it("follows no link inside the project either, because it may lead to a file that is never read", async () => {
+    writeFileSync(path.join(projectRoot, ".env.local"), HISTORY);
+    symlinkSync(path.join(projectRoot, ".env.local"), path.join(projectRoot, ".aider.chat.history.md"));
+    expect(createAiderConnector().isEnabled(loadConfig({ root: projectRoot, env: {} }))).toBe(false);
+    expect((await snapshot()).sessions).toEqual([]);
+  });
+
+  it("takes a folder of that name for no history", async () => {
+    mkdirSync(path.join(projectRoot, ".aider.chat.history.md"));
+    expect(createAiderConnector().isEnabled(loadConfig({ root: projectRoot, env: {} }))).toBe(false);
+    expect((await snapshot()).sessions).toEqual([]);
   });
 
   it("returns no sessions for an empty or headerless file", async () => {
