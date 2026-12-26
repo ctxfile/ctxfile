@@ -62,6 +62,8 @@ interface Content {
   label: string;
   value?: string;
   text: string;
+  /** Only for the user to fill in, so it is never said aloud. */
+  secret: boolean;
 }
 /** Counters of new messages and the mark for unsaved changes come and go. Any other new title is another page, chat or document. */
 const steady = (title: string) => title.replace(/^\s*(?:(?:[•●*]|\(\d{1,4}\+?\))\s*)+/, "").replace(/\s+[—–-]\s+edited$/i, "").trim();
@@ -70,9 +72,10 @@ const inside = ({ app, title }: Window) => " in " + app + (title.trim() && title
 const named = ({ label }: Element) => (label ? quote(label) : "a button without a name");
 /** Everything a press may send, for the question. */
 function along(contents: Content[]): string {
-  const said = contents
-    .filter(({ value, text }) => value?.trim() || text)
-    .map(({ label, value, text }) => (value?.trim() ? "with " + whole(value) : "after typing " + whole(text)) + (label ? " in " + quote(label) : ""));
+  const all = contents
+    .filter(({ value, text, secret }) => !secret && (value?.trim() || text))
+    .map(({ label, value, text }) => (value?.trim() ? "with " + whole(value) : "after typing " + whole(text)) + within(label));
+  const said = [...new Set(all)];
   const rest = said.length - FIELDS;
   return (said.length ? ", " : "") + said.slice(0, FIELDS).join(" and ") + (rest > 0 ? " and " + rest + " more fields" : "");
 }
@@ -236,15 +239,32 @@ export class Desk {
     if (!element || window.bundle !== before.bundle || steady(window.title) !== steady(before.title)) throw new Refused("The window changed in the meantime. Look at it again.");
     return { window, view, element };
   }
-  /** What the fields that were typed in hold by now, and the one this is about. */
-  private contents({ window, view, element }: Spot): Content[] {
-    const fields: Pick<Field, "element" | "text">[] = this.fields.get(window.id) ?? [];
-    const own = isField(element) && !fields.some((field) => known(field.element) === known(element));
-    return [...fields, ...(own ? [{ element, text: "" }] : [])].map((field) => ({
-      label: field.element.label,
-      value: view.elements.find((item) => known(item) === known(field.element))?.value,
-      text: field.text,
-    }));
+  /**
+   * Everything that goes along: what the fields that were typed in hold by now, the one this is about, and
+   * what was filled in before, such as who a message is for. What is being looked for stays where it is.
+   */
+  private contents({ window, view: { elements }, element }: Spot): Content[] {
+    const typed = this.fields.get(window.id) ?? [];
+    const others = elements.filter((item) => isField(item) && !typed.some((field) => known(field.element) === known(item)));
+    const own = others.filter((item) => known(item) === known(element));
+    const before = others.filter((item) => !own.includes(item) && !isLookup(item, elements) && !isAddressBar(item, elements) && heldBy(item, elements)?.trim());
+    const value = (field: Element) => {
+      const now = elements.find((item) => known(item) === known(field));
+      return now && heldBy(now, elements);
+    };
+    return [
+      ...typed.map((field) => ({ element: field.element, value: value(field.element), text: field.text })),
+      ...[...own, ...before].map((item) => ({ element: item, value: value(item), text: "" })),
+    ].map(({ element: item, ...held }) => ({ label: item.label, ...held, secret: isSecretField(item) }));
+  }
+  /** Whether something the user could see set on the form, such as the account it is sent from, is set to something else now. */
+  private setAnew(before: Spot, { view: { elements } }: Spot): boolean {
+    return before.view.elements.filter(isChoice).some((old) => {
+      const same = elements.find((item) => known(item) === known(old));
+      // Menus often show what was chosen as their name.
+      const now = same ?? (isMenu(old) ? elements.find(({ index, role }) => index === old.index && role === old.role) : undefined);
+      return now && (now.label !== old.label || now.value !== old.value);
+    });
   }
   /** Asks, then makes sure that all the user heard about still is as it was. An answer can take minutes. */
   private async confirm(what: string, spot: Spot): Promise<Spot> {
@@ -253,7 +273,7 @@ export class Desk {
     const heard = about(spot);
     await this.ask(what);
     const now = await this.again(spot);
-    if (about(now) !== heard) throw new Refused("The window changed in the meantime. Look at it again.");
+    if (about(now) !== heard || this.setAnew(spot, now)) throw new Refused("The window changed in the meantime. Look at it again.");
     return now;
   }
 
