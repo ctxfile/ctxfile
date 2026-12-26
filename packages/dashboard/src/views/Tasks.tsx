@@ -676,6 +676,11 @@ export function EffectSheet({ task, busy, onClose, onDecide }: EffectSheetProps)
           </figcaption>
           <pre className="task-effect-details">{effect.details}</pre>
         </figure>
+        {effect.approved_before !== null && (
+          <p className="sheet-body">
+            You approved exactly this once before, on {formatDateTime(effect.approved_before)}. It may already have been done.
+          </p>
+        )}
         <p className="sheet-body">Approving allows exactly this, once. Anything different asks you again.</p>
         <label className="task-reason">
           <span>Reason if you deny (optional; the agent sees it)</span>

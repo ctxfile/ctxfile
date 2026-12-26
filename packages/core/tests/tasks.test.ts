@@ -26,8 +26,10 @@ import {
   type HumanContext,
   type TaskActor,
   type TaskRecord,
+  type TaskTransition,
   type UpdateTaskInput,
 } from "../src/tasks.js";
+import { taskView } from "../src/ui/task-view.js";
 
 const GROK: TaskActor = { kind: "agent", harness: "grok", door: "post_task", client: "connectors-manager", token: null };
 const USER: TaskActor = { kind: "human", harness: null, door: "cli", client: null, token: null };
@@ -200,6 +202,37 @@ describe("task state machine", () => {
     expect(again.ok && again.note).toMatch(/already approved exactly this effect/);
     const done = applyAgentAction(yes.task, act("complete", { result: { summary: "Sent 12 emails", artifacts: [] } }), agent("chatgpt"));
     expect(done.ok && done.task.state).toBe("completed");
+  });
+
+  it("asks again about an effect after a new claim, because it may already have been done", () => {
+    const effect = { capability: "send:message" as const, summary: "Email 12 leads", details: "To: a@x.com" };
+    const step = (result: TaskTransition): TaskRecord => {
+      if (!result.ok) throw new Error(result.error);
+      return result.task;
+    };
+    const ask = (task: TaskRecord, now: number) => applyAgentAction(task, act("request_approval", { effect }), agent("chatgpt", { now }));
+    const claim = (task: TaskRecord, now: number) => step(applyAgentAction(task, act("claim"), agent("chatgpt", { now })));
+    const decide = (task: TaskRecord, kind: "approve_effect" | "deny_effect", now: number) => step(applyHumanAction(task, { kind }, { ...human, now }));
+
+    // The clock of the computer where the user says yes may be behind, or ahead.
+    for (const yesAt of [T0 - 60_000, T0 + 2_000, T0 + 24 * 60 * 60_000]) {
+      const first = decide(step(ask(claim(proposal(), T0), T0 + 1_000)), "approve_effect", yesAt);
+      expect(ask(first, T0 + 3_000)).toMatchObject({ ok: true, task: first, note: expect.stringMatching(/already approved exactly this effect/) });
+      expect(renderTaskForAgent(first, T0 + 3_000)).not.toContain("may already have been done");
+
+      const again = claim(step(applyAgentAction(first, act("release"), agent("chatgpt", { now: T0 + 4_000 }))), T0 + 5_000);
+      expect(renderTaskForAgent(again, T0 + 5_000)).toContain("may already have been done");
+      const waiting = ask(again, T0 + 6_000);
+      expect(waiting).toMatchObject({ ok: true, task: { state: "awaiting_approval" }, note: expect.stringContaining("may already have been done") });
+      const approvedAt = new Date(first.effect_decisions[0]?.at ?? 0).toISOString();
+      expect(taskView(step(waiting), T0 + 6_000, false).pending_effect?.approved_before).toBe(approvedAt);
+
+      const second = decide(step(waiting), "approve_effect", T0 + 7_000);
+      expect(ask(second, T0 + 8_000)).toMatchObject({ ok: true, task: { state: "claimed" } });
+    }
+    const denied = decide(step(ask(claim(proposal(), T0), T0 + 1_000)), "deny_effect", T0 + 2_000);
+    const later = claim(step(applyAgentAction(denied, act("release"), agent("chatgpt", { now: T0 + 3_000 }))), T0 + 4_000);
+    expect(ask(later, T0 + 5_000)).toMatchObject({ task: { state: "claimed" }, note: expect.stringContaining("already denied") });
   });
 
   it("returns an expired lease to the inbox and cancels expired tasks", () => {

@@ -76,6 +76,7 @@ const EFFECT = task("t_bbbbbbbbbbbbbbbbbbbb", {
     details: DETAILS,
     requested_at: PAST,
     effect_hash: "e".repeat(64),
+    approved_before: null,
   },
 });
 
@@ -219,6 +220,18 @@ describe("Tasks view", () => {
       method: "POST",
       body: { decision: "approve", effect_hash: "e".repeat(64) },
     });
+  });
+
+  it.each([
+    { when: "says when you approved the very same effect before", approved_before: PAST, lines: 1 },
+    { when: "says nothing of an earlier approval when there was none", approved_before: null, lines: 0 },
+  ])("$when", async ({ approved_before, lines }) => {
+    const asked = task(EFFECT.task_id, { ...EFFECT, pending_effect: EFFECT.pending_effect && { ...EFFECT.pending_effect, approved_before } });
+    installFetch({ "GET /api/internal/tasks": () => jsonResponse(200, list({ tasks: [asked] })) });
+    renderTasks(vi.fn());
+    fireEvent.click(await screen.findByRole("button", { name: "Review effect: Push the fix" }));
+    const dialog = screen.getByRole("dialog", { name: "Approve this effect?" });
+    expect(within(dialog).queryAllByText(/approved exactly this once before.*may already have been done/)).toHaveLength(lines);
   });
 
   it("denies an effect with the person's reason", async () => {
