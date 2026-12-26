@@ -358,6 +358,6 @@ it("checks the link when the app comes back to the front", async () => {
 });
 
 it("pairs from the link the station shows", () => {
-  const pairing = parsePairing(channel.link.replace(/at=.*/, "at=" + encodeURIComponent("127.0.0.1:" + channel.port)));
+  const pairing = parsePairing((channel.link ?? "").replace(/at=.*/, "at=" + encodeURIComponent("127.0.0.1:" + channel.port)));
   expect(pairing).toEqual({ name: "Studio", key, at: ["127.0.0.1:" + channel.port] });
 });

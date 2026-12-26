@@ -16,6 +16,8 @@ import { follow } from "./workspace.js";
 const folder = join(homedir(), ".ctxfile");
 const keyFile = join(folder, "voice-channel.key");
 const services: DesktopServices = { request: (url, init) => fetch(url, init) };
+/** Said wherever the pairing code would be. */
+const unreachable = "Phones can’t find this computer yet. Connect it to Wi-Fi or Tailscale and the code appears.";
 const name = hostname().replace(/\.local$/, "").replaceAll("-", " ").slice(0, 60) || "My computer";
 
 const help = `ctxfile voice station
@@ -32,12 +34,12 @@ Runs the voice agent on this computer so a phone can control it.
   --model <name>       Voice model, instead of the provider's default
   --voice <name>       Voice, instead of the provider's default
   --port <number>      Port for phones (default ${DEFAULT_PORT})
-  --public <address>   Extra address for the pairing code: host:port or wss://host/channel
+  --public <address>   Extra address for the pairing code: host:port or wss://host/channel. Phones can then connect from any network
   --new-key            Replace the pairing key, which disconnects every paired phone
   --help               Show this message
 
 Set the voice key in CTXFILE_VOICE_KEY. It is never accepted as an option.
-Phones reach this computer on the same network, over Tailscale, or at the --public address.
+Phones reach this computer on the same private network or over Tailscale. With --public they reach it from everywhere.
 `;
 
 function build(finished?: (frame: LocalFrame) => void): Station {
@@ -65,6 +67,8 @@ async function local() {
   let work = Promise.resolve();
   const station = build((frame) => app.send(frame));
 
+  const pair = (link?: string) => app.send(link ? { type: "pairing", link } : { type: "pairing", problem: unreachable });
+
   // Opening and closing are queued so a quick off and on cannot leave two servers behind.
   const phones = (renew = false) => {
     work = work.then(async () => {
@@ -76,8 +80,8 @@ async function local() {
         // A new key has to take effect even while phones are off, or old phones would still work later.
         const key = channelKey(keyFile, renew);
         if (!wanted) return app.send({ type: "pairing" });
-        channel ??= await openChannel(station, { key, name, port });
-        app.send({ type: "pairing", link: channel.link });
+        channel ??= await openChannel(station, { key, keyFile, name, port, changed: pair });
+        pair(channel.link);
       } catch {
         app.send({ type: "pairing", problem: "Phones can’t connect because another app is using port " + port + "." });
       }
@@ -98,6 +102,14 @@ async function local() {
   process.on("SIGTERM", () => void leave(station, channel));
   await app.ended;
   await leave(station, channel);
+}
+
+function invitation(link?: string): string {
+  if (!link) return "\n" + unreachable + "\n\n";
+  const code = qrcode(0, "L");
+  code.addData(link);
+  code.make();
+  return `\n${code.createASCII(1, 2)}\n\nScan this in the ctxfile phone app, or paste the link:\n${link}\n\n`;
 }
 
 async function headless() {
@@ -135,15 +147,14 @@ async function headless() {
   station.harness.recover();
   const channel = await openChannel(station, {
     key: channelKey(keyFile, values["new-key"]),
+    keyFile,
     name,
     port,
     publicURL: values.public,
+    changed: (link) => process.stdout.write("\nThe pairing code changed.\n" + invitation(link)),
   });
-  const code = qrcode(0, "L");
-  code.addData(channel.link);
-  code.make();
   process.stdout.write(
-    `\n${code.createASCII(1, 2)}\n\nScan this in the ctxfile phone app, or paste the link:\n${channel.link}\n\n` +
+    invitation(channel.link) +
       `Voice: ${station.view().provider.label} · Project: ${station.harness.project ?? "none"} · File changes: ${values.edits ? "allowed" : "off"} · Computer control: ${values.control ? "allowed" : "off"} · Saved memory: ${values.memory ? "shared with agents" : "off"}\n` +
       `Anyone with this code can use your agents. Press Control-C to stop.\n`,
   );
