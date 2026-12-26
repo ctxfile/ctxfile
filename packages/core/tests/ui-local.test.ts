@@ -8,7 +8,7 @@ import type { Provider } from "../src/consult/providers.js";
 import { createSnapshotService } from "../src/engine/service.js";
 import { KeyUnavailableError } from "../src/memory/keychain.js";
 import { openEncryptedStores, type EncryptedStores } from "../src/memory/stores.js";
-import { sessionSources, settingsAllowed, settingsRequest } from "../src/permissions.js";
+import { changeSessionSources, sessionSources, setSessionSources, settingsAllowed, settingsRequest } from "../src/permissions.js";
 import { generateToken } from "../src/ui/security.js";
 import { createUiServer, listenOnAvailablePort } from "../src/ui/server.js";
 
@@ -73,6 +73,18 @@ describe("the dashboard's local features", () => {
     expect(await json(await post("permissions/sessions", { on: [] }))).toEqual({ on: [] });
     for (const body of [{}, { on: "codex" }, { on: ["codex", "/etc"] }]) expect((await post("permissions/sessions", body)).status).toBe(400);
     expect(sessionSources(root, home)).toEqual([]);
+  });
+
+  it("changes only the tools it is told to, and leaves what was changed elsewhere", async () => {
+    await start();
+    setSessionSources(root, ["codex", "aider"], home);
+    // The page still shows codex and aider; in the meantime aider was turned off and cursor on.
+    changeSessionSources(root, { on: ["cursor"], off: ["aider"] }, home);
+    expect(await json(await post("permissions/sessions", { on: ["gemini"], off: ["codex"] }))).toEqual({ on: ["cursor", "gemini"] });
+    expect(sessionSources(root, home)).toEqual(["cursor", "gemini"]);
+    expect(await json(await post("permissions/sessions", { on: [], off: [] }))).toEqual({ on: ["cursor", "gemini"] });
+    for (const body of [{ on: [], off: "codex" }, { on: [], off: ["/etc"] }, { off: ["cursor"] }]) expect((await post("permissions/sessions", body)).status).toBe(400);
+    expect(sessionSources(root, home)).toEqual(["cursor", "gemini"]);
   });
 
   it("shows the Notion pages a project names, also when the dashboard has no token", async () => {

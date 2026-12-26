@@ -161,7 +161,8 @@ export const api = {
   connectedClients: (): Promise<ConnectedClients> => request("/api/internal/clients"),
 
   /** Whose chats ctxfile may read about this project; an empty list turns it off. */
-  setSessionTools: (on: string[]): Promise<{ on: string[] }> => postJson("/api/internal/permissions/sessions", { on }),
+  /** Turns the named tools on or off and leaves the others alone. The answer is every tool that is on then. */
+  setSessionTools: (change: { on: string[]; off: string[] }): Promise<{ on: string[] }> => postJson("/api/internal/permissions/sessions", change),
 
   /** Allows what this project's settings name, exactly as the person saw it (hash). */
   allowSettings: (hash: string): Promise<{ allowed: boolean }> => postJson("/api/internal/permissions/settings", { hash }),

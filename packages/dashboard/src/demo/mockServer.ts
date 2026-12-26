@@ -895,8 +895,8 @@ async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     return json({ removed: playbooks.length < before });
   }
   if (path === "/api/internal/permissions/sessions" && method === "POST") {
-    const { on } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { on?: string[] };
-    toolsOn = TOOLS.filter((tool) => on?.includes(tool));
+    const { on = [], off = TOOLS } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { on?: string[]; off?: string[] };
+    toolsOn = TOOLS.filter((tool) => on.includes(tool) || (toolsOn.includes(tool) && !off.includes(tool)));
     return json({ on: toolsOn });
   }
   if (path === "/api/internal/permissions/settings" && method === "POST") return json({ allowed: true });

@@ -60,12 +60,12 @@ describe("api client", () => {
     const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, { on: ["codex"], allowed: true })));
     vi.stubGlobal("fetch", fetchMock);
 
-    await api.setSessionTools(["codex"]);
+    await api.setSessionTools({ on: ["codex"], off: ["aider"] });
     await api.allowSettings("abc");
 
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([path, init]) => [path, init.method, init.body])).toEqual([
-      ["/api/internal/permissions/sessions", "POST", JSON.stringify({ on: ["codex"] })],
+      ["/api/internal/permissions/sessions", "POST", JSON.stringify({ on: ["codex"], off: ["aider"] })],
       ["/api/internal/permissions/settings", "POST", JSON.stringify({ hash: "abc" })],
     ]);
   });
