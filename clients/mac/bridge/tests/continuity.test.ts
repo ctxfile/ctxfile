@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexHistory } from "../providers/session-history.js";
+import { codexHistory, updates } from "../providers/session-history.js";
 import { perform, type DesktopServices } from "../service.js";
 import { running } from "./support/running.js";
 
@@ -114,6 +114,88 @@ it.each([
   const waited = new Promise((done) => setTimeout(done, 12_000, "still waiting").unref());
   expect(await Promise.race([outcome, waited])).toBe("failed");
   expect(running(Number(readFileSync(pid, "utf8")))).toBe(false);
+});
+
+type Row = [id: string, type: "user" | "assistant", content: unknown, stop?: string | null];
+const says = (text: string) => [{ type: "text", text }];
+const calls = [{ type: "tool_use", id: "t", name: "Read", input: {} }];
+const returns = [{ type: "tool_result", tool_use_id: "t", content: "private" }];
+/** What is new in a Claude session with these rows after the seed. */
+async function news(rows: Row[], { cursor = "seed", age = 0, clean = (text: string) => text } = {}) {
+  const directory = join(home, ".claude/projects", home.replace(/[^A-Za-z0-9]/g, "-"));
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, sessionID + ".jsonl");
+  const all: Row[] = [["handoff", "user", "Where next?"], ["seed", "assistant", says("Seed"), "end_turn"], ...rows];
+  writeFileSync(path, all.map(([uuid, type, content, stop]) => JSON.stringify({ uuid, sessionId: sessionID, type, message: { role: type, content, stop_reason: stop } }) + "\n").join(""));
+  const written = Date.now() / 1000 - age;
+  utimesSync(path, written, written);
+  return updates({ client: { agent: "claude", binary: "", home }, cwd: home, sessionID, cursor }, clean);
+}
+const user = (text: string) => ({ role: "user", text });
+const assistant = (text: string) => ({ role: "assistant", text });
+
+it("waits for Claude's answer instead of taking what it says on the way for it", async () => {
+  const rows: Row[] = [
+    ["1", "user", "Is it fixed?"],
+    ["2", "assistant", says("Let me check"), null],
+    ["3", "assistant", calls, null],
+    ["4", "user", returns],
+    ["5", "assistant", says("Yes, it is."), "end_turn"],
+    ["6", "assistant", says("It was the cache."), "end_turn"],
+  ];
+  for (const count of [2, 3, 4]) expect(await news(rows.slice(0, count)), String(count)).toEqual({ cursor: "seed", messages: [] });
+  expect(await news(rows)).toEqual({ cursor: "6", messages: [user("Is it fixed?"), assistant("Yes, it is.\n\nIt was the cache.")] });
+  // Read in between, the rest follows.
+  expect(await news(rows.slice(0, 5))).toEqual({ cursor: "5", messages: [user("Is it fixed?"), assistant("Yes, it is.")] });
+  expect(await news(rows, { cursor: "5" })).toEqual({ cursor: "6", messages: [assistant("It was the cache.")] });
+  // An earlier version took the remark for the answer and went on from there.
+  expect(await news(rows.slice(0, 4), { cursor: "2" })).toEqual({ cursor: "2", messages: [] });
+  expect(await news(rows, { cursor: "2" })).toEqual({ cursor: "6", messages: [assistant("Yes, it is.\n\nIt was the cache.")] });
+});
+
+it("takes the last thing Claude said for its answer once the session has been quiet, or without being told how it ended", async () => {
+  const rows = (stop?: null): Row[] => [["1", "user", "Is it fixed?"], ["2", "assistant", says("Yes"), stop]];
+  const answer = { cursor: "2", messages: [user("Is it fixed?"), assistant("Yes")] };
+  expect(await news(rows(null))).toEqual({ cursor: "seed", messages: [] });
+  expect(await news(rows(null), { age: 90 })).toEqual(answer);
+  expect(await news(rows())).toEqual(answer);
+});
+
+it("keeps a question that was cut off together with the next one", async () => {
+  expect(
+    await news([
+      ["1", "user", "Look at the cart"],
+      ["2", "assistant", says("Let me check"), null],
+      ["3", "assistant", calls, "tool_use"],
+      ["4", "user", "Rather the shop"],
+      ["5", "assistant", says("The shop is fine"), "end_turn"],
+    ]),
+  ).toEqual({ cursor: "5", messages: [user("Look at the cart"), user("Rather the shop"), assistant("The shop is fine")] });
+});
+
+it("shortens what is too long to share, says so, and goes on with what follows", async () => {
+  const note = "\n\n(Shortened here. All of it is in the original chat.)";
+  const rows = (text: string): Row[] => [
+    ["1", "user", text],
+    ["2", "assistant", says("Read it"), "end_turn"],
+    ["3", "user", "And now?"],
+    ["4", "assistant", says("Done"), "end_turn"],
+  ];
+  expect((await news(rows("a".repeat(100_000)))).messages[0]?.text).toBe("a".repeat(100_000));
+  // Never cut in the middle of a sign, and counted after secrets have been replaced.
+  const long = await news(rows("a" + "😀".repeat(60_000)));
+  expect(long.cursor).toBe("4");
+  expect(long.messages).toHaveLength(4);
+  const [first] = long.messages;
+  expect(first?.text.endsWith("😀" + note)).toBe(true);
+  expect(first?.text.length).toBeGreaterThan(99_900);
+  expect(first?.text.length).toBeLessThanOrEqual(100_000);
+  expect((await news(rows("short"), { clean: (text) => text.replace("short", "b".repeat(100_001)) })).messages[0]?.text.length).toBeLessThanOrEqual(100_000);
+  // Many long ones in a single turn take turns of their own to send, but are all there.
+  const many = await news([...Array.from({ length: 8 }, (_, index): Row => ["q" + index, "user", index + "€".repeat(90_000)]), ["a", "assistant", says("All read"), "end_turn"]]);
+  expect(many.cursor).toBe("a");
+  expect(many.messages.map(({ text }) => text[0]).join("")).toBe("01234567A");
+  expect(many.messages.reduce((total, { text }) => total + Buffer.byteLength(text), 0)).toBeLessThanOrEqual(500_000);
 });
 
 it("rejects an unrelated ID, unsafe directory, unsupported provider and a missing login", async () => {
