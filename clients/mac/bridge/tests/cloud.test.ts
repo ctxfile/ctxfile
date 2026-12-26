@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createVault, decryptBlob, IngestStore, ingestInputSchema, joinVault, loadVaultConfig, unlockVault, type SyncBlobMeta } from "ctxfile";
+import { createVault, decryptBlob, HttpRelayStore, IngestStore, ingestInputSchema, joinVault, loadVaultConfig, SyncClient, unlockVault, type SyncBlobMeta } from "ctxfile";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { cloud } from "../cloud.js";
 import { sharedRoot } from "../unified.js";
@@ -66,11 +66,14 @@ const seen = (mac: string) =>
     threads: Object.fromEntries(store.listThreads(path).map((thread) => [thread.title, thread.private])),
     sessions: store.list(path).map(({ sessionId }) => sessionId).sort(),
   }));
-/** What someone with the key could read on the relay. */
-async function kept() {
+async function unlocked() {
   const config = loadVaultConfig(join(home, "studio/vault.json"));
   if (!config) throw new Error("No vault");
-  const key = await unlockVault(config, passphrase);
+  return unlockVault(config, passphrase);
+}
+/** What someone with the key could read on the relay. */
+async function kept() {
+  const key = await unlocked();
   const texts = await Promise.all([...blobs].map(async ([id, { data_b64 }]) => new TextDecoder().decode(await decryptBlob(key, new Uint8Array(Buffer.from(data_b64, "base64")), id))));
   return texts.join("\n");
 }
@@ -114,4 +117,46 @@ it("shares a thread again once it is no longer private, all at once", async () =
   await sync("studio");
   await sync("laptop");
   expect(seen("laptop")).toEqual({ threads: { Plan: false }, sessions: ["first", "second"] });
+});
+
+it("doesn't forget that a thread is private when another Mac goes on in it", async () => {
+  save("studio", "Plan", "first", 1_000);
+  await sync("studio");
+  await sync("laptop");
+  mark("studio", "Plan", true);
+  save("studio", "Plan", "second", Date.now() + 1_000);
+  // The laptop doesn't know yet, and has the newer thread.
+  save("laptop", "Plan", "third", Date.now() + 60_000);
+  await sync("studio");
+  await sync("laptop");
+  await sync("studio");
+  await sync("laptop");
+  expect(seen("studio")).toEqual({ threads: { Plan: true }, sessions: ["first", "second"] });
+  expect(seen("laptop")).toEqual({ threads: { Plan: true }, sessions: ["first", "third"] });
+  expect(await kept()).not.toMatch(/second|third/);
+});
+
+it("keeps out of the vault what this Mac calls private, whatever the vault says", async () => {
+  save("laptop", "Plan", "first", Date.now() + 60_000);
+  await sync("laptop");
+  save("studio", "Plan", "mine", 1_000);
+  mark("studio", "Plan", true);
+  await sync("studio");
+  expect(seen("studio").threads).toEqual({ Plan: true });
+  expect(await kept()).not.toContain("mine");
+  await sync("laptop");
+  expect(seen("laptop").threads).toEqual({ Plan: true });
+});
+
+it("leaves out what is in a private thread it has never heard of", async () => {
+  save("studio", "Surprise party", "gift", 1_000);
+  mark("studio", "Surprise party", true);
+  const key = await unlocked();
+  // The command line shares everything between the user's own computers.
+  const { cache, root } = place("studio");
+  const store = new IngestStore(join(cache, "ingest.db"));
+  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), key).push().finally(() => store.close());
+  expect(await kept()).toContain("gift");
+  await sync("laptop");
+  expect(seen("laptop")).toEqual({ threads: {}, sessions: [] });
 });

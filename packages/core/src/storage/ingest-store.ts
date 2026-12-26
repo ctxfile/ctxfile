@@ -301,6 +301,10 @@ export class IngestStore {
     if (!threadColumns.has("deleted")) this.db.exec("ALTER TABLE threads ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0");
     if (!threadColumns.has("org_id")) this.db.exec("ALTER TABLE threads ADD COLUMN org_id TEXT");
     if (!threadColumns.has("private")) this.db.exec("ALTER TABLE threads ADD COLUMN private INTEGER NOT NULL DEFAULT 0");
+    if (!threadColumns.has("private_at")) {
+      this.db.exec("ALTER TABLE threads ADD COLUMN private_at INTEGER NOT NULL DEFAULT 0");
+      this.db.exec("UPDATE threads SET private_at = last_active WHERE private = 1");
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS thread_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -700,8 +704,10 @@ export class IngestStore {
     // clock is already ahead of this device (skew after syncing from another).
     return (
       this.db
-        .prepare("UPDATE threads SET private = ?, last_active = MAX(last_active + 1, ?) WHERE root = ? AND id = ? AND deleted = 0")
-        .run(isPrivate ? 1 : 0, now, root, threadId).changes > 0
+        .prepare(
+          "UPDATE threads SET private = ?, private_at = MAX(private_at + 1, ?), last_active = MAX(last_active + 1, ?) WHERE root = ? AND id = ? AND deleted = 0"
+        )
+        .run(isPrivate ? 1 : 0, now, now, root, threadId).changes > 0
     );
   }
 
@@ -776,6 +782,7 @@ export class IngestStore {
       last_active: number;
       deleted: number;
       private: number;
+      private_at: number;
     }[];
     for (const row of threadRows) {
       const payload: ThreadSyncPayload = {
@@ -787,11 +794,13 @@ export class IngestStore {
         last_active: row.last_active,
         deleted: row.deleted === 1,
         private: row.private === 1,
+        private_at: markedAt(row),
       };
       entries.push({
         naturalId: `thread:${row.title.toLowerCase()}`,
         version: row.last_active,
         deleted: row.deleted === 1,
+        merges: true,
         payload: textEncoder.encode(JSON.stringify(payload)),
       });
     }
@@ -869,22 +878,34 @@ export class IngestStore {
     for (const entry of entries) insert.run(entry.blobId, entry.version, entry.kind);
   }
 
+  /** The thread goes by its latest activity, the private mark by when it was
+      last set. Otherwise a device that went on in the thread without knowing
+      about the mark would make it public again everywhere. */
   private applyThreadPayload(root: string, payload: ThreadSyncPayload): number {
     const existing = this.db
-      .prepare("SELECT id, last_active FROM threads WHERE root = ? AND lower(title) = lower(?)")
-      .get(root, payload.title) as { id: number; last_active: number } | undefined;
+      .prepare("SELECT id, last_active, private, private_at FROM threads WHERE root = ? AND lower(title) = lower(?)")
+      .get(root, payload.title) as { id: number; last_active: number; private: number; private_at: number } | undefined;
     const isPrivate = payload.private ? 1 : 0;
+    const at = markedAt(payload);
     if (!existing) {
       this.db
-        .prepare("INSERT INTO threads (root, title, status, tags, created_at, last_active, deleted, private) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(root, payload.title, payload.status, JSON.stringify(payload.tags), payload.created_at, payload.last_active, payload.deleted ? 1 : 0, isPrivate);
+        .prepare("INSERT INTO threads (root, title, status, tags, created_at, last_active, deleted, private, private_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(root, payload.title, payload.status, JSON.stringify(payload.tags), payload.created_at, payload.last_active, payload.deleted ? 1 : 0, isPrivate, at);
       return 1;
     }
-    if (payload.last_active <= existing.last_active) return 0;
-    this.db
-      .prepare("UPDATE threads SET status = ?, tags = ?, last_active = ?, deleted = ?, private = ? WHERE id = ?")
-      .run(payload.status, JSON.stringify(payload.tags), payload.last_active, payload.deleted ? 1 : 0, isPrivate, existing.id);
-    return 1;
+    const own = markedAt(existing);
+    // Set at the very same time, private wins.
+    const adopts = at > own || (at === own && isPrivate > existing.private);
+    const newer = payload.last_active > existing.last_active;
+    if (adopts) this.db.prepare("UPDATE threads SET private = ?, private_at = ? WHERE id = ?").run(isPrivate, at, existing.id);
+    if (newer) {
+      // One tick past a record with an outdated mark, so this one replaces it on the relay.
+      const lastActive = payload.last_active + (!adopts && isPrivate !== existing.private ? 1 : 0);
+      this.db
+        .prepare("UPDATE threads SET status = ?, tags = ?, last_active = ?, deleted = ? WHERE id = ?")
+        .run(payload.status, JSON.stringify(payload.tags), lastActive, payload.deleted ? 1 : 0, existing.id);
+    }
+    return adopts || newer ? 1 : 0;
   }
 
   private applySessionPayload(root: string, payload: SessionSyncPayload): number {
@@ -992,6 +1013,14 @@ export class IngestStore {
   close(): void {
     this.db.close();
   }
+}
+
+/** When a thread became private or public. Builds that don't keep the time
+    say only that it is private, which then counts as of its last activity. */
+function markedAt(thread: { private?: boolean | number; private_at?: number; last_active: number }): number {
+  const at = thread.private_at;
+  if (typeof at === "number" && Number.isFinite(at) && at > 0) return at;
+  return thread.private ? thread.last_active : 0;
 }
 
 function parseHistory(json: string): { summary: string; updatedAt: string }[] {

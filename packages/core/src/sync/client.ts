@@ -60,6 +60,9 @@ export interface SyncEntry {
   /** Set for compare-and-set records: the relay version this record was last
       in agreement with (null: never pushed). Undefined means plain LWW. */
   baseVersion?: number | null;
+  /** The source merges this record field by field, so it has to see a version
+      that differs from its own even when that one is older. */
+  merges?: boolean;
 }
 
 /** How a local source classifies a decrypted payload it was handed. */
@@ -182,7 +185,7 @@ export class SyncClient {
         // relay moved on if it holds anything newer than that, whatever the
         // local clock says.
         const agreed = mine.baseVersion !== undefined ? mine.baseVersion : mine.version;
-        if (agreed !== null && agreed >= meta.version) continue;
+        if (agreed !== null && (mine.merges ? agreed === meta.version : agreed >= meta.version)) continue;
       }
       const skippedAt = skipped.get(meta.id);
       if (skippedAt !== undefined && skippedAt >= meta.version) continue;

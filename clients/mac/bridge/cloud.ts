@@ -39,17 +39,17 @@ export interface CloudResult {
 // The desktop scope deliberately excludes full provider transcripts and what is in private threads.
 // The mark itself goes along, or the user's other computers would go on sharing a thread that became private.
 function publicEntries(entries: SyncEntry[], store: IngestStore, path: string) {
-  const parsed = entries.map((entry) => ({ entry, value: parseSyncPayload(entry.payload) }));
-  const marks = new Map<string, boolean>();
-  for (const { value } of parsed) if (value?.kind === "thread") marks.set(value.title.toLowerCase(), !!value.private);
   const known = new Set(store.listThreads(path).map(({ title }) => title.toLowerCase()));
+  const parsed = entries.map((entry) => ({ entry, value: parseSyncPayload(entry.payload) }));
+  // Private threads that aren't here, whose mark is all there is to go by.
+  const hidden = new Set(parsed.flatMap(({ value }) => (value?.kind === "thread" && value.private && !known.has(value.title.toLowerCase()) ? [value.title.toLowerCase()] : [])));
   return parsed.flatMap(({ entry, value }) => {
     if (!value) return [];
     if (value.kind === "memory") return [entry];
     if (value.kind === "session" && value.transcript) return [];
-    if (value.kind === "thread") return value.private && !known.has(value.title.toLowerCase()) ? [] : [entry];
+    if (value.kind === "thread") return hidden.has(value.title.toLowerCase()) ? [] : [entry];
     const thread = value.kind === "session" ? value.thread_title : z.object({ thread: z.string() }).safeParse(value).data?.thread;
-    if (typeof thread !== "string" || (marks.get(thread.toLowerCase()) ?? store.threadIsPrivate(path, thread))) return [];
+    if (typeof thread !== "string" || hidden.has(thread.toLowerCase()) || store.threadIsPrivate(path, thread)) return [];
     return [entry];
   });
 }
@@ -115,7 +115,12 @@ export async function cloud(request: CloudRequest, cache: string): Promise<Cloud
           }
           return entries;
         },
-        apply: (entries) => source.apply(publicEntries(entries, store, path)),
+        async apply(entries) {
+          const isThread = ({ payload }: SyncEntry) => parseSyncPayload(payload)?.kind === "thread";
+          // Threads first: whether one is private here decides about what is in it.
+          const threads = await source.apply(publicEntries(entries, store, path).filter(isThread));
+          return threads + (await source.apply(publicEntries(entries, store, path).filter((entry) => !isThread(entry))));
+        },
       },
       discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), marks),
       key,

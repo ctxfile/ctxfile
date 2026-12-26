@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ingestInputSchema, type IngestInput } from "../src/ingest.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
@@ -272,6 +273,78 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
     await clientB.pull();
     const remote = storeB.listThreads(rootB).find((t) => t.title === "HR review");
     expect(remote?.private).toBe(true);
+  });
+
+  describe("the private mark, apart from what else happens in the thread", () => {
+    const thread = (store: IngestStore, root: string, title: string) => store.listThreads(root).find((t) => t.title === title);
+    const mark = (store: IngestStore, root: string, title: string, isPrivate: boolean, now: number) =>
+      expect(store.setThreadPrivate(root, thread(store, root, title)?.id as number, isPrivate, now)).toBe(true);
+    async function shared(title: string) {
+      storeA.ingest(rootA, input(`${title}-1`, "Started.", "claude", title), 30_000, "save_session");
+      await clientA.sync();
+      await clientB.sync();
+    }
+
+    it("outlives newer activity on a device that doesn't know about it yet", async () => {
+      await shared("Offer");
+      mark(storeA, rootA, "Offer", true, 31_000);
+      storeB.ingest(rootB, input("Offer-2", "Went on.", "claude", "Offer"), 32_000, "save_session");
+      await clientA.sync();
+      await clientB.sync();
+      expect(thread(storeB, rootB, "Offer")).toMatchObject({ private: true, lastActiveAt: new Date(32_000).toISOString() });
+      await clientA.sync();
+      expect(thread(storeA, rootA, "Offer")).toMatchObject({ private: true, sessionCount: 2 });
+      expect(await clientB.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+      expect(await clientA.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
+    });
+
+    it("comes back to the relay when an older build has overwritten it there", async () => {
+      await shared("Budget");
+      mark(storeA, rootA, "Budget", true, 31_000);
+      await clientA.sync();
+      const entry = storeA.exportSyncEntries(rootA).find(({ naturalId }) => naturalId === "thread:budget");
+      const payload = JSON.parse(new TextDecoder().decode(entry?.payload)) as Record<string, unknown>;
+      delete payload.private_at;
+      const stale = { ...payload, private: false, last_active: 33_000 };
+      expect(storeA.importSyncEntries(rootA, [{ naturalId: "", version: 33_000, deleted: false, payload: new TextEncoder().encode(JSON.stringify(stale)) }])).toBe(1);
+      expect(thread(storeA, rootA, "Budget")?.private).toBe(true);
+      // Newer than what the older build wrote, so it goes out again.
+      expect(storeA.exportSyncEntries(rootA).find(({ naturalId }) => naturalId === "thread:budget")?.version).toBeGreaterThan(33_000);
+    });
+
+    it("goes away again everywhere once the thread is no longer private", async () => {
+      await shared("Launch");
+      mark(storeA, rootA, "Launch", true, 31_000);
+      await clientA.sync();
+      await clientB.sync();
+      mark(storeB, rootB, "Launch", false, 32_000);
+      storeA.ingest(rootA, input("Launch-2", "Went on.", "claude", "Launch"), 33_000, "save_session");
+      await clientB.sync();
+      await clientA.sync();
+      await clientB.sync();
+      expect([thread(storeA, rootA, "Launch")?.private, thread(storeB, rootB, "Launch")?.private]).toEqual([false, false]);
+    });
+
+    it("keeps a mark made before marks had their own time", () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cb-mark-"));
+      const file = path.join(dir, "ingest.db");
+      const first = new IngestStore(file);
+      first.ingest("/p", input("old", "Before.", "claude", "Old"), 1_000, "save_session");
+      first.setThreadPrivate("/p", thread(first, "/p", "Old")?.id as number, true, 2_000);
+      first.close();
+      const db = new Database(file);
+      db.exec("ALTER TABLE threads DROP COLUMN private_at");
+      db.close();
+      const store = new IngestStore(file);
+      try {
+        const payload = { kind: "thread", title: "Old", status: "active", tags: [], created_at: 1_000, last_active: 9_000, deleted: false, private: false, private_at: 0 };
+        store.importSyncEntries("/p", [{ naturalId: "", version: 9_000, deleted: false, payload: new TextEncoder().encode(JSON.stringify(payload)) }]);
+        expect(thread(store, "/p", "Old")?.private).toBe(true);
+      } finally {
+        store.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });
 

@@ -50,6 +50,9 @@ export interface ThreadSyncPayload {
   /** Local auto-capture exclusion, synced so it holds across devices. Absent
       in pre-v1 payloads means public. */
   private?: boolean;
+  /** When the thread last became private or public, in ms. The latest wins,
+      whatever else happened in the thread. Absent from older builds. */
+  private_at?: number;
 }
 
 /** `ctxfile tasks freeze` for one thread, as its own record: the latest
