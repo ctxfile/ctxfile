@@ -125,6 +125,14 @@ describe("loadConfig", () => {
     expect(message).not.toMatch(/velvet|[{}]|"code"|\n/);
   });
 
+  it("says a setting it doesn't know on one short line, whatever its name does to a terminal", () => {
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ ["no\u001b[2J\n\u202e" + "x".repeat(5_000)]: 1 }));
+    const { message } = tryLoad() as Error;
+    expect(message).toContain("no[2J xxx");
+    expect(message).not.toMatch(/[\u0000-\u001f\u202e]/);
+    expect(message.length).toBeLessThan(400);
+  });
+
   it("names a few of many settings it can't use", () => {
     writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ include: Array.from({ length: 200 }, () => 7) }));
     expect((tryLoad() as Error).message.length).toBeLessThan(600);

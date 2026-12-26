@@ -8,6 +8,7 @@ import { futurePath, isWithin, realPath } from "./paths.js";
 import { agreedDataDir } from "./permissions.js";
 import { followInProject } from "./project-files.js";
 import { isDeniedPath } from "./redact.js";
+import { singleLine } from "./tasks.js";
 import { UserError } from "./user-error.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
@@ -286,7 +287,8 @@ const nameOf = (file: string) => (path.basename(file) === ".ctxfile.json" ? ".ct
 /** The first few settings that can't be used, by name. Of what they hold nothing is said. */
 function unusable({ issues }: z.ZodError): string {
   const named = issues.slice(0, 5).map(({ path: place, message }) => [place.join("."), message].filter(Boolean).join(": "));
-  return [...named, ...(issues.length > 5 ? [`${issues.length - 5} more`] : [])].join("; ");
+  // A cloned project chose the names of settings that ctxfile doesn't know.
+  return [...named.map((text) => singleLine(text).slice(0, 200)), ...(issues.length > 5 ? [`${issues.length - 5} more`] : [])].join("; ");
 }
 
 function readSettings(file: string): unknown {

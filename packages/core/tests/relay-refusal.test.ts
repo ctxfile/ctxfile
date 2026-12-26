@@ -42,7 +42,7 @@ describe.each(requests)("a relay that refuses %s", (_name, request) => {
 
   it("can't write to the terminal, or without end", async () => {
     const error: unknown = await request(answers(400, JSON.stringify({ error: "\u001b[2Jno\u202e" + "x".repeat(5_000) }))).catch((reason: unknown) => reason);
-    expect((error as Error).message).toMatch(/^the relay refused this \(400\): \[2Jno x+$/);
+    expect((error as Error).message).toMatch(/^the relay refused this \(400\): \[2Jnox+$/);
     expect((error as Error).message.length).toBeLessThan(400);
   });
 });

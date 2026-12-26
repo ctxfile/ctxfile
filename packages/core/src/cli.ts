@@ -36,7 +36,7 @@ import { appendVaultToConfig, detectVaultNear, paraDefaultExcludes, tildeRelativ
 import { ACCESS_USAGE, explainRetiredCommand, runAllow, runCleanup, runSessions } from "./cli-access.js";
 import { allowVault, serveAsks, settingsAllowed } from "./permissions.js";
 import { UserError } from "./user-error.js";
-import { MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
+import { formatThread, MEMORY_USAGE, runIngestImport, runMemory } from "./cli-memory.js";
 import { runTasks, TASKS_USAGE } from "./cli-tasks.js";
 import { runDemo, type DemoCall } from "./cli-demo.js";
 import { forgetConsent, pauseCapture, remainingPause, resumeCapture, setConsent } from "./switches.js";
@@ -671,13 +671,7 @@ function runThreads(argv: string[]): void {
       console.error("ctxfile: no threads for this project yet (save_session with a thread name starts one)");
       return;
     }
-    for (const t of threads) {
-      process.stdout.write(
-        `#${t.id}  "${t.title}"${t.private ? "  [private]" : ""}  ${t.sessionCount} session${t.sessionCount === 1 ? "" : "s"}  last active ${t.lastActiveAt}${
-          t.lastHarness ? `  via ${t.lastHarness}` : ""
-        }\n`
-      );
-    }
+    for (const thread of threads) process.stdout.write(formatThread(thread));
   } finally {
     store.close();
   }

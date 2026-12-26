@@ -80,8 +80,13 @@ const IS_PUBLIC = "NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = memories.thr
 
 const textEncoder = new TextEncoder();
 
-function redact(text: string): string {
-  return redactContent(text).text;
+/** Steers a terminal, turns the order of letters around, or spells out words nobody sees. People approve a
+    memory by reading it. The joiners that some languages and emoji are written with stay. */
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
+
+/** Hidden characters go first, since one inside a secret would keep it from being recognized. */
+function clean(text: string): string {
+  return redactContent(text.replace(HIDDEN, "")).text;
 }
 
 function parseSources(json: string): string[] {
@@ -178,8 +183,8 @@ export class MemoryStore {
     const isPrivate = saidIn !== null && this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND private = 1").get(saidIn) !== undefined;
     const apply = this.db.transaction(() => {
       for (const entry of input.entries) {
-        const text = redact(entry.text);
-        const project = entry.project ? redact(entry.project) : null;
+        const text = clean(entry.text);
+        const project = entry.project ? clean(entry.project) : null;
         const id = memoryId(input.scope, entry.category, text);
         const existing = select.get(target, id) as
           | Pick<MemoryRow, "id" | "verbatim" | "origin" | "date" | "sources" | "deleted" | "thread_id">
@@ -280,7 +285,7 @@ export class MemoryStore {
     const row = this.db.prepare("SELECT * FROM memories WHERE id = ? AND root IN (?, ?) AND deleted = 0").get(id, GLOBAL_MEMORY_ROOT, root) as MemoryRow | undefined;
     if (!row) return false;
     const { scope, category } = rowToRecord(row);
-    const next = redact(text);
+    const next = clean(text);
     if (memoryId(scope, category, next) !== row.memory_id) return false;
     this.db.prepare("UPDATE memories SET text = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(next, now, id);
     return true;
