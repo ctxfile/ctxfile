@@ -133,6 +133,16 @@ describe("the dashboard's local features", () => {
     for (const bad of ["%zz", "a%2Fb"]) expect((await api(`memory/${bad}`, { method: "DELETE" })).status).toBe(400);
   });
 
+  it("lists every entry of an agent that remembered a lot", async () => {
+    await start();
+    const memory = await stores.memory();
+    const oldest = memory.remember({ agentId: "claude", kind: "fact", content: "the very first", provenance: "test" });
+    for (let i = 1; i < 520; i += 1) memory.remember({ agentId: "claude", kind: "fact", content: `entry ${i}`, provenance: "test" });
+    const { entries } = (await json(await api("memory"))) as { entries: { id: string }[] };
+    expect(entries).toHaveLength(520);
+    expect(entries.map(({ id }) => id)).toContain(oldest.id);
+  });
+
   it("lists and removes playbooks", async () => {
     await start();
     const { id } = (await stores.playbooks()).add({ title: "Release", prompt: "Check, tag, publish.", provenance: "test" });

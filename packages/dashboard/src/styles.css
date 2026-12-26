@@ -3350,6 +3350,7 @@ mark {
   gap: 8px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
+  animation: fade-in var(--dur-fast) var(--ease);
 }
 
 .memory-row:last-child {
@@ -3358,6 +3359,13 @@ mark {
 
 .memory-row:hover {
   background: var(--surface-0);
+}
+
+.memory-more {
+  width: 100%;
+  min-height: 44px;
+  border-width: 1px 0 0;
+  border-radius: 0;
 }
 
 .memory-content p {
@@ -5476,6 +5484,7 @@ img.map__symbol {
   .sheet-panel,
   .palette,
   .toast,
+  .memory-row,
   .map,
   .map__results,
   .map__card,

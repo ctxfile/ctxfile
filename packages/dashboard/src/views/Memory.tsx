@@ -11,6 +11,9 @@ import { Sheet } from "../components/Sheet";
 import { useToast } from "../components/Toast";
 import { ImportedMemory } from "./ImportedMemory";
 
+/** Entries of one agent put on the page at a time. */
+const PORTION = 100;
+
 export interface MemoryProps {
   onServerGone: () => void;
 }
@@ -99,11 +102,7 @@ function AgentMemory({ onServerGone }: MemoryProps) {
   const heading = (
     <div>
       <h2 className="section-heading">Agent memory</h2>
-      <p className="view-sub">
-        {entries === null
-          ? "What your agents remember between sessions, encrypted at rest."
-          : `${entries.length.toLocaleString()} entr${entries.length === 1 ? "y" : "ies"} across ${grouped.length} agent${grouped.length === 1 ? "" : "s"}`}
-      </p>
+      <p className="view-sub">{entries === null ? "What your agents remember between sessions, encrypted at rest." : countLine(entries, grouped, query)}</p>
     </div>
   );
 
@@ -170,6 +169,15 @@ function AgentMemory({ onServerGone }: MemoryProps) {
   );
 }
 
+function countLine(entries: MemoryEntry[], groups: [string, MemoryEntry[]][], query: string): string {
+  const all = `${entries.length.toLocaleString()} entr${entries.length === 1 ? "y" : "ies"}`;
+  if (query.trim() !== "") {
+    const found = groups.reduce((sum, [, list]) => sum + list.length, 0);
+    return `${found.toLocaleString()} of ${all} match${found === 1 ? "es" : ""}`;
+  }
+  return `${all} across ${groups.length} agent${groups.length === 1 ? "" : "s"}`;
+}
+
 function Highlight({ text, query }: { text: string; query: string }) {
   const q = query.trim();
   if (q === "") return <>{text}</>;
@@ -184,72 +192,87 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
-function MemoryGroups({
-  groups,
-  collapsed,
-  onToggle,
-  onForget,
-  query,
-}: {
-  groups: [string, MemoryEntry[]][];
-  collapsed: Set<string>;
+interface GroupActions {
   onToggle: (agentId: string) => void;
   onForget: (entry: MemoryEntry) => void;
   query: string;
-}) {
+}
+
+function MemoryGroups({ groups, collapsed, ...actions }: GroupActions & { groups: [string, MemoryEntry[]][]; collapsed: Set<string> }) {
   return (
     <div className="memory-groups">
-      {groups.map(([agentId, list]) => {
-        const open = !collapsed.has(agentId);
-        return (
-          <section key={agentId} className="panel memory-group">
-            <button type="button" className="memory-group-head" onClick={() => onToggle(agentId)} aria-expanded={open}>
-              <span className="avatar" aria-hidden="true">
-                {initials(agentId)}
-              </span>
-              <span className="memory-group-title mono">{agentId}</span>
-              <span className="memory-group-count num">{list.length}</span>
-              <Icon name="chevron-down" size={14} className={`memory-group-chevron${open ? " is-open" : ""}`} />
-            </button>
-            {open && (
-              <ul className="memory-list">
-                {list.map((entry) => (
-                  <li key={entry.id} className="memory-row">
-                    <div className="memory-content">
-                      {looksLikeMarkdown(entry.content) ? (
-                        <Markdown source={entry.content} compact />
-                      ) : (
-                        <p>
-                          <Highlight text={entry.content} query={query} />
-                        </p>
-                      )}
-                    </div>
-                    <div className="memory-meta">
-                      <span title={formatDateTime(entry.createdAt)}>
-                        <Icon name="clock" size={11} />
-                        {formatRelative(entry.createdAt)}
-                      </span>
-                      <span className="memory-provenance" title="Where this memory came from">
-                        <Icon name="hash" size={11} />
-                        {entry.provenance}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-small btn-quiet memory-forget"
-                        onClick={() => onForget(entry)}
-                        aria-label={`Forget memory entry from ${agentId}`}
-                      >
-                        <Icon name="trash" size={12} />
-                        Forget
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-      })}
+      {groups.map(([agentId, list]) => (
+        <MemoryGroup key={agentId} agentId={agentId} list={list} open={!collapsed.has(agentId)} {...actions} />
+      ))}
     </div>
+  );
+}
+
+function MemoryGroup({ agentId, list, open, onToggle, onForget, query }: GroupActions & { agentId: string; list: MemoryEntry[]; open: boolean }) {
+  const [shown, setShown] = useState(PORTION);
+  const more = Math.min(PORTION, list.length - shown);
+  return (
+    <section className="panel memory-group">
+      <button type="button" className="memory-group-head" onClick={() => onToggle(agentId)} aria-expanded={open}>
+        <span className="avatar" aria-hidden="true">
+          {initials(agentId)}
+        </span>
+        <span className="memory-group-title mono">{agentId}</span>
+        <span className="memory-group-count num">{list.length}</span>
+        <Icon name="chevron-down" size={14} className={`memory-group-chevron${open ? " is-open" : ""}`} />
+      </button>
+      {open && (
+        <ul className="memory-list">
+          {list.slice(0, shown).map((entry) => (
+            <MemoryRow key={entry.id} entry={entry} query={query} onForget={onForget} />
+          ))}
+        </ul>
+      )}
+      {open && more > 0 && (
+        <button
+          type="button"
+          className="btn btn-ghost memory-more"
+          onClick={() => setShown((count) => count + PORTION)}
+          aria-label={`Show ${more} more from ${agentId}`}
+        >
+          Show {more} more
+        </button>
+      )}
+    </section>
+  );
+}
+
+function MemoryRow({ entry, query, onForget }: { entry: MemoryEntry } & Pick<GroupActions, "query" | "onForget">) {
+  return (
+    <li className="memory-row">
+      <div className="memory-content">
+        {looksLikeMarkdown(entry.content) ? (
+          <Markdown source={entry.content} compact />
+        ) : (
+          <p>
+            <Highlight text={entry.content} query={query} />
+          </p>
+        )}
+      </div>
+      <div className="memory-meta">
+        <span title={formatDateTime(entry.createdAt)}>
+          <Icon name="clock" size={11} />
+          {formatRelative(entry.createdAt)}
+        </span>
+        <span className="memory-provenance" title="Where this memory came from">
+          <Icon name="hash" size={11} />
+          {entry.provenance}
+        </span>
+        <button
+          type="button"
+          className="btn btn-small btn-quiet memory-forget"
+          onClick={() => onForget(entry)}
+          aria-label={`Forget memory entry from ${entry.agentId}`}
+        >
+          <Icon name="trash" size={12} />
+          Forget
+        </button>
+      </div>
+    </li>
   );
 }

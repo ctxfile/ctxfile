@@ -25,9 +25,6 @@ export interface LocalApiDeps {
   providers?: () => Provider[];
 }
 
-/** Listed at once; a page for one person, not an API with pages. */
-const LIST_LIMIT = 500;
-
 const sessionsBody = z.object({ on: z.array(z.enum(SESSION_SOURCES)) });
 const settingsBody = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/) });
 const consultBody = z.object({ question: z.string().trim().min(1) });
@@ -110,7 +107,8 @@ async function route(deps: LocalApiDeps, req: IncomingMessage, res: ServerRespon
 
   if (called === "GET memory") {
     const memory = await stores.savedMemory();
-    const entries = memory?.agentIds().flatMap((agentId) => memory.recall(agentId, "", LIST_LIMIT)) ?? [];
+    // All of them: an entry the user can't see is one they can't check or forget.
+    const entries = memory?.agentIds().flatMap((agentId) => memory.recall(agentId, "", Number.POSITIVE_INFINITY)) ?? [];
     entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     sendJson(res, 200, {
       entries: entries.map(({ id, agentId, content, createdAt, provenance }) => ({ id, agentId, content, createdAt, provenance })),
