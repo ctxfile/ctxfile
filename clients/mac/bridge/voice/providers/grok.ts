@@ -29,7 +29,7 @@ const event = z.discriminatedUnion("type", [
 ]);
 
 /** Keys only travel over TLS. A loopback address is allowed so tests can stand in for the service. */
-export function realtimeURL(base: string, model: string, resume?: string): URL {
+export function realtimeURL(base = "wss://api.x.ai/v1/realtime", model: string, resume?: string): URL {
   const url = new URL(base);
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   if (url.username || url.password || (url.protocol !== "wss:" && !(local && url.protocol === "ws:")))
@@ -55,7 +55,7 @@ export const grok: VoiceProvider = {
   about: "Your voice, the replies and the agents’ results are sent to xAI while voice is on.",
   keyPage: "https://console.x.ai/team/default/api-keys",
   open(options, events) {
-    const url = realtimeURL(options.endpoint ?? "wss://api.grok.com/v1/realtime", options.model, options.resume);
+    const url = realtimeURL(options.endpoint, options.model, options.resume);
     const socket = new WebSocket(url, {
       headers: { authorization: "Bearer " + options.key },
       handshakeTimeout: 15_000,

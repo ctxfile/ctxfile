@@ -16,7 +16,7 @@ describe("Mac workspace", () => {
     ["chatgpt", "https://api.openai.com/v1/chat/completions"],
     ["claude", "https://api.anthropic.com/v1/messages"],
     ["gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"],
-    ["grok", "https://api.grok.com/v1/responses"],
+    ["grok", "https://api.x.ai/v1/responses"],
     ["muse", "https://api.meta.ai/v1/chat/completions"],
   ])("routes %s only to its own API and redacts in both directions", async (agent, endpoint) => {
     const request = vi.fn(async () => Response.json({

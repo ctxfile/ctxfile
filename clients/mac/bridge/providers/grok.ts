@@ -61,7 +61,7 @@ export const grok: ProviderAdapter = {
     ],
   }),
   async api(input, request) {
-    const response = await request("https://api.grok.com/v1/responses", {
+    const response = await request("https://api.x.ai/v1/responses", {
       method: "POST",
       headers: { authorization: "Bearer " + input.key, "content-type": "application/json" },
       body: JSON.stringify({

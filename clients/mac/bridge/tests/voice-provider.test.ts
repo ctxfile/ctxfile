@@ -184,6 +184,9 @@ describe("Grok voice", () => {
     log.mockRestore();
   });
 
+  it("connects to the address xAI documents", () => {
+    expect(realtimeURL(undefined, "grok-voice-3.0").href).toBe("wss://api.x.ai/v1/realtime?model=grok-voice-3.0");
+  });
   it("only sends a key over TLS or to this computer", () => {
     expect(() => realtimeURL("ws://api.example.com/v1", "m")).toThrow();
     expect(() => realtimeURL("https://api.example.com/v1", "m")).toThrow();
