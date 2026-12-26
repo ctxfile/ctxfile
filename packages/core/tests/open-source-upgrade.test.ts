@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
@@ -71,8 +72,16 @@ syncBuiltinESMExports();
       NODE_OPTIONS: `--import ${pathToFileURL(guard).href}`,
     };
   });
-  afterEach(() => {
-    for (const child of children.splice(0)) child.kill();
+  afterEach(async () => {
+    // Windows keeps a program's files until it has really ended.
+    await Promise.all(
+      children.splice(0).map((child) => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const ended = once(child, "exit");
+        child.kill();
+        return ended;
+      })
+    );
     for (const dir of [home, root, network, ran]) rmSync(dir, { recursive: true, force: true });
   });
 

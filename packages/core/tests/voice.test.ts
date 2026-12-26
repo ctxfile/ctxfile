@@ -48,14 +48,15 @@ describe("transcribeAudio", () => {
       calls.push({ file, args });
       return { stdout: " transcribed text \n", stderr: "" };
     };
-    const config = configWith({ whisperPath: whisper, modelPath: "/models/ggml-large-v3.bin" });
+    const model = path.join(installed, "ggml-large-v3.bin");
+    const config = configWith({ whisperPath: whisper, modelPath: model });
     const text = await transcribeAudio(audioPath, config, ["fileConnector", "buildContext"], { execFileImpl });
 
     expect(text).toBe("transcribed text");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.file).toBe(whisper);
     const args = calls[0]!.args;
-    expect(args[args.indexOf("-m") + 1]).toBe("/models/ggml-large-v3.bin");
+    expect(args[args.indexOf("-m") + 1]).toBe(model);
     // -f is the canonicalized (realpath) audio path.
     expect(args[args.indexOf("-f") + 1]).toBe(realpathSync(audioPath));
     expect(args[args.indexOf("--prompt") + 1]).toContain("fileConnector");

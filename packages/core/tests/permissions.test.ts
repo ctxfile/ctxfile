@@ -17,12 +17,14 @@ import {
 } from "../src/permissions.js";
 import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { ContextObject } from "../src/engine/types.js";
-import { createRuntime } from "../src/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime.js";
 import { sendPingIfDue } from "../src/telemetry.js";
+import { closeRuntime } from "./support/runtime.js";
 
 describe("what a project may do beyond reading itself", () => {
   let home: string;
   let root: string;
+  const runtimes: Runtime[] = [];
   const file = () => path.join(home, ".ctxfile", "permissions.json");
   const project = (settings: object = {}): ResolvedConfig => {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
@@ -34,6 +36,7 @@ describe("what a project may do beyond reading itself", () => {
     root = mkdtempSync(path.join(os.tmpdir(), "cb-perm-"));
   });
   afterEach(() => {
+    runtimes.splice(0).forEach(closeRuntime);
     rmSync(home, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });
@@ -120,11 +123,11 @@ describe("what a project may do beyond reading itself", () => {
     });
 
     it("says in full what the project asks for", () => {
-      expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: "/tmp" } }))?.asks).toEqual([
+      expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: os.tmpdir() } }))?.asks).toEqual([
         "send this project's content, with the key in MY_KEY, to https://models.example/v1",
         `run the program ${path.join(root, "run-me")}`,
-        `use the speech model ${path.join(realpathSync(root), "m.bin")}`,
-        `read audio files in ${realpathSync("/tmp")}`,
+        `use the speech model ${path.join(realpathSync.native(root), "m.bin")}`,
+        `read audio files in ${realpathSync.native(os.tmpdir())}`,
       ]);
       expect(settingsRequest(project({ consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x/y" }] } }))?.asks).toEqual([
         "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
@@ -172,8 +175,9 @@ describe("what a project may do beyond reading itself", () => {
       mkdirSync(vault);
       writeFileSync(path.join(vault, "plan.md"), "# Plan\n\nShip it");
       const config = project({ vaults: [{ path: vault }] });
-      expect(settingsRequest(config)?.asks).toEqual([`read the notes in ${realpathSync(vault)}`]);
+      expect(settingsRequest(config)?.asks).toEqual([`read the notes in ${realpathSync.native(vault)}`]);
       const runtime = createRuntime(config, { homedir: home, summarizer: null });
+      runtimes.push(runtime);
       const before = await runtime.service.getContext();
       expect(before.notes ?? []).toEqual([]);
       expect(before.meta.connectors.find(({ name }) => name === "vault:Notes")).toMatchObject({ status: "error", error: expect.stringContaining("ctxfile allow") as unknown });
@@ -203,7 +207,7 @@ describe("what a project may do beyond reading itself", () => {
       const waiting = project({ cacheDir: "data" });
       expect(waiting.cacheDir).toBe(usual);
       expect(said.mock.calls.join()).toContain("ctxfile allow");
-      expect(settingsRequest(waiting)?.asks).toEqual([`keep ctxfile's data, with your approvals and memories, in ${path.join(realpathSync(root), "data")}`]);
+      expect(settingsRequest(waiting)?.asks).toEqual([`keep ctxfile's data, with your approvals and memories, in ${path.join(realpathSync.native(root), "data")}`]);
       allowSettings(waiting, settingsRequest(waiting)!.hash, home);
       expect(project({ cacheDir: "data" }).cacheDir).toBe(path.join(root, "data"));
       mkdirSync(path.join(root, "data")); // the yes outlives making the folder
@@ -236,7 +240,7 @@ describe("what a project may do beyond reading itself", () => {
       mkdirSync(path.join(root, "notes"));
       expect(settingsRequest(project({ vaults: [{ path: path.join(root, "notes") }] }))).toBeNull();
       symlinkSync(home, path.join(root, "linked"));
-      expect(settingsRequest(project({ vaults: [{ path: path.join(root, "linked") }] }))?.asks).toEqual([`read the notes in ${realpathSync(home)}`]);
+      expect(settingsRequest(project({ vaults: [{ path: path.join(root, "linked") }] }))?.asks).toEqual([`read the notes in ${realpathSync.native(home)}`]);
     });
 
     it("asks again when a project reads more of the same notes", () => {

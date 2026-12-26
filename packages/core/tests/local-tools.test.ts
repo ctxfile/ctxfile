@@ -11,8 +11,9 @@ import type { Provider } from "../src/consult/providers.js";
 import { KeyUnavailableError } from "../src/memory/keychain.js";
 import { openEncryptedStores } from "../src/memory/stores.js";
 import { allowSettings, settingsRequest, setSessionSources } from "../src/permissions.js";
-import { createRuntime } from "../src/runtime.js";
+import { createRuntime, type Runtime } from "../src/runtime.js";
 import { createServer, createServerForRuntime } from "../src/server.js";
+import { closeRuntime } from "./support/runtime.js";
 
 const LOCAL_TOOLS = [
   "consult",
@@ -30,6 +31,7 @@ describe("the tools for this computer only", () => {
   let home: string;
   let root: string;
   let clients: Client[];
+  const runtimes: Runtime[] = [];
   const getKey = vi.fn(() => Promise.resolve(Buffer.alloc(32, 9)));
 
   beforeEach(() => {
@@ -41,6 +43,7 @@ describe("the tools for this computer only", () => {
   });
   afterEach(async () => {
     await Promise.all(clients.map((client) => client.close()));
+    runtimes.splice(0).forEach(closeRuntime);
     rmSync(home, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });
@@ -64,6 +67,7 @@ describe("the tools for this computer only", () => {
       summarizer: null,
       ...(sessions === undefined ? {} : { sessions }),
     });
+    runtimes.push(runtime);
     const server = createServerForRuntime(config, runtime, {
       surface,
       local: { homedir: home, env, ...(providers ? { providers: () => providers } : {}) },

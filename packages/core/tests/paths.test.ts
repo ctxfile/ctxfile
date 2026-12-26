@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,7 +12,8 @@ describe("hasNamesake", () => {
     return dir;
   };
   beforeEach(() => {
-    base = mkdtempSync(path.join(os.tmpdir(), "cb-paths-"));
+    // On Windows the usual name may be a short one (RUNNER~1), which no folder lists.
+    base = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "cb-paths-"));
   });
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -16,7 +16,8 @@ describe("cursor session connector", () => {
   let cursorUserDir: string;
 
   beforeEach(() => {
-    projectRoot = mkdtempSync(path.join(os.tmpdir(), "cb-cur-root-"));
+    // On Windows the usual name may be a short one (RUNNER~1), which no folder lists.
+    projectRoot = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "cb-cur-root-"));
     cursorHomeDir = mkdtempSync(path.join(os.tmpdir(), "cb-cur-home-"));
     cursorUserDir = mkdtempSync(path.join(os.tmpdir(), "cb-cur-user-"));
   });
