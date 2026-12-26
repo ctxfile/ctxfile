@@ -38,7 +38,7 @@ describe("Sessions", () => {
     fireEvent.click(pick);
     await waitFor(() => expect(onAccessChanged).toHaveBeenCalledOnce());
     expect(api.setSessionTools).toHaveBeenCalledWith(["claude-code", "codex"]);
-    expect(api.context).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.context).toHaveBeenCalledTimes(2));
   });
 
   it("can't read the chats of no tool at all", async () => {

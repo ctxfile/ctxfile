@@ -289,6 +289,7 @@ describe("Tasks view", () => {
     });
     renderTasks(vi.fn());
     const toggle = await screen.findByRole("switch", { name: "Tasks for every agent" });
+    await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toHaveAttribute("aria-checked", "true");
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false"));

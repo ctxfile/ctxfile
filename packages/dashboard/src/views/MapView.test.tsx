@@ -67,7 +67,9 @@ let clock = 1000;
 const scene = () => screen.getByRole("application");
 const card = (name: RegExp) => screen.findByRole("group", { name });
 async function choose(title: string): Promise<void> {
-  fireEvent.click(await screen.findByRole("button", { name: "List" }));
+  const list = await screen.findByRole("button", { name: "List" });
+  await waitFor(() => expect(list).toBeEnabled()); // once the map is there
+  fireEvent.click(list);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title}`) }));
 }
 
