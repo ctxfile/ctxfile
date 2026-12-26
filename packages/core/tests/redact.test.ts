@@ -26,6 +26,7 @@ describe("isDeniedPath", () => {
     "android/release.keystore",
     "store/approval-key.json",
     "approval-key.json.bak",
+    ".ctxfile/vault.json",
   ])("denies %s", (p) => {
     expect(isDeniedPath(p)).toBe(true);
   });
@@ -67,6 +68,12 @@ describe("redactContent", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("redacts the token a device uses for the Sync vault", () => {
+    const token = `ctx_${Buffer.alloc(32, 251).toString("base64url")}`;
+    const result = redactContent(`{"token":"${token}"} ctx_size ctx_${"a".repeat(60)}`);
+    expect(result.text).toBe(`{"token":"[REDACTED:ctxfile-token]"} ctx_size ctx_${"a".repeat(60)}`);
   });
 
   it("redacts GitHub tokens", () => {

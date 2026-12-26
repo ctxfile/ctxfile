@@ -4,6 +4,7 @@ import ignore, { type Ignore } from "ignore";
 import type { ResolvedConfig, VaultSpec } from "../config.js";
 import { estimateTokens, truncateToTokens } from "../engine/tokens.js";
 import type { VaultNote } from "../engine/types.js";
+import { ownDataIn } from "../own-data.js";
 import { outsideVault, settingsAllowed } from "../permissions.js";
 import { isDeniedPath, redactContent } from "../redact.js";
 import { UserError } from "../user-error.js";
@@ -30,11 +31,12 @@ interface Candidate {
   boosted: boolean;
 }
 
-function collectCandidateFiles(vault: VaultSpec): { relPath: string; mtimeMs: number }[] {
+function collectCandidateFiles(vault: VaultSpec, isOwnData: (dirRel: string) => boolean): { relPath: string; mtimeMs: number }[] {
   const includeMatcher: Ignore | null = vault.include.length > 0 ? ignore().add(vault.include) : null;
   const excludeMatcher: Ignore | null = vault.exclude.length > 0 ? ignore().add(vault.exclude) : null;
   const results: { relPath: string; mtimeMs: number }[] = [];
   const walk = (dirRel: string): void => {
+    if (isOwnData(dirRel)) return;
     let entries;
     try {
       entries = readdirSync(path.join(vault.path, dirRel), { withFileTypes: true });
@@ -145,7 +147,7 @@ interface SelectedNote {
 }
 
 function selectNotes(vault: VaultSpec, input: SnapshotInput): { selected: SelectedNote[]; allRelPaths: string[] } {
-  const files = collectCandidateFiles(vault);
+  const files = collectCandidateFiles(vault, ownDataIn(input.config, vault.path));
   const hintTokens = hintTokenSet(input.hints);
   const candidates: Candidate[] = [];
   for (const file of files) {

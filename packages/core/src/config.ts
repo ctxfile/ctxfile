@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSection } from "./export.js";
+import { ownDataIn } from "./own-data.js";
 import { futurePath, isWithin, realPath } from "./paths.js";
 import { agreedDataDir } from "./permissions.js";
 
@@ -138,12 +139,12 @@ function expandHome(p: string, homedir: string): string {
 /** Reads a path in a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
 type PathReader = (p: string) => string;
 
-/** The exclude pattern for exactly this folder when it lies beneath `base`, links followed; none when it doesn't. */
+/** The exclude pattern for this folder when it lies beneath `base`, links followed; none when it doesn't. A "?" can't be escaped, so it also stands for any other character. */
 function carveOut(base: string, folder: string): string[] {
   const [from, to] = [realPath(base), futurePath(folder)];
   if (from === to || !isWithin(to, from)) return [];
   const inside = path.relative(from, to).split(path.sep).join("/");
-  return [`${inside.replace(/[\\*?[\]]|^[!#]/g, "\\$&")}/**`];
+  return [`${inside.replace(/[\\*[\]]|^[!#]/g, "\\$&")}/**`];
 }
 
 /** Warn-only guard (spec §1): pointing a vault at a known-sensitive root is
@@ -333,10 +334,8 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     askedCacheDir: futurePath(askedDir) === futurePath(ownDir) ? null : askedDir,
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
-    // Last, so nothing the project writes brings ctxfile's own data back in: it
-    // holds the user's approval key, and may lie here from before they were asked.
-    exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes, ...carveOut(root, askedDir)],
-    vaults: vaults.map((v) => ({ ...v, exclude: [...v.exclude, ...carveOut(v.path, askedDir)] })),
+    exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
+    vaults,
     notion: { token: notionToken, pageIds: notionToken ? askedPageIds : [], askedPageIds },
     ollama: {
       baseUrl: env.OLLAMA_BASE_URL?.trim() || fileConfig.ollama?.baseUrl || "http://localhost:11434",
@@ -377,6 +376,9 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       })),
     },
   };
+  for (const { place, called } of [{ place: root, called: "this project" }, ...vaults.map((v) => ({ place: v.path, called: `the vault "${v.name}"` }))]) {
+    if (ownDataIn(config, place)("")) console.error(`ctxfile: ${called} is the folder where ctxfile keeps its own data, so no files are read from it.`);
+  }
   if (config.askedCacheDir === null) return config;
   // Only this yes counts here, not the one for the other settings: those can
   // differ with the environment, and a project must not end up with two stores.

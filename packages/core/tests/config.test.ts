@@ -174,6 +174,9 @@ describe("vaults config", () => {
     const config = loadConfig({ root: dir, env: {} });
     expect(ignore().add(config.exclude).ignores("real [1]/notes/a.md")).toBe(true);
     expect(ignore().add(config.exclude).ignores("real 1/notes/a.md")).toBe(false);
+    mkdirSync(path.join(dir, "wh?t"));
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: "./wh?t" }] }));
+    expect(ignore().add(loadConfig({ root: dir, env: {} }).exclude).ignores("wh?t/a.md")).toBe(true);
   });
 
   it("keeps vaults outside the root out of the exclude list", () => {

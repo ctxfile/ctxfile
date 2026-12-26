@@ -3,6 +3,7 @@ import path from "node:path";
 import ignore, { type Ignore } from "ignore";
 import { estimateTokens, truncateToTokens } from "../engine/tokens.js";
 import type { KeyFile } from "../engine/types.js";
+import { ownDataIn } from "../own-data.js";
 import { isDeniedPath, redactContent } from "../redact.js";
 import type { Connector, SnapshotInput } from "./types.js";
 
@@ -64,9 +65,10 @@ function looksBinary(absPath: string, relPath: string): boolean {
   }
 }
 
-function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | null): Candidate[] {
+function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | null, isOwnData: (dirRel: string) => boolean): Candidate[] {
   const results: Candidate[] = [];
   const walk = (dirRel: string): void => {
+    if (isOwnData(dirRel)) return;
     const dirAbs = path.join(root, dirRel);
     let entries;
     try {
@@ -127,7 +129,7 @@ export const fileConnector: Connector = {
     const ig = loadIgnore(config.root, config.exclude);
     // include is an allowlist: when non-empty, only matching files are kept.
     const includeMatcher = config.include.length > 0 ? ignore().add(config.include) : null;
-    const candidates = collectCandidates(config.root, ig, includeMatcher);
+    const candidates = collectCandidates(config.root, ig, includeMatcher, ownDataIn(config, config.root));
 
     const byRecency = [...candidates].sort((a, b) => b.mtimeMs - a.mtimeMs);
     const recencyRank = new Map(byRecency.map((c, i) => [c.relPath, i]));

@@ -16,8 +16,8 @@ const DENIED_BASENAME_PATTERNS: RegExp[] = [
   /^\.netrc$/i,
   /credentials/i,
   /\.keystore$/i,
-  // Whoever has ctxfile's own signing key can approve tasks in the user's name.
-  /^approval-key\.json/i,
+  // ctxfile's own: the key that signs approvals in the user's name, and the token for the Sync vault.
+  /^(?:approval-key|vault)\.json/i,
 ];
 
 export function isDeniedPath(relPath: string): boolean {
@@ -39,6 +39,7 @@ const SECRET_PATTERNS: SecretPattern[] = [
   { kind: "aws-access-key", pattern: /\bAKIA[0-9A-Z]{16}\b/g },
   { kind: "aws-secret-key", pattern: /\baws_secret_access_key\s*[:=]\s*['"]?[A-Za-z0-9/+=]{40}['"]?/gi },
   { kind: "github-token", pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { kind: "ctxfile-token", pattern: /\bctx_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g },
   { kind: "api-key", pattern: /\bsk-[A-Za-z0-9_-]{16,}\b/g },
   { kind: "notion-token", pattern: /\b(?:ntn|secret)_[A-Za-z0-9]{20,}\b/g },
   { kind: "slack-token", pattern: /\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g },
