@@ -19,21 +19,23 @@ export const CLOSED_GIT_ENV = {
   GIT_TERMINAL_PROMPT: "0",
 } as const;
 
-const CLOSED = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "log.showSignature=false"];
+const CLOSED = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "log.showSignature=false", "diff.autoRefreshIndex=false"];
+/** Settings that name a program under a name of their own. */
+const NAMED = { filter: ["clean=", "smudge=", "process=", "required=false"], hook: ["enabled=false"] };
 
-/** Runs git without the programs that the project's settings name. Filters
-    have names of their own, so git is asked for them first. */
+/** Runs git without the programs that the project's settings name. Filters and
+    hooks have names of their own, so git is asked for its settings first. */
 export async function closedGit(run: RunGit): Promise<RunGit> {
-  const keys = await run(["config", "-z", "--name-only", "--get-regexp", "^filter\\."]).catch((error: unknown) => {
-    // How git says that there are none.
-    if (error instanceof Error && "code" in error && error.code === 1) return "";
-    throw error;
-  });
-  const names = new Set(keys.split("\0").flatMap((key) => /^filter\.(.*)\.[^.]+$/s.exec(key)?.[1] ?? []));
-  // Git takes everything after the first "=" for the value.
-  if ([...names].some((name) => name.includes("="))) throw new Error("This project's git settings name a filter that can't be switched off.");
-  const filters = [...names].flatMap((name) => ["clean=", "smudge=", "process=", "required=false"].map((setting) => `filter.${name}.${setting}`));
-  const switches = [...CLOSED, ...filters].flatMap((setting) => ["-c", setting]);
+  const keys = (await run(["config", "-z", "--name-only", "--list"])).split("\0");
+  const switches = CLOSED.flatMap((setting) => ["-c", setting]);
+  for (const [section, settings] of Object.entries(NAMED)) {
+    const names = new Set(keys.flatMap((key) => new RegExp(`^${section}\\.(.*)\\.[^.]+$`, "s").exec(key)?.[1] ?? []));
+    for (const name of names) {
+      // Git takes everything after the first "=" for the value, and a name that isn't valid text arrives here as another one.
+      if (/[=\uFFFD]/.test(name)) throw new Error("This project's git settings name a program that can't be switched off.");
+      switches.push(...settings.flatMap((setting) => ["-c", `${section}.${name}.${setting}`]));
+    }
+  }
   return (args) => run([...switches, ...args]);
 }
 

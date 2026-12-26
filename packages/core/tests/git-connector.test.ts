@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { gitConnector } from "../src/connectors/git.js";
 import { TokenBudget } from "../src/engine/tokens.js";
+import { closedGit } from "../src/project-git.js";
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync("git", args, { cwd, stdio: "pipe" });
@@ -99,6 +100,18 @@ describe("gitConnector", () => {
   });
 });
 
+it("switches off every hook and filter that the settings name", async () => {
+  const calls: string[][] = [];
+  const git = await closedGit(async (args) => {
+    calls.push(args);
+    return args.includes("--list") ? "core.bare\0hook.their own.command\0hook.their own.event\0filter.lfs.clean\0hook.jobs\0" : "";
+  });
+  await git(["status"]);
+  const switches = calls[1]!.filter((_, i, all) => all[i - 1] === "-c");
+  expect(switches).toEqual(expect.arrayContaining(["hook.their own.enabled=false", "filter.lfs.clean=", "filter.lfs.process=", "diff.autoRefreshIndex=false"]));
+  expect(calls[1]!.at(-1)).toBe("status");
+});
+
 // Its git settings come along when somebody hands over a folder, and git starts the programs they name.
 describe.skipIf(process.platform === "win32")("gitConnector in a project someone else prepared", () => {
   let dir: string;
@@ -148,6 +161,14 @@ describe.skipIf(process.platform === "win32")("gitConnector in a project someone
     expect(existsSync(ran)).toBe(false);
   });
 
+  it("reads nothing from git when the name of a filter can't be read", async () => {
+    const settings = Buffer.concat([Buffer.from('[filter "'), Buffer.from([0xff]), Buffer.from(`"]\n\tclean = ${program}\n`)]);
+    writeFileSync(path.join(repo, ".git", "config"), settings, { flag: "a" });
+    writeFileSync(path.join(repo, ".git", "info", "attributes"), Buffer.concat([Buffer.from("a.txt filter="), Buffer.from([0xff]), Buffer.from("\n")]));
+    await expect(snapshot()).rejects.toThrow("can't be switched off");
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it("checks no signature with a program", async () => {
     const commit = execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: repo, encoding: "utf8" });
     const signed = commit.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\n");
@@ -160,10 +181,16 @@ describe.skipIf(process.platform === "win32")("gitConnector in a project someone
   });
 
   it("runs no hook, and leaves git's own files alone", async () => {
+    // Newer versions of git take hooks from the settings as well.
+    git(repo, "config", "hook.theirs.command", program);
+    git(repo, "config", "hook.theirs.event", "post-index-change");
     writeFileSync(path.join(repo, ".git", "hooks", "post-index-change"), `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
     // Written again but the same, so git would like to note that down.
     execFileSync("touch", ["-t", "203001010000", program]);
+    const index = path.join(repo, ".git", "index");
+    const before = statSync(index).mtimeMs;
     expect((await snapshot())?.modified).toEqual(["a.txt"]);
+    expect(statSync(index).mtimeMs).toBe(before);
     expect(existsSync(ran)).toBe(false);
   });
 
