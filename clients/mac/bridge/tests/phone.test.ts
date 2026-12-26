@@ -248,6 +248,24 @@ it("doesn't pick a conversation up again with another voice service", async () =
   other.station.close();
 });
 
+it("names the voice service when it picks a conversation up again, so a switch at that moment is refused", async () => {
+  const item = phone();
+  await joined(item);
+  item.remote.send({ type: "start", provider: "scripted" });
+  await vi.waitFor(() => expect(kit.voice.opened).toHaveLength(1));
+  kit.voice.events.ready();
+  await vi.waitFor(() => expect(item.remote.talking).toBe(true));
+  const handle = vi.spyOn(kit.station, "handle");
+  item.sockets.at(-1)?.terminate();
+  await vi.waitFor(() => expect(handle).toHaveBeenCalledWith(expect.any(String), { type: "start", provider: "scripted" }));
+  await vi.waitFor(() => expect(kit.voice.opened).toHaveLength(2));
+  // The Mac had switched already when it arrived.
+  kit.station.handle(item.state().id ?? "", { type: "stop" });
+  kit.station.handle(item.state().id ?? "", { type: "start", provider: "quiet" });
+  expect(kit.voice.opened).toHaveLength(2);
+  expect(kit.station.view()).toMatchObject({ phase: "idle", floor: undefined });
+});
+
 it("says so when the code is no longer valid, and tries again when asked", async () => {
   const item = phone({ key: newKey() });
   await vi.waitFor(() => expect(item.state().link).toBe("refused"));

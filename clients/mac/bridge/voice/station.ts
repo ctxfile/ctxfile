@@ -145,8 +145,10 @@ export class Station {
     this.settings = settings;
     if (JSON.stringify(settings) !== before) {
       this.resume = undefined;
-      if (this.session) this.sleep();
-      this.notice = undefined;
+      const unsent = this.drafts.length > 0;
+      // Also when it only waits to connect again. Nothing meant for the old service may reach the new one.
+      if (this.floor) this.sleep();
+      this.notice = unsent ? "The voice settings changed, so your message wasn’t sent." : undefined;
     }
     // The app sends the project and what agents may do along with this.
     this.brief();

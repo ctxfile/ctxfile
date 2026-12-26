@@ -378,6 +378,43 @@ describe("voice station", () => {
     station.close();
   });
 
+  it.each([
+    ["another service", { provider: "quiet", key: "" }],
+    ["another key", { provider: "scripted", key: "another" }],
+    ["another address", { provider: "scripted", key: "key", endpoint: "wss://voice.example.com/v1" }],
+  ])("ends a conversation that waits to connect again when %s is chosen, with all that was meant for the old one", async (_what, next) => {
+    const quiet = { ...kit.voice.provider, id: "quiet", label: "Quiet", needsKey: false, typed: true };
+    const { station } = stationKit({ providers: { scripted: kit.voice.provider, quiet } });
+    station.attach(phone);
+    station.configure({ provider: "scripted", key: "key" });
+    station.handle("phone", { type: "text", text: "Just between us" });
+    station.hear("phone", Buffer.from([1, 1]));
+    kit.voice.events.closed("offline");
+    expect(station.view()).toMatchObject({ phase: "connecting", floor: "phone" });
+
+    station.configure(next);
+    expect(station.view()).toMatchObject({ phase: "idle", floor: undefined, notice: "The voice settings changed, so your message wasn’t sent." });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(kit.voice.opened).toHaveLength(1);
+    station.handle("phone", { type: "start" });
+    expect(kit.voice.opened).toHaveLength(2);
+    kit.voice.events.ready();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(kit.voice.session.text).not.toHaveBeenCalled();
+    expect(kit.voice.session.audio).not.toHaveBeenCalled();
+    station.close();
+  });
+
+  it("keeps waiting to connect again when the same settings arrive once more", async () => {
+    kit.station.handle("phone", { type: "text", text: "Hello" });
+    kit.voice.events.closed("offline");
+    kit.station.configure({ provider: "scripted", key: "key" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(kit.voice.opened).toHaveLength(2);
+    kit.voice.events.ready();
+    expect(kit.voice.session.text).toHaveBeenCalledExactlyOnceWith("Hello");
+  });
+
   it("starts over when the service won't take an earlier conversation up again", () => {
     begin();
     kit.voice.events.resumable("conversation-9");

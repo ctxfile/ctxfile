@@ -269,7 +269,8 @@ export class Remote {
     const { quiet } = this;
     this.cutOff = 0;
     if (!resume) return;
-    this.send({ type: "start" });
+    // The computer may switch to another one before this arrives.
+    this.send({ type: "start", provider: voice.provider.id });
     if (quiet) this.send({ type: "mute", on: true });
   }
 
