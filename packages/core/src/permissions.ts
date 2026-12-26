@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.js";
@@ -95,6 +95,20 @@ export function setSessionSources(where: string, sources: readonly SessionSource
   if (where !== "everywhere") return update(homedir, where, { sessions });
   const file = read(homedir);
   write(homedir, { ...file, everywhere: { ...file.everywhere, sessions } });
+}
+
+/**
+ * Another one after every answer that was saved, also by an older ctxfile.
+ * Comparing what is allowed would miss a yes given and taken back in between.
+ */
+export function answersStamp(homedir = os.homedir()): string {
+  try {
+    // Each answer is a new file, put in place of the last.
+    const { ino, ctimeNs } = statSync(permissionsPath(homedir), { bigint: true });
+    return `${ino}.${ctimeNs}`;
+  } catch {
+    return "none";
+  }
 }
 
 export interface SettingsRequest {

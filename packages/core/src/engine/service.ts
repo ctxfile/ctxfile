@@ -2,10 +2,11 @@ import type { ResolvedConfig } from "../config.js";
 import { tokenizeTitle } from "../connectors/vault-frontmatter.js";
 import type { Connector, SnapshotHints, Summarizer } from "../connectors/types.js";
 import { mergeIngestedSessions } from "../ingest.js";
-import { settingsAllowed } from "../permissions.js";
+import { answersStamp, settingsAllowed } from "../permissions.js";
 import type { SnapshotCache } from "../storage/cache.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import { UserError } from "../user-error.js";
+import { VERSION } from "../version.js";
 import { buildContext, filterScope } from "./build.js";
 import type { BuildEvent, ContextObject, ContextScope } from "./types.js";
 
@@ -39,6 +40,8 @@ export function createSnapshotService(
   // Read on every use: the user can turn a tool's chats on or off meanwhile,
   // and a snapshot that has them must not be served once they are off.
   const staticFingerprint = (): string => JSON.stringify({
+    // An older version may have let in what this one leaves out.
+    version: VERSION,
     tokenBudget: config.tokenBudget,
     maxFileTokens: config.maxFileTokens,
     include: config.include,
@@ -87,10 +90,11 @@ export function createSnapshotService(
 
   async function rebuildWith(hints: SnapshotHints | undefined, onEvent?: (event: BuildEvent) => void): Promise<ContextObject> {
     for (let tries = 0; tries < MAX_BUILDS; tries += 1) {
+      const answers = answersStamp(deps.homedir);
       const fingerprint = fingerprintFor(hints);
       const built = await buildContext(config, connectors, summarizer, "full", onEvent, hints);
       // The user took back or gave a yes while it was made, so it may hold what is no longer allowed.
-      if (fingerprintFor(hints) !== fingerprint) continue;
+      if (answersStamp(deps.homedir) !== answers || fingerprintFor(hints) !== fingerprint) continue;
       const ctx = withIngested(built);
       cache?.save(config.root, ctx, fingerprint);
       return ctx;
