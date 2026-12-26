@@ -22,7 +22,7 @@ import {
   type OrgIdentity,
 } from "./org.js";
 import { PushService, type AddTargetInput } from "./push.js";
-import { RelayDb, type TokenRow, type VaultRow } from "./store.js";
+import { RelayDb, type NewVault, type TokenRow, type VaultRow } from "./store.js";
 import { clearViewCache, loadVaultPayloads, storedThreadTitle, unwrapDataKey } from "./vault-view.js";
 import { VERSION } from "./version.js";
 
@@ -41,9 +41,9 @@ const BLOB_WRITES_PER_MINUTE = 120;
 /** Open (self-host) registration: cap vault creation per source address so an
     unauthenticated relay cannot be flooded into minting vaults and tokens. */
 const VAULT_CREATES_PER_HOUR = 10;
-/** Redemptions are answered before any signature is known to be good, and each
-    refusal is an audit row, so they are capped per source address too. */
-const REDEEMS_PER_MINUTE = 30;
+/** Anybody can send a grant that this hub never signed, and each refusal is an
+    audit row, so those are capped per source address too. */
+const UNSIGNED_REDEEMS_PER_MINUTE = 30;
 /** Bounds on the in-memory MCP session map so init-without-close cannot grow
     it without limit; idle sessions are swept on an interval. */
 const MAX_MCP_SESSIONS = 1000;
@@ -97,6 +97,11 @@ export interface RunningRelay {
   host: string;
   publicUrl: string;
   close(): Promise<void>;
+}
+
+function bearerOf(req: http.IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  return header?.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : null;
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
@@ -167,12 +172,8 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   };
 
   const authenticate = (req: http.IncomingMessage, presented?: string): AuthedRequest | null => {
-    let raw = presented;
-    if (raw === undefined) {
-      const header = req.headers.authorization;
-      if (typeof header !== "string" || !header.startsWith("Bearer ")) return null;
-      raw = header.slice("Bearer ".length).trim();
-    }
+    const raw = presented ?? bearerOf(req);
+    if (raw === null) return null;
     const token = db.resolveToken(raw);
     if (!token) return null;
     const vault = db.getVault(token.vault_id);
@@ -225,13 +226,15 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/vaults" && method === "POST") {
-      if (config.registration === "closed") {
-        json(res, 403, { error: "vault registration is closed on this relay" });
-        return;
-      }
+      const invite = bearerOf(req) ?? "";
+      const refuse = (): void =>
+        json(res, 403, {
+          error: "a new vault here needs an invite: the operator runs 'ctxfile-relay vaults invite', you set CTXFILE_VAULT_INVITE to the code",
+        });
+      if (config.registration === "closed" && !db.inviteHolds(invite)) return refuse();
       // Open registration is unauthenticated by design (self-host/local); cap
       // it per source address so it cannot be flooded into minting vaults.
-      if (!withinWindow(vaultCreateTimestamps, clientAddr(req), Date.now(), 3_600_000, VAULT_CREATES_PER_HOUR, true)) {
+      if (config.registration === "open" && !withinWindow(vaultCreateTimestamps, clientAddr(req), Date.now(), 3_600_000, VAULT_CREATES_PER_HOUR, true)) {
         json(res, 429, { error: "vault creation rate limit reached; retry later" });
         return;
       }
@@ -253,7 +256,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 400, { error: "vault create requires name, mode (standard|strict), salt_b64, wrapped_passphrase_b64, wrapped_recovery_b64" });
         return;
       }
-      const { vault, token } = db.createVault({
+      const input: NewVault = {
         name: body.name.slice(0, 120),
         mode: body.mode,
         salt_b64: body.salt_b64,
@@ -261,18 +264,19 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         kdf_mem: body.kdf?.mem_limit ?? null,
         wrapped_passphrase_b64: body.wrapped_passphrase_b64,
         wrapped_recovery_b64: body.wrapped_recovery_b64,
-      });
-      db.audit({ vaultId: vault.id, actor: "registration", action: "vault.create", detail: { mode: vault.mode } });
+      };
+      const created = config.registration === "open" ? db.createVault(input) : db.createInvitedVault(invite, input);
+      if (!created) return refuse();
+      const { vault, token } = created;
+      db.audit({ vaultId: vault.id, actor: config.registration === "open" ? "registration" : "invite", action: "vault.create", detail: { mode: vault.mode } });
       json(res, 200, { vault_id: vault.id, token });
       return;
     }
 
     if (pathname === "/v1/federation/redeem" && method === "POST") {
-      if (!withinWindow(redeemTimestamps, clientAddr(req), Date.now(), 60_000, REDEEMS_PER_MINUTE, true)) {
-        json(res, 429, { error: "too many redemptions; retry in a minute" });
-        return;
-      }
-      await handleFederationRedeem(ctx, req, res);
+      await handleFederationRedeem(ctx, req, res, () =>
+        withinWindow(redeemTimestamps, clientAddr(req), Date.now(), 60_000, UNSIGNED_REDEEMS_PER_MINUTE, true)
+      );
       return;
     }
 
@@ -794,7 +798,12 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
 /** Org-to-org redemption: no bearer, authenticated entirely by signatures —
     ours on the grant, the trusted audience org's on the redemption. */
-async function handleFederationRedeem(ctx: RelayContext, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+async function handleFederationRedeem(
+  ctx: RelayContext,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  mayRefuseUnsigned: () => boolean
+): Promise<void> {
   const { db } = ctx;
   const body = (await readBody(req)) as { grant_b64?: unknown; requester_org?: unknown; redemption_sig_b64?: unknown };
   const { grant_b64: grantB64, requester_org: requester, redemption_sig_b64: redemptionSig } = body;
@@ -818,6 +827,10 @@ async function handleFederationRedeem(ctx: RelayContext, req: http.IncomingMessa
   let vaultId: string | null = null;
   const actor = `org:${requester.slice(0, 100)}`;
   const deny = (reason: string): void => {
+    if (vaultId === null && !mayRefuseUnsigned()) {
+      json(res, 429, { error: "too many refused redemptions; retry in a minute" });
+      return;
+    }
     db.audit({ vaultId, actor, action: "federation.redeem_denied", detail: { gid: doc.gid.slice(0, 64), reason }, orgId: ctx.org.orgId });
     json(res, 403, { error: reason });
   };

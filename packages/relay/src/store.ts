@@ -82,6 +82,16 @@ export interface ApproverKeyRow {
   added_at: number;
 }
 
+export interface NewVault {
+  name: string;
+  mode: "standard" | "strict";
+  salt_b64: string;
+  kdf_ops: number | null;
+  kdf_mem: number | null;
+  wrapped_passphrase_b64: string;
+  wrapped_recovery_b64: string;
+}
+
 export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -135,6 +145,10 @@ export class RelayDb {
         data BLOB NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (vault_id, id)
+      );
+      CREATE TABLE IF NOT EXISTS vault_invites (
+        code_hash TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS federation_grants (
         id TEXT PRIMARY KEY,
@@ -206,15 +220,28 @@ export class RelayDb {
     return existed;
   }
 
-  createVault(input: {
-    name: string;
-    mode: "standard" | "strict";
-    salt_b64: string;
-    kdf_ops: number | null;
-    kdf_mem: number | null;
-    wrapped_passphrase_b64: string;
-    wrapped_recovery_b64: string;
-  }): { vault: VaultRow; token: string } {
+  /** A code that lets whoever holds it create one vault while registration is closed. */
+  createVaultInvite(expiresAt: number): string {
+    const code = `ctxi_${randomBytes(32).toString("base64url")}`;
+    this.db.prepare("DELETE FROM vault_invites WHERE expires_at < ?").run(Date.now());
+    this.db.prepare("INSERT INTO vault_invites (code_hash, expires_at) VALUES (?, ?)").run(hashToken(code), expiresAt);
+    return code;
+  }
+
+  /** Whether this code still stands for a vault. */
+  inviteHolds(code: string, now = Date.now()): boolean {
+    return this.db.prepare("SELECT 1 FROM vault_invites WHERE code_hash = ? AND expires_at >= ?").get(hashToken(code), now) !== undefined;
+  }
+
+  /** Creates a vault for an invite and uses the invite up; null when it no longer holds. */
+  createInvitedVault(code: string, input: NewVault): { vault: VaultRow; token: string } | null {
+    return this.db.transaction(() => {
+      const used = this.db.prepare("DELETE FROM vault_invites WHERE code_hash = ? AND expires_at >= ?").run(hashToken(code), Date.now());
+      return used.changes > 0 ? this.createVault(input) : null;
+    }).immediate();
+  }
+
+  createVault(input: NewVault): { vault: VaultRow; token: string } {
     const id = randomUUID();
     const now = Date.now();
     this.db

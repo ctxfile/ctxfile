@@ -268,5 +268,9 @@ describe("two hubs", () => {
     const statuses = [];
     for (let i = 0; i < 40; i += 1) statuses.push((await send({ gid: "g" })).status);
     expect(statuses.at(-1)).toBe(429);
+    // Partners share the address when the relay is behind a proxy; theirs still works.
+    const partner = await openHub("org-partner");
+    await saves(home, "a", "Launch", "Our plan.");
+    expect(await redeem(partner, await issue(home, partner, "Launch"))).toMatchObject({ imported: 2 });
   });
 });

@@ -46,7 +46,7 @@ describe("tasks through the relay (Grok -> vault -> ChatGPT, approved at the des
 
   beforeAll(async () => {
     dirs = [mkdtempSync(path.join(os.tmpdir(), "cb-relay-tasks-")), mkdtempSync(path.join(os.tmpdir(), "cb-relay-tasks-desk-"))];
-    const ctx = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, orgId: "org-tasks" }, {}));
+    const ctx = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, registration: "open", orgId: "org-tasks" }, {}));
     hub = { ctx, running: await startRelay(ctx) };
     desk = new IngestStore(path.join(dirs[1] as string, "ingest.db"));
     vault = (

@@ -17,8 +17,10 @@
 #   fly ssh console -a ctxfile-relay -C "node /app/packages/relay/dist/cli.js keyring retire-file"
 # Rotating later: set the new key, put the old one in
 # CTXFILE_RELAY_MASTER_KEY_PREVIOUS, run 'keyring rewrap', then drop PREVIOUS.
-# Registration is closed in [env]. Set it to "open" only while you create your
-# own vaults, so nobody else can.
+# Registration is closed in [env]: a new vault needs an invite, so nobody else
+# can put one on your relay. Print a code (one vault, within 24 hours) with
+#   fly ssh console -a ctxfile-relay -C "node /app/packages/relay/dist/cli.js vaults invite"
+# and set CTXFILE_VAULT_INVITE to it where you run 'ctxfile vault create'.
 
 app = "ctxfile-relay"
 primary_region = "iad"

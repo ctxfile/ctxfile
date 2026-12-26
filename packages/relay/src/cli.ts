@@ -12,6 +12,9 @@ const USAGE = `ctxfile-relay v${VERSION} — the ctxfile relay / self-hosted hub
 
 Usage: ctxfile-relay start [options]          Run the relay (default command)
        ctxfile-relay vaults                   List vaults on this hub
+       ctxfile-relay vaults invite [--hours 24]
+                                              Print a code that lets its holder create one vault
+                                              (they set CTXFILE_VAULT_INVITE)
        ctxfile-relay vaults delete --vault <id> --confirm <id>
                                               Delete a vault and everything stored for it
        ctxfile-relay keyring new              Print a fresh master key (for CTXFILE_RELAY_MASTER_KEY)
@@ -35,7 +38,9 @@ Options (start):
   --host <h>          Bind address (default 127.0.0.1; env CTXFILE_RELAY_HOST)
   --data-dir <d>      State directory (default ~/.ctxfile-relay; env CTXFILE_RELAY_DATA)
   --org <id>          Org identity id (default org-local; env CTXFILE_RELAY_ORG)
-  --registration <m>  open|closed (default open; env CTXFILE_RELAY_REGISTRATION)
+  --registration <m>  closed|open (default closed: a new vault needs an invite;
+                      open: anyone who reaches the relay can create one and keep
+                      it; env CTXFILE_RELAY_REGISTRATION)
 
 All state (SQLite, org identity) lives in the data dir: one folder to
 volume-mount in Docker, one folder to back up. The master key that wraps
@@ -96,6 +101,9 @@ async function main(): Promise<void> {
     console.error(`ctxfile-relay v${VERSION} (org "${ctx.org.orgId}") on ${running.publicUrl}`);
     console.error(`  MCP endpoint: ${running.publicUrl}/mcp (bearer: vault or grant token)`);
     console.error(`  data dir: ${config.dataDir} · registration: ${config.registration} · keyring: ${ctx.keyring.name}`);
+    if (config.registration === "closed" && ctx.db.listVaults().length === 0) {
+      console.error("  no vault yet: 'ctxfile-relay vaults invite' (with the same data dir) prints a code for creating one");
+    }
     console.error("  Standard vaults serve the MCP tools (context, threads, memory, tasks); strict vaults sync ciphertext only.");
     const shutdown = (): void => {
       void running.close().then(() => process.exit(0));
@@ -133,6 +141,17 @@ async function main(): Promise<void> {
       const result = retireKeyFile(ctx.db, ctx.keyring, config.dataDir);
       if (!result.ok) throw new Error(result.error);
       console.error("ctxfile-relay: relay-master.key overwritten and deleted; the master key now lives only in your secret store");
+      return;
+    }
+    if (command === "vaults" && sub === "invite") {
+      const hours = Number(flags.hours ?? 24);
+      if (!(hours >= 1 && hours <= 168)) throw new Error("--hours must be a number from 1 to 168");
+      const invite = ctx.db.createVaultInvite(Date.now() + hours * 3_600_000);
+      ctx.db.audit({ actor: "cli", action: "vault.invite", detail: { hours } });
+      process.stdout.write(`${invite}\n`);
+      console.error(
+        `ctxfile-relay: this code creates one vault, within ${hours} hours. On the device: set CTXFILE_VAULT_INVITE to it, then run ctxfile vault create --relay <url> --name <name>`
+      );
       return;
     }
     if (command === "vaults") {
@@ -269,7 +288,8 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
+/** Settles when the command is done, or the relay listens. */
+export const finished = main().catch((error: unknown) => {
   console.error(`ctxfile-relay: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 });

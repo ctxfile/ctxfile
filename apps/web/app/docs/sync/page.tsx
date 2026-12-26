@@ -141,7 +141,9 @@ export default function SyncDocs() {
       <pre>{`# 1. Start a relay (self-hosted hub; all state in one folder)
 ctxfile-relay start --data-dir ~/ctxfile-relay
 
-# 2. Create your encrypted vault and push this project
+# 2. Create your encrypted vault and push this project. Only somebody with an
+#    invite can put a vault on your relay; each invite makes one, within a day
+export CTXFILE_VAULT_INVITE="$(ctxfile-relay vaults invite --data-dir ~/ctxfile-relay)"
 export CTXFILE_VAULT_PASSPHRASE="a long passphrase"
 ctxfile vault create --relay http://127.0.0.1:5959 --name me --mode standard
 ctxfile sync

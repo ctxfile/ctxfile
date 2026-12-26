@@ -15,9 +15,8 @@ export interface RelayConfig {
   port: number;
   /** How this hub introduces itself in federation grant documents. */
   orgId: string;
-  /** "open": anyone reaching the relay may create a vault (self-host/local).
-      "closed": nobody may. Its operator opens it only while creating their
-      own vaults. */
+  /** "closed" (default): a new vault needs an invite from the operator.
+      "open": anyone who reaches the relay may create one, and keeps it. */
   registration: "open" | "closed";
   /** Push to http:// targets (self-hosted LANs and tests only; default off). */
   pushAllowHttp: boolean;
@@ -55,7 +54,7 @@ export function loadRelayConfig(overrides: RelayConfigOverrides = {}, env: NodeJ
   if (!Number.isInteger(portRaw) || portRaw < 0 || portRaw > 65_535) {
     throw new Error("relay port must be an integer between 0 and 65535");
   }
-  const registration = overrides.registration ?? (env.CTXFILE_RELAY_REGISTRATION === "closed" ? "closed" : "open");
+  const registration = overrides.registration ?? (env.CTXFILE_RELAY_REGISTRATION === "open" ? "open" : "closed");
   return {
     dataDir,
     host: overrides.host ?? env.CTXFILE_RELAY_HOST ?? "127.0.0.1",

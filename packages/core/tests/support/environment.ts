@@ -19,6 +19,7 @@ export const REAL_PLACES = [
   "CTXFILE_VAULT_PASSPHRASE",
   "CTXFILE_VAULT_RECOVERY_CODE",
   "CTXFILE_VAULT_TOKEN",
+  "CTXFILE_VAULT_INVITE",
 ];
 
 /** Gives this process, and every program it starts, a home folder of its own and nothing that leads elsewhere. */
