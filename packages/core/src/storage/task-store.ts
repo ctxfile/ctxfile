@@ -421,6 +421,18 @@ export class TaskStore {
     return entries;
   }
 
+  /** Once a thread is public again, the vault gets how its tasks went. */
+  shareAgain(root: string, thread: string): void {
+    const rows = this.db
+      .prepare("SELECT root, task_id, doc, synced_version, updated_at FROM tasks WHERE root = ? AND folded(thread_title) = folded(?) AND synced_version = updated_at")
+      .all(root, thread) as TaskRow[];
+    for (const row of rows) {
+      const task = this.parse(row);
+      if (!task || !(task.result ?? task.reason ?? task.pending_effect ?? task.effect_decisions[0])) continue;
+      this.write(root, { ...task, updated_at: task.updated_at + 1 });
+    }
+  }
+
   /** One freeze record per thread that was ever frozen or unfrozen, versioned
       by its latest decision. */
   exportFreezeEntries(root: string, hidden: ReadonlySet<string> = new Set()): SyncEntry[] {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -125,6 +126,8 @@ interface Row {
   transcript: string | null;
   ingested_at: number;
   updated_at: number;
+  moved_at: number;
+  other_at: number;
   revision: number;
 }
 
@@ -244,6 +247,25 @@ const THREAD_SELECT = `
 `;
 
 const textEncoder = new TextEncoder();
+
+/** The clock of a change: later than what it changes, even when that came from
+    a computer whose clock is ahead, or the next sync would undo it. Then only
+    the next few numbers are left. Removing takes the even ones, or a computer
+    that removes and one that saves could end up with the same number, and
+    neither would hear of the other. */
+function clockAfter(before: number, now: number, removes = false): number {
+  if (now > before) return now;
+  const next = before + 1;
+  return next % 2 === (removes ? 0 : 1) ? next : next + 1;
+}
+
+/** The id for a session that can't have its own one, as that is the id of a
+    session in a private thread. Always the same for one thread, so what comes
+    next under that id finds this session. */
+function ownSessionId(sessionId: string, thread: string): string {
+  const mark = createHash("sha256").update(`${thread.toLowerCase()}\n${sessionId}`).digest("hex").slice(0, 12);
+  return `${sessionId.slice(0, 128 - mark.length - 1)}~${mark}`;
+}
 
 const BY_TITLE = "WHERE root = ? AND folded(title) = folded(?) ORDER BY deleted, private DESC, id";
 
@@ -366,6 +388,10 @@ export class IngestStore {
     addColumn("capture_trigger", "capture_trigger TEXT NOT NULL DEFAULT 'manual'");
     // Opt-in full-conversation capture; excluded from every digest render.
     addColumn("transcript", "transcript TEXT");
+    // When it came to its thread from another one: what the vault has from before is still under that one.
+    addColumn("moved_at", "moved_at INTEGER NOT NULL DEFAULT 0");
+    // The version of another session that the vault has under this id, while this one is in a private thread.
+    addColumn("other_at", "other_at INTEGER NOT NULL DEFAULT 0");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS threads (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -597,7 +623,7 @@ export class IngestStore {
   /** The threads a save has to do with. It goes to the one it names, or else
       where its session is already, or else, so that lineage carries on, where
       the session it continues is. */
-  private threadsOfSave(root: string, { source, session }: IngestInput, sessionId: string): { goesTo: FoundThread | null; all: (FoundThread | null)[] } {
+  private threadsOfSave(root: string, { source, session }: IngestInput, sessionId: string): { goesTo: FoundThread | null; isIn: FoundThread | null; all: (FoundThread | null)[] } {
     const threadOf = (where: string, ...params: string[]): FoundThread | null =>
       (this.db
         .prepare(
@@ -608,7 +634,7 @@ export class IngestStore {
     const isIn = threadOf("s.harness = ? AND s.session_id = ?", source.harness, sessionId);
     const continued = session.continues_from ? threadOf("s.session_id = ?", session.continues_from) : null;
     const named = session.thread?.trim() ? this.findThread(root, session.thread) : null;
-    return { goesTo: session.thread?.trim() ? named : (isIn ?? continued), all: [named, isIn, continued] };
+    return { goesTo: session.thread?.trim() ? named : (isIn ?? continued), isIn, all: [named, isIn, continued] };
   }
 
   /** The newest automatic save where this one would go, for the debounce. */
@@ -627,7 +653,7 @@ export class IngestStore {
   private save(root: string, input: IngestInput, now: number, door: IngestDoor): IngestResult {
     const threads = this.threadsOfSave(root, input, ingestSessionId(input));
     if (input.session.trigger === "auto" && threads.all.some((thread) => thread?.private === 1)) throw new PrivateThreadError();
-    const result = this.upsertSession(root, input, now, door, threads.goesTo);
+    const result = this.upsertSession(root, input, now, door, threads);
     const directives = input.session.user_directives ?? [];
     if (directives.length === 0) return result;
     const imported = this.memory.import(
@@ -645,8 +671,17 @@ export class IngestStore {
     return { ...result, directives: imported };
   }
 
-  private upsertSession(root: string, input: IngestInput, now: number, door: IngestDoor, goesTo: FoundThread | null): IngestResult {
-    const sessionId = ingestSessionId(input);
+  private upsertSession(
+    root: string,
+    input: IngestInput,
+    now: number,
+    door: IngestDoor,
+    { goesTo, isIn }: { goesTo: FoundThread | null; isIn: FoundThread | null }
+  ): IngestResult {
+    // A save for another thread takes nothing out of a private one. It becomes a session of its own.
+    const named = input.session.thread?.trim();
+    const isTaken = named && isIn?.private === 1 && goesTo?.private !== 1;
+    const sessionId = isTaken ? ownSessionId(ingestSessionId(input), cleanThreadTitle(named)) : ingestSessionId(input);
     // Everything ingested is redacted at write, like every other connector.
     const session = input.session;
     const summary = redact(session.summary);
@@ -671,14 +706,12 @@ export class IngestStore {
 
     const existing = this.db
       .prepare(
-        "SELECT id, revision, summary, updated_at, history, deleted FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
+        "SELECT id, revision, summary, updated_at, history, deleted, thread_id, moved_at FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
       )
       .get(root, input.source.harness, sessionId) as
-      | { id: number; revision: number; summary: string; updated_at: number; history: string; deleted: number }
+      | (Pick<Row, "id" | "revision" | "summary" | "updated_at" | "deleted" | "thread_id" | "moved_at"> & { history: string })
       | undefined;
-    // A change is newer than what it changes, even when that came from a
-    // computer whose clock is ahead, or the next sync would undo it.
-    const updatedAt = existing ? Math.max(existing.updated_at + 1, now) : now;
+    const updatedAt = existing ? clockAfter(existing.updated_at, now) : now;
 
     const thread = session.thread?.trim() ? this.ensureThread(root, session.thread, updatedAt) : goesTo;
     if (thread) this.db.prepare("UPDATE threads SET last_active = MAX(last_active, ?) WHERE id = ?").run(updatedAt, thread.id);
@@ -695,7 +728,7 @@ export class IngestStore {
              key_decisions = ?, files_touched = ?, open_items = ?, thread_id = ?, continues_from = ?,
              handoff = ?, state = ?, gotchas = ?, artifacts = ?, suggested_first_prompt = ?, door = ?,
              capture_trigger = ?, transcript = COALESCE(?, transcript),
-             updated_at = ?, revision = revision + 1, history = ?, deleted = 0
+             updated_at = ?, moved_at = ?, revision = revision + 1, history = ?, deleted = 0
            WHERE id = ?`
         )
         .run(
@@ -717,6 +750,7 @@ export class IngestStore {
           trigger,
           transcript,
           updatedAt,
+          threadId === existing.thread_id ? existing.moved_at : updatedAt,
           JSON.stringify(history.slice(0, HISTORY_CAP)),
           existing.id
         );
@@ -838,13 +872,31 @@ export class IngestStore {
     // newer clock and syncs (thread sync blobs are versioned by last_active
     // under LWW). MAX(last_active + 1, now) also moves forward when the stored
     // clock is already ahead of this device (skew after syncing from another).
-    return (
-      this.db
-        .prepare(
-          "UPDATE threads SET private = ?, private_at = MAX(private_at + 1, ?), last_active = MAX(last_active + 1, ?) WHERE root = ? AND id = ? AND deleted = 0"
-        )
-        .run(isPrivate ? 1 : 0, now, now, root, threadId).changes > 0
-    );
+    return this.db
+      .transaction(() => {
+        const info = this.db
+          .prepare(
+            "UPDATE threads SET private = ?, private_at = MAX(private_at + 1, ?), last_active = MAX(last_active + 1, ?) WHERE root = ? AND id = ? AND deleted = 0"
+          )
+          .run(isPrivate ? 1 : 0, now, now, root, threadId);
+        if (info.changes > 0 && !isPrivate) this.shareAgain(root, threadId);
+        return info.changes > 0;
+      })
+      .immediate();
+  }
+
+  /** What the vault got no details of while the thread was private is newer now than what it has. */
+  private shareAgain(root: string, threadId: number): void {
+    const others = this.db.prepare("SELECT id, session_id FROM ingest_sessions WHERE thread_id = ? AND other_at > 0").all(threadId) as {
+      id: number;
+      session_id: string;
+    }[];
+    const { title } = this.db.prepare("SELECT title FROM threads WHERE id = ?").get(threadId) as { title: string };
+    for (const { id, session_id } of others) {
+      this.db.prepare("UPDATE OR IGNORE ingest_sessions SET session_id = ?, other_at = 0 WHERE id = ?").run(ownSessionId(session_id, title), id);
+    }
+    this.db.prepare("UPDATE ingest_sessions SET updated_at = updated_at + 1 WHERE thread_id = ? AND moved_at > 0 AND deleted = 0").run(threadId);
+    this.tasks.shareAgain(root, title);
   }
 
   /** Whether the (case-insensitive) titled thread is private; false when the
@@ -859,11 +911,13 @@ export class IngestStore {
   remove(root: string, id: number, now = Date.now()): boolean {
     return this.db
       .transaction(() => {
-        const info = this.db
-          .prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = MAX(updated_at + 1, ?) WHERE root = ? AND id = ? AND deleted = 0")
-          .run(now, root, id);
-        if (info.changes > 0) this.eraseText(id);
-        return info.changes > 0;
+        const row = this.db.prepare("SELECT updated_at FROM ingest_sessions WHERE root = ? AND id = ? AND deleted = 0").get(root, id) as
+          | Pick<Row, "updated_at">
+          | undefined;
+        if (!row) return false;
+        this.db.prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = ? WHERE id = ?").run(clockAfter(row.updated_at, now, true), id);
+        this.eraseText(id);
+        return true;
       })
       .immediate();
   }
@@ -924,13 +978,21 @@ export class IngestStore {
         revision: row.revision,
         deleted: row.deleted === 1,
       };
-      entries.push({
-        naturalId,
-        version: row.updated_at,
-        deleted: row.deleted === 1,
-        payload: textEncoder.encode(JSON.stringify(row.deleted === 1 ? tombstone(payload, isHidden) : payload)),
-        ...(row.deleted === 1 ? { onlyWith: naturalId } : isHidden ? { withheld: true } : {}),
-      });
+      if (row.deleted === 1) {
+        entries.push({ naturalId, version: row.updated_at, deleted: true, payload: encode(tombstone(payload, isHidden ? "removed" : undefined)), onlyWith: naturalId });
+      } else if (isHidden) {
+        // Only from its old thread it has to go, if the vault still has it there.
+        entries.push({
+          naturalId,
+          version: Math.max(row.updated_at, row.other_at),
+          deleted: true,
+          payload: encode(tombstone(payload, "moved")),
+          onlyWith: naturalId,
+          onlyOver: row.moved_at,
+        });
+      } else {
+        entries.push({ naturalId, version: row.updated_at, deleted: false, payload: encode(payload) });
+      }
     }
     // Of two threads with one place in the vault, the last one counts.
     const threadRows = this.db.prepare("SELECT * FROM threads WHERE root = ? ORDER BY private, id").all(root) as {
@@ -1104,17 +1166,30 @@ export class IngestStore {
     this.db
       .prepare("UPDATE threads SET status = ?, tags = ?, deleted = ?, last_active = ?, private = ?, private_at = ? WHERE id = ?")
       .run(kept.status, kept.tags, kept.deleted, lastActive, mark.private, mark.private_at, existing.id);
+    if (existing.private === 1 && mark.private === 0) this.shareAgain(root, existing.id);
     const same = kept.status === existing.status && kept.tags === existing.tags && kept.deleted === existing.deleted;
     return adopts || payload.last_active > existing.last_active || !same ? 1 : 0;
   }
 
   private applySessionPayload(root: string, received: SessionSyncPayload): number {
     // Older versions send the whole text along with the news that it was removed.
-    const payload = received.deleted ? tombstone(received, false) : received;
+    const payload = received.deleted ? tombstone(received) : received;
     const existing = this.db
-      .prepare("SELECT id, updated_at, thread_id, deleted FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?")
-      .get(root, payload.harness, payload.session_id) as { id: number; updated_at: number; thread_id: number | null; deleted: number } | undefined;
+      .prepare(
+        `SELECT s.id, s.updated_at, s.thread_id, s.deleted, t.private FROM ingest_sessions s LEFT JOIN threads t ON t.id = s.thread_id
+         WHERE s.root = ? AND s.harness = ? AND s.session_id = ?`
+      )
+      .get(root, payload.harness, payload.session_id) as (Pick<Row, "id" | "updated_at" | "thread_id" | "deleted"> & { private: number | null }) | undefined;
     if (existing && payload.updated_at <= existing.updated_at) return 0;
+    const gone = payload.deleted ? payload.gone : undefined;
+    if (existing?.private === 1 && existing.deleted === 0 && gone !== "removed") {
+      const isSame = payload.thread_title !== null && this.findThread(root, payload.thread_title)?.id === existing.thread_id;
+      // From another thread, it says nothing about the one in the private thread here.
+      if (!isSame) {
+        if (gone === undefined) this.db.prepare("UPDATE ingest_sessions SET other_at = MAX(other_at, ?) WHERE id = ?").run(payload.updated_at, existing.id);
+        return 0;
+      }
+    }
     // What was removed stays where it is known to be: its record doesn't name a private thread.
     const stays = payload.deleted ? (existing?.thread_id ?? null) : null;
     const threadId = payload.thread_title ? this.ensureThread(root, payload.thread_title, payload.updated_at).id : stays;
@@ -1229,11 +1304,15 @@ function markedAt(thread: { private?: boolean | number; private_at?: number; las
   return thread.private ? thread.last_active : 0;
 }
 
-/** A removed entry says only that it is gone, and never the name of a private thread. */
-function tombstone(payload: SessionSyncPayload, isHidden: boolean): SessionSyncPayload {
+function encode(payload: SessionSyncPayload): Uint8Array {
+  return textEncoder.encode(JSON.stringify(payload));
+}
+
+/** An entry that is gone says only that, and never the name of a private thread. */
+function tombstone(payload: SessionSyncPayload, gone?: SessionSyncPayload["gone"]): SessionSyncPayload {
   return {
     ...payload,
-    ...(isHidden ? { thread_title: null, continues_from: null } : {}),
+    ...(gone ? { thread_title: null, continues_from: null, deleted: true, gone } : {}),
     summary: "",
     key_decisions: [],
     files_touched: [],

@@ -37,6 +37,9 @@ export interface SessionSyncPayload {
   updated_at: number;
   revision: number;
   deleted: boolean;
+  /** Of a session that isn't in the vault any more: whether the user removed it
+      from a private thread, or it moved to one and lives on there. */
+  gone?: "removed" | "moved";
 }
 
 export interface ThreadSyncPayload {

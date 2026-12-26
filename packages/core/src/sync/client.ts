@@ -71,8 +71,10 @@ export interface SyncEntry {
   /** Stays on this device. It is in the snapshot all the same, so that a pull
       can tell what is here already. */
   withheld?: boolean;
-  /** Goes out only if the relay already holds the record with this natural id. */
+  /** Goes out only if the relay already holds the record with this natural id, */
   onlyWith?: string;
+  /** and if what it holds there is older than this. */
+  onlyOver?: number;
   /** Set on entries from the relay: the opaque id they are kept under there. */
   blobId?: string;
 }
@@ -154,8 +156,8 @@ export class SyncClient {
     // The merged records go first. They decide about the others: whether a
     // thread is private, whether it still takes tasks.
     const agreed = await this.agreed();
-    const mayLeave = async ({ withheld, onlyWith }: SyncEntry): Promise<boolean> =>
-      withheld !== true && (onlyWith === undefined || remote.has(await deriveBlobId(this.key, onlyWith)));
+    const mayLeave = async ({ withheld, onlyWith, onlyOver = Infinity }: SyncEntry): Promise<boolean> =>
+      withheld !== true && (onlyWith === undefined || (remote.get(await deriveBlobId(this.key, onlyWith))?.version ?? Infinity) < onlyOver);
     for (const [id, entry] of await this.localEntries()) {
       if (entry.merges && (await mayLeave(entry)) && (await this.pushMerged(id, entry, remote.get(id)?.version ?? null, agreed.get(id)))) pushed += 1;
     }

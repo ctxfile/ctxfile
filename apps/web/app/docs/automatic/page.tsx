@@ -182,7 +182,8 @@ export default function AutomaticDocs() {
           <code>ctxfile threads private &lt;id&gt;</code> keeps one thread on this computer. Nothing is saved to
           it automatically, it is in no snapshot or export, clients connected over HTTP don&apos;t see it, and
           nothing new from it goes to your vault. If the vault already had the thread, it learns that the
-          thread is private; what was synced before stays on your other computers. An agent on this computer
+          thread is private; what was synced before stays on your other computers. A session that moves into
+          a private thread is removed from the vault and from your other computers. An agent on this computer
           still finds the thread when you give its exact name. <code>--off</code> shares it again, with
           everything saved in the meantime.
         </li>
