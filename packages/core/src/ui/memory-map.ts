@@ -89,11 +89,12 @@ function author(harness: string, session = ""): Author | undefined {
 class Agents {
   private readonly found = new Map<string, Omit<Author, "id"> & { ties: Set<string>; count: number }>();
 
-  tie(who: Author | undefined, point: string): void {
+  /** `added` is how many entries of the item are the agent's own: none when something is only meant for it. */
+  tie(who: Author | undefined, point: string, added = 1): void {
     if (who === undefined) return;
     const known = this.found.get(who.id) ?? { name: who.name, agent: who.agent, ties: new Set<string>(), count: 0 };
     known.ties.add(point);
-    known.count += 1;
+    known.count += added;
     this.found.set(who.id, known);
   }
 
@@ -107,7 +108,7 @@ class Agents {
         id: `agent:${id}`,
         kind: "agent",
         title: name,
-        note: `Added ${some(count, "entry", "entries")}`,
+        note: count > 0 ? `Added ${some(count, "entry", "entries")}` : "Nothing added yet",
         ...(agent !== undefined ? { agent } : {}),
         ties: [...ties],
       }));
@@ -227,10 +228,11 @@ export function memoryMap(rows: MapRows, places: MapPlaces): MemoryMap {
 
   const byTitle = new Map(threads.map((thread) => [`${thread.root}\0${thread.title.toLowerCase()}`, `thread:${thread.id}`]));
   const tasks = inside(rows.tasks, MOST.tasks).map(({ root, at, task }): Unplaced => {
-    const id = `task:${task.task_id}`;
+    // Copies of a project share their tasks' ids, so the project belongs to it.
+    const id = `task:${task.task_id}:${root}`;
     if (task.posted_by.harness !== null) agents.tie(author(task.posted_by.harness), id);
     const who = task.assignee === "any" ? undefined : author(task.assignee);
-    agents.tie(who, id);
+    agents.tie(who, id, 0);
     const waiting = isWaitingOnYou(task, places.now);
     return {
       id,

@@ -110,6 +110,32 @@ describe("memory map: what is on it", () => {
     expect(tied(map, "Check the totals", "Claude")).toBe(true);
   });
 
+  it("counts for an agent only what it added, not what waits for it", () => {
+    const shop = folder("shop");
+    post(shop, "Check the totals", "claude-code", "Checkout");
+    post(shop, "Check the texts", "grok", "Checkout");
+    const map = build();
+    expect(named(map, "Claude").note).toBe("Nothing added yet");
+    expect(tied(map, "Check the totals", "Claude")).toBe(true);
+    expect(named(map, "Grok").note).toBe("Added 2 entries");
+  });
+
+  it("keeps a task that is in two copies of a project apart", () => {
+    const [shop, copy] = [folder("shop"), folder("copy")];
+    save(shop, "Checkout", "codex");
+    save(copy, "Payment", "claude-code");
+    post(shop, "Check the totals", "claude-code", "Checkout");
+    const found = rows();
+    const [first] = found.tasks;
+    found.tasks.push({ ...first!, root: copy, task: { ...first!.task, thread: "Payment", title: "Check the totals again" } });
+    const map = memoryMap(found, { cacheDir: path.join(dir, "cache"), homedir: dir, now: NOW });
+    expect(new Set(map.points.map(({ id }) => id)).size).toBe(map.points.length);
+    expect(named(map, "Check the totals").place).not.toEqual(named(map, "Check the totals again").place);
+    expect(tied(map, "Checkout", "Check the totals")).toBe(true);
+    expect(tied(map, "Payment", "Check the totals again")).toBe(true);
+    expect(tied(map, "Check the totals", "Claude") && tied(map, "Check the totals again", "Claude")).toBe(true);
+  });
+
   it("drops tasks that are finished or have expired, without changing the store", () => {
     const shop = folder("shop");
     post(shop, "Old work", "any", "Checkout");
