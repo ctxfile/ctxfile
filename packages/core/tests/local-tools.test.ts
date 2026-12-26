@@ -177,6 +177,23 @@ describe("the tools for this computer only", () => {
     expect(await titles()).not.toContain("Ship a release");
   });
 
+  it("lists the playbooks as they are now, whatever another program did with them", async () => {
+    const { client, config } = await connect();
+    const titles = async () => (await client.listPrompts()).prompts.map(({ title }) => title);
+    const before = await titles();
+    const other = openEncryptedStores(config.cacheDir, getKey);
+    try {
+      const { id } = (await other.playbooks()).add({ title: "Ship a release", prompt: "Run the checks", provenance: "test" });
+      expect(await titles()).toEqual([...before, "Ship a release"]);
+      const prompt = (await client.listPrompts()).prompts.at(-1);
+      expect(JSON.stringify(await client.getPrompt({ name: prompt?.name ?? "" }))).toContain("Run the checks");
+      (await other.playbooks()).remove(id);
+      expect(await titles()).toEqual(before);
+    } finally {
+      other.close();
+    }
+  });
+
   it("shows the chats of another tool from the moment the user allows it, and no longer once they don't", async () => {
     writeFileSync(path.join(root, ".aider.chat.history.md"), "# aider chat started at 2026-01-01 10:00:00\n\n#### the velvet plan\n\nhello\n");
     const { call } = await connect();
