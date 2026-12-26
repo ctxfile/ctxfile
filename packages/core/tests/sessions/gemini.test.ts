@@ -25,8 +25,9 @@ describe("gemini session connector", () => {
     return dir;
   }
 
-  function message(type: string, text: string, timestamp = "2026-07-10T10:00:00.000Z"): string {
-    return JSON.stringify({ id: "m", type, content: [{ text }], timestamp });
+  let count = 0;
+  function message(type: string, text: string, { id = `m${(count += 1)}`, timestamp = "2026-07-10T10:00:00.000Z" } = {}): string {
+    return JSON.stringify({ id, type, content: [{ text }], timestamp });
   }
 
   async function snapshot(maxSessions = 3) {
@@ -51,7 +52,6 @@ describe("gemini session connector", () => {
       JSON.stringify({ sessionId: "sess-1", projectHash: "unrelated", directories: [projectRoot] }),
       JSON.stringify({ $set: { lastUpdated: "2026-07-10T10:05:00.000Z" } }),
       message("user", "explain the cache layer"),
-      JSON.stringify({ $rewindTo: "m" }),
       message("gemini", "The cache invalidates on config fingerprint change."),
       "{corrupt json",
     ].join("\n");
@@ -65,6 +65,36 @@ describe("gemini session connector", () => {
     expect(session?.turnCount).toBe(2);
     expect(session?.digest).toContain("config fingerprint");
     expect(session?.startedAt).toBe("2026-07-10T10:00:00.000Z");
+  });
+
+  it("leaves out what the user rewound, and shows an updated message once", async () => {
+    const lines = [
+      JSON.stringify({ sessionId: "sess-1", directories: [projectRoot] }),
+      message("user", "keep this", { id: "a" }),
+      message("gemini", "half an ans", { id: "b" }),
+      message("gemini", "half an answer, now whole", { id: "b" }),
+      message("user", "the velvet plan", { id: "c" }),
+      message("gemini", "velvet it is", { id: "d" }),
+      JSON.stringify({ $rewindTo: "c" }),
+      message("user", "the plain plan", { id: "e" }),
+      message("user", "taken out", { id: "f" }),
+      JSON.stringify({ $patch: { removeIds: ["f"], updates: [{ id: "e", content: [{ text: "the plainer plan" }] }] } }),
+    ];
+    writeFileSync(path.join(chatsDir("proj"), "session.jsonl"), lines.join("\n"));
+    const session = (await snapshot()).sessions?.[0];
+    expect(session?.digest.split("\n---\n")).toEqual(["user: keep this", "assistant: half an answer, now whole", "user: the plainer plan"]);
+    expect(session?.turnCount).toBe(3);
+  });
+
+  it("shows nothing from before a rewind it can't follow", async () => {
+    const lines = [
+      JSON.stringify({ sessionId: "sess-1", directories: [projectRoot] }),
+      message("user", "the velvet plan"),
+      JSON.stringify({ $rewindTo: "unknown" }),
+      message("user", "the plain plan"),
+    ];
+    writeFileSync(path.join(chatsDir("proj"), "session.jsonl"), lines.join("\n"));
+    expect((await snapshot()).sessions?.[0]?.digest).toBe("user: the plain plan");
   });
 
   it("matches legacy sha256(root) project dirs and parses legacy monolithic .json", async () => {

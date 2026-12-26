@@ -61,6 +61,9 @@ describe("what the user allows from the terminal", () => {
       await runSessions(["on", "codex", "aider", "--root", root], deps());
       expect(sessionSources(root, home)).toEqual(["codex", "aider"]);
       expect(confirm.mock.calls[0]![0]).toMatch(/codex.*aider/);
+      // The excerpts go into every snapshot, and with it to whichever AI tool asks for one.
+      expect(confirm.mock.calls[0]![0]).toContain("go to the AI tools that use ctxfile here");
+      expect(confirm.mock.calls[0]![0]).not.toContain("nothing is sent");
       await runSessions(["off", "codex", "--root", root], deps());
       expect(sessionSources(root, home)).toEqual(["aider"]);
       expect(confirm).toHaveBeenCalledOnce();

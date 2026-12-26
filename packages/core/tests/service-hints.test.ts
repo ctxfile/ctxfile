@@ -9,6 +9,52 @@ import { createRuntime } from "../src/runtime.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SnapshotCache } from "../src/storage/cache.js";
 
+describe("a permission that changes while a snapshot is made", () => {
+  let dir: string;
+  let cache: SnapshotCache;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "cb-midway-"));
+    cache = new SnapshotCache(path.join(dir, "cache.db"));
+  });
+  afterEach(() => {
+    cache.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is what the snapshot goes by in the end, now and from the cache", async () => {
+    let on = true;
+    const chats: Connector = {
+      name: "chats",
+      isEnabled: () => on,
+      async snapshot() {
+        // The user turns the tool off while its chats are being read.
+        on = false;
+        return { sessions: [{ source: "codex", sessionId: "s", startedAt: null, lastActiveAt: null, turnCount: 1, digest: "the velvet plan" }] };
+      },
+    };
+    const service = createSnapshotService(loadConfig({ root: dir, env: {} }), { cache, connectors: [chats], summarizer: null });
+    expect(JSON.stringify(await service.getContext())).not.toContain("velvet plan");
+    expect(service.getCached()).not.toBeNull();
+    expect(JSON.stringify(service.getCached())).not.toContain("velvet plan");
+  });
+
+  it("is given up on when it never settles, without keeping anything", async () => {
+    let on = true;
+    const chats: Connector = { name: "chats", isEnabled: () => on, snapshot: () => Promise.resolve({}) };
+    const restless: Connector = {
+      name: "restless",
+      isEnabled: () => true,
+      async snapshot() {
+        on = !on;
+        return {};
+      },
+    };
+    const service = createSnapshotService(loadConfig({ root: dir, env: {} }), { cache, connectors: [chats, restless], summarizer: null });
+    await expect(service.getContext()).rejects.toThrow("Try again");
+    expect(service.latestCached()).toBeNull();
+  });
+});
+
 describe("service hints", () => {
   let dir: string;
   let store: IngestStore;

@@ -58,7 +58,7 @@ export async function buildContext(
   const ctx = emptyContext(config);
   const budget = new TokenBudget(config.tokenBudget);
 
-  const runs = connectors.map(async (connector): Promise<ConnectorStatus & { partial?: Partial<ContextObject> }> => {
+  const run = async (connector: Connector): Promise<ConnectorStatus & { partial?: Partial<ContextObject> }> => {
     const started = Date.now();
     emit({ type: "connector:start", name: connector.name });
     if (!connector.isEnabled(config)) {
@@ -81,9 +81,10 @@ export async function buildContext(
       emit({ type: "connector:done", connector: status });
       return status;
     }
-  });
+  };
 
-  for (const result of await Promise.all(runs)) {
+  const early = await Promise.all(connectors.map((connector) => (connector.first ? run(connector) : null)));
+  for (const result of await Promise.all(connectors.map((connector, i) => early[i] ?? run(connector)))) {
     const { partial, ...status } = result;
     ctx.meta.connectors.push(status);
     if (partial) mergePartial(ctx, partial);

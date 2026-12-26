@@ -29,21 +29,19 @@ const STATUS: Record<CapabilityStatus, { pill: PillStatus; label: string }> = {
 
 export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }: SettingsProps) {
   const { config, capabilities, permissions } = state;
-  /** Models named in the project's settings are asked only once the user said yes. */
+  const { notion, ollama, consult, telemetry } = config;
+  const models = consult.providers.filter(({ remote }) => remote);
+  /** What the project's settings name is used only once the user said yes. */
   const allowed = permissions.settings?.allowed ?? true;
 
-  const remoteOptIns: { label: string; detail: string; icon: IconName }[] = [
-    ...(config.notion.configured
-      ? [{ label: "Notion", detail: `${config.notion.pageCount} page${config.notion.pageCount === 1 ? "" : "s"}`, icon: "notion" as IconName }]
-      : []),
-    ...(allowed && config.ollama.summarize
-      ? [{ label: "Ollama summarize", detail: `${config.ollama.model ?? "default model"} @ ${config.ollama.baseUrl}`, icon: "cpu" as IconName }]
-      : []),
-    ...(allowed && config.consult.providers.length > 0
-      ? [{ label: "Consult providers", detail: config.consult.providers.map((p) => p.type).join(", "), icon: "consult" as IconName }]
-      : []),
-    ...(config.telemetry.enabled ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as IconName }] : []),
-  ];
+  const remoteOptIns: { label: string; detail: string; icon: IconName }[] = !allowed
+    ? []
+    : [
+        ...(notion.configured ? [{ label: "Notion", detail: `${notion.pageCount} page${notion.pageCount === 1 ? "" : "s"}`, icon: "notion" as const }] : []),
+        ...(ollama.summarize && ollama.remote ? [{ label: "Ollama summarize", detail: `${ollama.model ?? "default model"} @ ${ollama.baseUrl}`, icon: "cpu" as const }] : []),
+        ...(models.length > 0 ? [{ label: "Consult providers", detail: models.map(({ type }) => type).join(", "), icon: "consult" as const }] : []),
+        ...(telemetry.enabled ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as const }] : []),
+      ];
 
   return (
     <div className="view">
@@ -86,6 +84,13 @@ export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }:
 
       {permissions.settings !== null && !permissions.settings.allowed && (
         <AllowSettings request={permissions.settings} onAllowed={onSettingsAllowed} onServerGone={onServerGone} />
+      )}
+
+      {permissions.settings?.restart && (
+        <div className="banner banner-warn" role="status">
+          <Icon name="refresh" size={15} />
+          <span>Restart ctxfile, here and in your AI tools, so that it uses the data folder you allowed.</span>
+        </div>
       )}
 
       <div className="settings-grid">

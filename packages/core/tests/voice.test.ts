@@ -86,6 +86,13 @@ describe("transcribeAudio", () => {
     }
   });
 
+  it("doesn't take another program called whisper for whisper.cpp", () => {
+    const python = mkdtempSync(path.join(os.tmpdir(), "cb-voice-python-"));
+    program(path.join(python, "whisper"));
+    expect(findWhisper(configWith(), { PATH: python })).toMatchObject({ problem: expect.stringContaining("Install whisper.cpp") as unknown });
+    rmSync(python, { recursive: true, force: true });
+  });
+
   it("says how to install whisper.cpp when it isn't there, and starts nothing", async () => {
     const execFileImpl: ExecFileLike = () => Promise.reject(new Error("should not start"));
     await expect(transcribeAudio(audioPath, configWith(), [], { execFileImpl, env: { PATH: "" } })).rejects.toThrow("Install whisper.cpp");

@@ -44,6 +44,8 @@ export interface LocalTool {
   description: string;
   inputSchema: z.ZodRawShape;
   outputSchema?: z.ZodRawShape;
+  /** The playbooks may be others after it ran. */
+  changesPlaybooks?: boolean;
   run(args: unknown, signal?: AbortSignal): Promise<LocalToolResult>;
 }
 
@@ -159,6 +161,9 @@ function memoryTools({ stores }: LocalToolsDeps): LocalTool[] {
   ];
 }
 
+/** A long thread's newest sessions, so that a model can still read them. */
+const MAX_THREAD_SESSIONS = 50;
+
 function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[] {
   const { stores, ingest } = deps;
   return [
@@ -174,16 +179,15 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
         thread: z.string().optional().describe("Distill from this thread's sessions; omit for the most recent sessions"),
         limit: z.number().int().min(1).max(10).optional().describe("How many recent sessions when no thread is given (default 3)"),
       },
+      changesPlaybooks: true,
       failed: "The playbook could not be made. Try again.",
       async run({ thread, limit = 3 }, signal) {
         const providers = readyProviders(config, deps, "playbooks");
-        const all = ingest?.list(config.root) ?? [];
-        let sessions = all.slice(0, limit);
+        let sessions = ingest?.list(config.root).slice(0, limit) ?? [];
         if (thread) {
           const match = resolveThread(thread, ingest?.listThreads(config.root) ?? []);
           if (match.kind !== "resolved") throw new UserError(`no thread matches "${thread}"; list_threads shows what exists`);
-          const title = match.thread.title.toLowerCase();
-          sessions = all.filter((session) => session.threadTitle?.toLowerCase() === title);
+          sessions = ingest?.threadSessions(config.root, match.thread.id).slice(-MAX_THREAD_SESSIONS).reverse() ?? [];
         }
         if (sessions.length === 0) throw new UserError("There are no saved sessions to learn from yet; save_session adds one.");
         const candidates = await distillPlaybook(sessions, providers, { signal });
@@ -231,6 +235,7 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
       title: "Remove a Playbook",
       description: "Delete a distilled playbook by id.",
       inputSchema: { id },
+      changesPlaybooks: true,
       failed: MEMORY_FAILED,
       async run({ id: playbook }) {
         return say((await stores.savedPlaybooks())?.remove(playbook) ? `removed ${playbook}` : `no playbook with id ${playbook}`);

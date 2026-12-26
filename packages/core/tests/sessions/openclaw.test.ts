@@ -19,14 +19,19 @@ describe("openclaw session connector", () => {
   });
 
   function header(id: string, cwd: string): string {
+    last = null;
     return JSON.stringify({ type: "session", id, cwd, timestamp: "2026-07-10T08:00:00.000Z" });
   }
 
-  function message(role: string, text: string, timestamp = "2026-07-10T08:01:00.000Z"): string {
+  let last: string | null = null;
+  let count = 0;
+  /** Follows the entry before it, unless told otherwise. */
+  function message(role: string, text: string, { id = `e${(count += 1)}`, parentId = last, timestamp = "2026-07-10T08:01:00.000Z" }: { id?: string; parentId?: string | null; timestamp?: string } = {}): string {
+    last = id;
     return JSON.stringify({
       type: "message",
-      id: "e1",
-      parentId: null,
+      id,
+      parentId,
       timestamp,
       message: { role, content: [{ type: "text", text }] },
     });
@@ -89,6 +94,37 @@ describe("openclaw session connector", () => {
 
     const result = await snapshot();
     expect(result.sessions?.map((s) => s.sessionId)).toEqual(["xyz", "live"]);
+  });
+
+  describe("a conversation that went back and took another way", () => {
+    const digest = async () => (await snapshot()).sessions?.[0]?.digest;
+
+    it("is read along the way it is on now", async () => {
+      writeSession("main", "s.jsonl", [
+        header("s", projectRoot),
+        message("user", "start", { id: "a", parentId: null }),
+        message("assistant", "the velvet plan", { id: "b", parentId: "a" }),
+        message("assistant", "the plain plan", { id: "c", parentId: "a" }),
+        message("user", "go on", { id: "d", parentId: "c" }),
+      ]);
+      expect(await digest()).toBe("user: start\n---\nassistant: the plain plan\n---\nuser: go on");
+    });
+
+    it("ends where a leaf entry points", async () => {
+      writeSession("main", "s.jsonl", [
+        header("s", projectRoot),
+        message("user", "start", { id: "a", parentId: null }),
+        message("assistant", "the velvet plan", { id: "b", parentId: "a" }),
+        JSON.stringify({ type: "leaf", id: "l", parentId: "b", targetId: "a" }),
+      ]);
+      expect(await digest()).toBe("user: start");
+    });
+
+    it("is read in file order where entries don't say what they follow", async () => {
+      const plain = (role: string, text: string) => JSON.stringify({ type: "message", message: { role, content: text } });
+      writeSession("main", "s.jsonl", [header("s", projectRoot), plain("user", "one"), plain("assistant", "two")]);
+      expect(await digest()).toBe("user: one\n---\nassistant: two");
+    });
   });
 
   it("caps at maxSessions by file recency", async () => {

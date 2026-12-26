@@ -106,7 +106,7 @@ export async function runSessions(argv: string[], { homedir, confirm = confirmOn
 
   const chosen = named.length === 0 ? [...SESSION_SOURCES] : named.map(toSource);
   const next = command === "on" ? [...before, ...chosen] : before.filter((tool) => !chosen.includes(tool));
-  if (command === "on" && !(await confirm(`Let ctxfile read your chats from ${chosen.join(", ")} about ${where}? Secrets are removed, and nothing is sent anywhere.`))) {
+  if (command === "on" && !(await confirm(`Let ctxfile read your chats from ${chosen.join(", ")} about ${where}? Excerpts then go to the AI tools that use ctxfile here, with the secrets it recognizes taken out.`))) {
     out("ctxfile: nothing changed.");
     return;
   }

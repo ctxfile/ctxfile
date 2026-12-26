@@ -60,6 +60,7 @@ describe("the dashboard's local features", () => {
         hash: settingsRequest(config)!.hash,
         asks: ["send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com"],
         allowed: false,
+        restart: false,
       },
     });
     expect(getKey).not.toHaveBeenCalled();
@@ -83,6 +84,24 @@ describe("the dashboard's local features", () => {
     expect((await post("permissions/settings", {})).status).toBe(400);
     expect(await json(await post("permissions/settings", { hash: settingsRequest(config)!.hash }))).toEqual({ allowed: true });
     expect(settingsAllowed(config, home)).toBe(true);
+  });
+
+  it("says that ctxfile has to start again before it uses another data folder", async () => {
+    await start({ cacheDir: path.join(home, "elsewhere") });
+    const settings = async () => ((await json(await api("state"))) as { permissions: { settings: object } }).permissions.settings;
+    expect(await settings()).toMatchObject({ allowed: false, restart: false });
+    await post("permissions/settings", { hash: settingsRequest(config)!.hash });
+    expect(await settings()).toMatchObject({ allowed: true, restart: true });
+  });
+
+  it("tells which models are on this computer and which aren't", async () => {
+    await start({
+      ollama: { summarize: true },
+      consult: { providers: [{ type: "ollama", model: "m" }, { type: "ollama", model: "n", baseUrl: "http://models.example" }, { type: "anthropic" }] },
+    });
+    const { config: shown } = (await json(await api("state"))) as { config: { ollama: { remote: boolean }; consult: { providers: { remote: boolean }[] } } };
+    expect(shown.ollama.remote).toBe(false);
+    expect(shown.consult.providers.map(({ remote }) => remote)).toEqual([false, true, true]);
   });
 
   it("lists and forgets encrypted memories, and reads no key while there are none", async () => {

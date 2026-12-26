@@ -2,7 +2,7 @@
 // place and moves the same way, with fewer grains and simpler light.
 import { place, type Camera, type V3 } from "./camera";
 import { cast, ICON, loadMarks, tint, type Painter } from "./look";
-import { gathered, TALL, type MapStage } from "./stage";
+import { gathered, presence, TALL, type MapStage } from "./stage";
 
 const COUNTS = { core: 1_300, project: 240, thread: 90, all: 4_500, dust: 90 };
 const turn = Math.PI * 2;
@@ -286,6 +286,7 @@ function bodies(sheet: Sheet) {
     const point = points[index];
     if (!point) continue;
     const [at, light, color] = [placeOf(sheet, index), lightOf(sheet, index), tint(point)];
+    if (light <= 0.01) continue;
     const project = point.kind === "project";
     const middle = spot(sheet, at);
     if (middle.ahead) glow(sheet, middle, point.size * sheet.unit * middle.scale * 2, inkOf(sheet, color), 0.32 * light * middle.depth);
@@ -351,9 +352,9 @@ function marks(sheet: Sheet, icons: Record<"night" | "day", Icon[]>) {
     const point = stage.map.points[index];
     const place = point?.agent ? cast.indexOf(point.agent) : -1;
     const icon = icons[day ? "day" : "night"][place];
-    if (!point || !icon || !middle.ahead) continue;
     const light = Math.min(lightOf(sheet, index), 1);
-    const size = point.size * unit * middle.scale;
+    if (!point || !icon || !middle.ahead || light <= 0.01) continue;
+    const size = point.size * unit * middle.scale * presence(stage, index);
     glow(sheet, middle, size * 2.2, inkOf(sheet, tint(point)), 0.28 * light);
     context.globalCompositeOperation = "source-over";
     context.globalAlpha = (0.35 + 0.65 * light) * strength;

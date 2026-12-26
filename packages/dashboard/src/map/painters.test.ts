@@ -79,6 +79,20 @@ describe("map on a plain canvas", () => {
     expect(numbers.every(Number.isFinite)).toBe(true);
   });
 
+  it("draws no icon of an agent that is switched off", async () => {
+    const { context, calls } = fakeContext();
+    const painter = await flatPainter(canvasWith(context));
+    painter?.resize(1200, 800);
+    const stage = chosenStage();
+    stage.hidden = map.points.map(({ kind }) => kind === "agent");
+    for (let frame = 0; frame < 120; frame++) advanceMap(stage, 1 / 60, 1.5, false);
+    calls.clear();
+    painter?.paint(stage, mapCamera(stage), 1);
+    // Icons are drawn from a canvas of their own size, unlike the small pictures of light.
+    const large = calls.get("drawImage")?.filter(([picture]) => (picture as HTMLCanvasElement).width === ICON) ?? [];
+    expect(large).toHaveLength(0);
+  });
+
   it("still draws the map when the icons can't be loaded", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("", { status: 404 }))));
     const { context, calls } = fakeContext();

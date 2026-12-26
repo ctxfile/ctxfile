@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import sample from "../demo/memory-map.json";
 import type { MemoryMap } from "../lib/types";
@@ -69,6 +69,29 @@ describe("Map scene", () => {
     rerender(scene(false, true));
     draw(4);
     expect(new Set(days)).toEqual(new Set([0]));
+  });
+
+  it("draws nothing more with reduced motion until something changes", async () => {
+    // React shows the names after a picture, and that needs another one.
+    const settle = () => [10, 10, 10].forEach(draw);
+    const { rerender } = render(scene(false, true));
+    await opened();
+    settle();
+    expect(days.length).toBeGreaterThan(0);
+    expect(frames).toHaveLength(0);
+    days.length = 0;
+    fireEvent.keyDown(screen.getByRole("application"), { key: "ArrowLeft" });
+    settle();
+    expect(days.length).toBeGreaterThan(0);
+    expect(frames).toHaveLength(0);
+    days.length = 0;
+    rerender(scene(true, true));
+    settle();
+    expect(days.at(-1)).toBe(1);
+    expect(frames).toHaveLength(0);
+    rerender(scene(true, false));
+    settle();
+    expect(frames.length).toBeGreaterThan(0);
   });
 
   it("opens the canvas only once when it is started twice, so the first can't close what the second draws on", async () => {

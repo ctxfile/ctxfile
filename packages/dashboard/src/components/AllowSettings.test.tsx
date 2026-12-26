@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api, ApiError, ServerGoneError } from "../lib/api";
 import { AllowSettings } from "./AllowSettings";
 
-const REQUEST = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com", "run the program ./whisper"], allowed: false };
+const REQUEST = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com", "run the program ./whisper"], allowed: false, restart: false };
 
 function show() {
   const props = { request: REQUEST, onAllowed: vi.fn(), onServerGone: vi.fn() };

@@ -12,8 +12,10 @@ import { createTranscriptConnector, textFromContent, type TranscriptFile } from 
  * (sha256 of the root path, later a registry short id), so we ENUMERATE all
  * project dirs and match each session's own metadata (`directories`,
  * `projectHash`) against the target root instead of computing a lookup.
- * Formats: current append-only .jsonl (metadata first line, `$set`/`$rewindTo`
- * control records) and the legacy monolithic .json with `messages: []`.
+ * Formats: current append-only .jsonl (metadata first line, then messages, of
+ * which a later one with the same id replaces the earlier, and the control
+ * records `$set`, `$patch` and `$rewindTo`, which removes a message and all
+ * after it) and the legacy monolithic .json with `messages: []`.
  */
 
 export interface GeminiConnectorOptions {
@@ -24,9 +26,21 @@ export interface GeminiConnectorOptions {
 }
 
 interface GeminiMessage {
+  id?: string;
   type?: string;
   content?: unknown;
   timestamp?: string;
+}
+
+interface GeminiPatch extends Pick<GeminiMessage, "id" | "content"> {
+  updates?: Pick<GeminiMessage, "id" | "content">[];
+  removeIds?: string[];
+}
+
+interface GeminiRecord extends GeminiMessage {
+  $set?: { messages?: GeminiMessage[] };
+  $patch?: GeminiPatch;
+  $rewindTo?: string;
 }
 
 interface GeminiMeta {
@@ -57,6 +71,40 @@ function matchesRoot(meta: GeminiMeta | null, dirName: string, root: string): bo
   const rootHash = sha256Hex(root);
   if (meta?.projectHash === rootHash) return true;
   return dirName === rootHash;
+}
+
+/** The messages of an append-only file as they are in the end. */
+class GeminiHistory {
+  /** One without an id is its own key, so nothing replaces or removes it by mistake. */
+  private readonly messages = new Map<unknown, GeminiMessage>();
+
+  add(record: GeminiRecord): void {
+    if (typeof record.$rewindTo === "string") this.rewind(record.$rewindTo);
+    else if (record.$patch) this.patch(record.$patch);
+    else if (record.$set) {
+      if (!Array.isArray(record.$set.messages)) return;
+      this.messages.clear();
+      for (const message of record.$set.messages) this.add(message);
+    } else if (typeof record.type === "string") this.messages.set(record.id ?? record, record);
+  }
+
+  /** Takes a message out with all after it. When it isn't there, nobody can tell what was taken out, so everything goes. */
+  private rewind(id: string): void {
+    const ids = [...this.messages.keys()];
+    for (const gone of ids.slice(Math.max(0, ids.indexOf(id)))) this.messages.delete(gone);
+  }
+
+  private patch({ updates, removeIds, ...own }: GeminiPatch): void {
+    for (const { id, content } of [own, ...(Array.isArray(updates) ? updates : [])]) {
+      const message = this.messages.get(id);
+      if (message && content !== undefined) this.messages.set(id, { ...message, content });
+    }
+    for (const id of Array.isArray(removeIds) ? removeIds : []) this.messages.delete(id);
+  }
+
+  turns(): Turn[] {
+    return [...this.messages.values()].map(recordToTurn).filter((turn): turn is Turn => turn !== null);
+  }
 }
 
 function recordToTurn(record: GeminiMessage): Turn | null {
@@ -131,21 +179,16 @@ export function createGeminiConnector(options: GeminiConnectorOptions = {}): Con
             /* fall through to line scan */
           }
         }
-        const turns: Turn[] = [];
+        const history = new GeminiHistory();
         for (const line of raw.split("\n")) {
           if (!line.trim()) continue;
-          let record: GeminiMessage & Record<string, unknown>;
           try {
-            record = JSON.parse(line) as GeminiMessage & Record<string, unknown>;
+            history.add(JSON.parse(line) as GeminiRecord);
           } catch {
-            continue;
+            continue; // a line cut off, or something new
           }
-          // Skip the metadata first line and $set/$rewindTo control records.
-          if ("$set" in record || "$rewindTo" in record) continue;
-          const turn = recordToTurn(record);
-          if (turn) turns.push(turn);
         }
-        return turns;
+        return history.turns();
       },
     },
     options

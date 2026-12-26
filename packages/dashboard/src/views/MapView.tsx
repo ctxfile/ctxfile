@@ -79,13 +79,16 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
   const typed = query.trim() !== "";
   const found = useMemo(() => search(map, query).filter((index) => !off.has(map.points[index]?.kind ?? "core")), [map, off, query]);
   const matches = useMemo(() => {
-    if (!typed && !off.size) return undefined;
+    if (!typed) return undefined;
     const lit = new Set(found);
     return map.points.map((_, index) => lit.has(index));
-  }, [found, map, off, typed]);
+  }, [found, map, typed]);
+  const hidden = useMemo(() => (off.size ? map.points.map(({ kind }) => off.has(kind)) : undefined), [map, off]);
 
   const choose = useCallback((index?: number) => setChosenId(index === undefined ? undefined : map.points[index]?.id), [map]);
   const open = (index: number) => {
+    // A link in a card can lead to a kind that is switched off.
+    setOff((old) => new Set([...old].filter((kind) => kind !== map.points[index]?.kind)));
     setQuery("");
     setListing(false);
     choose(index);
@@ -96,12 +99,14 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
     setChosenId(undefined);
     page.current?.querySelector<HTMLElement>(".map__scene")?.focus({ preventScroll: true });
   };
-  const toggle = (kind: MapKind) =>
+  const toggle = (kind: MapKind) => {
+    if (point?.kind === kind) setChosenId(undefined);
     setOff((old) => {
       const next = new Set(old);
       if (!next.delete(kind)) next.add(kind);
       return next;
     });
+  };
   const parts = legend(map);
 
   if (problem === "off" && !loaded) {
@@ -126,6 +131,7 @@ export function MapView({ root, theme, onNavigate, onServerGone }: MapViewProps)
         map={map}
         chosen={chosen}
         matches={matches}
+        hidden={hidden}
         card={!!point}
         still={still}
         day={theme === "light"}

@@ -10,6 +10,7 @@ import type { SnapshotService } from "../engine/service.js";
 import { extractJsonPayload, memoryImportPrompt, memoryInputSchema, withMemoryDefaults } from "../memory.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import type { MemoryListScope, MemoryListStatus, MemoryStore } from "../storage/memory-store.js";
+import { isThisComputer, providerTarget } from "../permissions.js";
 import { readTasksSwitch, writeTasksSwitch } from "../storage/task-store.js";
 import {
   isOpenState,
@@ -138,8 +139,8 @@ function buildState(deps: UiServerDeps): unknown {
       include: config.include,
       exclude: config.exclude,
       notion: { configured: config.notion.token !== null, pageCount: config.notion.pageIds.length },
-      ollama: { summarize: config.ollama.summarize, model: config.ollama.model, baseUrl: config.ollama.baseUrl },
-      consult: { providers: config.consult.providers.map((p) => ({ type: p.type, model: p.model ?? null })) },
+      ollama: { summarize: config.ollama.summarize, model: config.ollama.model, baseUrl: config.ollama.baseUrl, remote: !isThisComputer(config.ollama.baseUrl) },
+      consult: { providers: config.consult.providers.map((p) => ({ type: p.type, model: p.model ?? null, remote: !isThisComputer(providerTarget(p, config).url) })) },
       voice: { configured: config.voice.whisperPath !== null && config.voice.modelPath !== null },
       telemetry: { enabled: config.telemetry.enabled },
     },

@@ -159,7 +159,8 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
   const summary = summarize && !isThisComputer(baseUrl) ? `send this project's content to ${singleLine(baseUrl)}` : null;
   if (summary !== null && !asks.includes(summary)) asks.push(summary);
   const program = whisperProgram(config);
-  const { modelPath, audioDir } = config.voice;
+  // Links are followed: a harmless name in the project can lead anywhere.
+  const [modelPath, audioDir] = [config.voice.modelPath, config.voice.audioDir].map((place) => (place === null ? null : futurePath(place)));
   if (program) asks.push(`run the program ${singleLine(program)}`);
   if (modelPath) asks.push(`use the speech model ${singleLine(modelPath)}`);
   if (audioDir) asks.push(`read audio files in ${singleLine(audioDir)}`);
@@ -180,7 +181,7 @@ export function settingsRequest(config: ResolvedConfig): SettingsRequest | null 
   if (asks.length === 0) return null;
   const named = {
     consult: config.consult.providers,
-    voice: config.voice,
+    voice: { whisperPath: config.voice.whisperPath, modelPath, audioDir },
     ollama: baseUrl,
     summary: summary !== null,
     vaults,

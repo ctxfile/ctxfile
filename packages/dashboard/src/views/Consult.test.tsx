@@ -7,7 +7,7 @@ import { Consult } from "./Consult";
 vi.mock("../lib/sse", async (original) => ({ ...(await original<typeof import("../lib/sse")>()), streamSse: vi.fn() }));
 
 const READY = { status: "ready", detail: "2 of 2 models can be asked." } as const;
-const SETTINGS = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"], allowed: false };
+const SETTINGS = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"], allowed: false, restart: false };
 
 function show(props: Partial<Parameters<typeof Consult>[0]> = {}) {
   const all = { capability: READY, settings: null, providers: [{ type: "anthropic", model: null }], onSettingsAllowed: vi.fn(), onServerGone: vi.fn(), ...props };

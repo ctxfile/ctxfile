@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getOrCreateKey, type KeyEntry } from "../src/memory/keychain.js";
 
@@ -41,6 +42,26 @@ describe("the key to encrypted memory", () => {
     expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true })).toEqual(key);
     expect(save).toHaveBeenCalledOnce();
     expect(existsSync(keyFile())).toBe(false);
+  });
+
+  it("gives two programs that start for the first time together the same key", async () => {
+    const { save, openEntry } = keychain();
+    const start = () => getOrCreateKey({ homedir: home, openEntry, hasData: () => false });
+    const [one, other] = await Promise.all([start(), start()]);
+    expect(other).toEqual(one);
+    expect(save).toHaveBeenCalledOnce();
+    expect(await start()).toEqual(one);
+  });
+
+  it("makes no key while another program is making one", async () => {
+    const { save, openEntry } = keychain();
+    mkdirSync(path.join(home, ".ctxfile"));
+    const other = new Database(path.join(home, ".ctxfile", "memory.lock"));
+    other.exec("BEGIN EXCLUSIVE");
+    await expect(getOrCreateKey({ homedir: home, openEntry, patience: 50 })).rejects.toThrow("Try again");
+    expect(save).not.toHaveBeenCalled();
+    other.close();
+    expect(await getOrCreateKey({ homedir: home, openEntry, patience: 50 })).toHaveLength(32);
   });
 
   it("carries the key over from the name ctxfile had before", async () => {

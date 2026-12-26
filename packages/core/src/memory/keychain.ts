@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { UserError } from "../user-error.js";
 
 const SERVICE = "ctxfile";
@@ -24,6 +25,8 @@ export interface KeyOptions {
   opens?: (key: Buffer) => boolean;
   homedir?: string;
   openEntry?: (service: string) => KeyEntry | Promise<KeyEntry>;
+  /** How long to wait while another program makes the first key, in milliseconds. */
+  patience?: number;
 }
 
 /** Encrypted memory can't be opened right now. */
@@ -85,55 +88,66 @@ function findFileKey(homedir: string): Buffer | null {
   return legacy;
 }
 
-type Lookup = { state: "found"; key: Buffer } | { state: "none"; entry: KeyEntry } | { state: "unreadable" };
+interface Keychain {
+  current: KeyEntry;
+  /** Under the name from before ctxfile. */
+  former: KeyEntry;
+}
 
-async function findKeychainKey(openEntry: NonNullable<KeyOptions["openEntry"]>): Promise<Lookup> {
-  let entry: KeyEntry;
+async function openKeychain(openEntry: NonNullable<KeyOptions["openEntry"]>): Promise<Keychain | null> {
+  try {
+    return { current: await openEntry(SERVICE), former: await openEntry(LEGACY_SERVICE) };
+  } catch {
+    return null;
+  }
+}
+
+type Lookup = { state: "found"; key: Buffer } | { state: "none" } | { state: "unreadable" };
+
+function findKeychainKey(keychain: Keychain | null): Lookup {
+  if (!keychain) return { state: "unreadable" };
+  const { current, former } = keychain;
   let stored: string | null;
   let old: string | null = null;
   try {
-    entry = await openEntry(SERVICE);
-    stored = entry.getPassword();
-    if (stored === null) old = (await openEntry(LEGACY_SERVICE)).getPassword();
+    stored = current.getPassword();
+    if (stored === null) old = former.getPassword();
   } catch {
     return { state: "unreadable" };
   }
   if (stored !== null) return { state: "found", key: parseKey(stored, "in the keychain") };
-  if (old === null) return { state: "none", entry };
+  if (old === null) return { state: "none" };
   const key = parseKey(old, "in the keychain");
   try {
-    entry.setPassword(old);
+    current.setPassword(old);
   } catch {
     // The old entry still works, so there is another chance next time.
   }
   return { state: "found", key };
 }
 
-/**
- * The 32-byte key to encrypted memory: from the OS keychain, or from a file
- * only the user can read where there is none. A new key is made only while
- * nothing is encrypted. After that a key that can't be found, or that doesn't
- * open what is there, is an error: with another one, what the user stored would
- * seem forgotten.
- */
-export async function getOrCreateKey(options: KeyOptions = {}): Promise<Buffer> {
-  const { homedir = os.homedir(), hasData = () => false, opens = () => true, openEntry = openKeychainEntry } = options;
-  const keychain = await findKeychainKey(openEntry);
-  if (keychain.state === "found" && opens(keychain.key)) return keychain.key;
+type Search = Required<Pick<KeyOptions, "hasData" | "opens" | "homedir">> & { keychain: Keychain | null };
+
+/** The key that is there already; null when there is none yet and nothing it would have to open. */
+function findKey({ keychain, homedir, hasData, opens }: Search): Buffer | null {
+  const found = findKeychainKey(keychain);
+  if (found.state === "found" && opens(found.key)) return found.key;
   const fileKey = findFileKey(homedir);
   if (fileKey && opens(fileKey)) return fileKey;
+  if (!hasData()) return null;
+  throw new KeyUnavailableError(
+    found.state === "unreadable"
+      ? "ctxfile can't read the key to its encrypted memory. Unlock your keychain and try again."
+      : "ctxfile has encrypted memory here, but its key is missing. Restore the \"ctxfile\" keychain entry, or move memory.db and playbooks.db away to start over."
+  );
+}
 
-  if (hasData()) {
-    throw new KeyUnavailableError(
-      keychain.state === "unreadable"
-        ? "ctxfile can't read the key to its encrypted memory. Unlock your keychain and try again."
-        : "ctxfile has encrypted memory here, but its key is missing. Restore the \"ctxfile\" keychain entry, or move memory.db and playbooks.db away to start over."
-    );
-  }
-  if (keychain.state === "none") {
+function createKey({ keychain, homedir }: Search): Buffer {
+  // A key that is there but opens nothing here belongs to something else, so it stays.
+  if (keychain && findKeychainKey(keychain).state === "none") {
     try {
-      keychain.entry.setPassword(randomBytes(KEY_BYTES).toString("base64"));
-      const saved = keychain.entry.getPassword();
+      keychain.current.setPassword(randomBytes(KEY_BYTES).toString("base64"));
+      const saved = keychain.current.getPassword();
       if (saved !== null) return parseKey(saved, "in the keychain");
     } catch {
       // It can be read but not written, so the file has to do.
@@ -141,4 +155,38 @@ export async function getOrCreateKey(options: KeyOptions = {}): Promise<Buffer> 
   }
   console.error("ctxfile: no OS keychain here; keeping the memory key in ~/.ctxfile/memory.key, readable by you only");
   return getOrCreateFileKey(path.join(homedir, ".ctxfile", "memory.key"));
+}
+
+/**
+ * Runs `work` while no other ctxfile on this computer does. SQLite holds the
+ * lock, so the system lets go of it when a program dies. `work` has to be
+ * done when it returns.
+ */
+function alone<T>(homedir: string, patience: number, work: () => T): T {
+  const dir = path.join(homedir, ".ctxfile");
+  mkdirSync(dir, { recursive: true });
+  const lock = new Database(path.join(dir, "memory.lock"), { timeout: patience });
+  try {
+    return lock.transaction(work).exclusive();
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code !== "string" || !code.startsWith("SQLITE_BUSY")) throw error;
+    throw new KeyUnavailableError("Another ctxfile is setting up encrypted memory right now. Try again in a moment.");
+  } finally {
+    lock.close();
+  }
+}
+
+/**
+ * The 32-byte key to encrypted memory: from the OS keychain, or from a file
+ * only the user can read where there is none. A new key is made only while
+ * nothing is encrypted, and by one program at a time: AI tools often start
+ * together. After that a key that can't be found, or that doesn't open what is
+ * there, is an error: with another one, what the user stored would seem
+ * forgotten.
+ */
+export async function getOrCreateKey(options: KeyOptions = {}): Promise<Buffer> {
+  const { homedir = os.homedir(), hasData = () => false, opens = () => true, openEntry = openKeychainEntry, patience = 10_000 } = options;
+  const search: Search = { homedir, hasData, opens, keychain: await openKeychain(openEntry) };
+  return findKey(search) ?? alone(homedir, patience, () => findKey(search) ?? createKey(search));
 }

@@ -23,14 +23,40 @@ describe("Settings", () => {
 
   it("counts what may leave this computer only once the user said yes", () => {
     const { config } = dashboardState();
-    const wants = { ...config, consult: { providers: [{ type: "anthropic", model: null }] }, ollama: { summarize: true, model: "m", baseUrl: "http://models.example" } };
-    const request = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"] };
+    const wants = { ...config, consult: { providers: [{ type: "anthropic", model: null, remote: true }] }, ollama: { summarize: true, model: "m", baseUrl: "http://models.example", remote: true }, notion: { configured: true, pageCount: 2 }, telemetry: { enabled: true } };
+    const request = { hash: "a".repeat(64), asks: ["send this project's content to https://api.anthropic.com"], restart: false };
     const { rerender } = render(<Settings state={dashboardState({ config: wants, permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: false } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
     expect(screen.getByText("Fully local")).toBeInTheDocument();
     expect(screen.getByText("Connectors").closest("section")!.textContent).not.toContain("Consult");
     rerender(<Settings state={dashboardState({ config: wants, permissions: { sessions: { tools: [], on: [] }, settings: { ...request, allowed: true } } })} onNavigate={vi.fn()} onSettingsAllowed={vi.fn()} onServerGone={vi.fn()} />);
     expect(screen.getByText("Network calls enabled")).toBeInTheDocument();
-    expect(screen.getByText("Consult providers")).toBeInTheDocument();
+    const gauge = within(screen.getByRole("region", { name: "Network activity" }));
+    for (const label of ["Consult providers", "Ollama summarize", "Notion", "Telemetry"]) expect(gauge.getByText(label)).toBeInTheDocument();
+    expect(gauge.getByText("4")).toBeInTheDocument();
+  });
+
+  it("doesn't count models that run on this computer", () => {
+    const { config } = dashboardState();
+    show({
+      config: {
+        ...config,
+        ollama: { summarize: true, model: "m", baseUrl: "http://127.0.0.1:11434", remote: false },
+        consult: { providers: [{ type: "ollama", model: "m", remote: false }] },
+      },
+    });
+    expect(screen.getByText("Fully local")).toBeInTheDocument();
+  });
+
+  it("names only the models that are somewhere else", () => {
+    const { config } = dashboardState();
+    show({ config: { ...config, consult: { providers: [{ type: "ollama", model: "m", remote: false }, { type: "anthropic", model: null, remote: true }] } } });
+    expect(screen.getByText("anthropic")).toBeInTheDocument();
+  });
+
+  it("says that ctxfile has to start again before it uses the data folder that was allowed", () => {
+    const settings = { hash: "a".repeat(64), asks: ["keep ctxfile's data in /elsewhere"], allowed: true, restart: true };
+    show({ permissions: { sessions: { tools: [], on: [] }, settings } });
+    expect(screen.getByRole("status")).toHaveTextContent("Restart ctxfile");
   });
 
   it("opens the page of a feature", () => {
@@ -40,14 +66,14 @@ describe("Settings", () => {
   });
 
   it("asks for the user's OK for what the project's settings name, until they gave it", () => {
-    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: false };
+    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: false, restart: false };
     show({ permissions: { sessions: { tools: [], on: [] }, settings } });
     expect(screen.getByText("run the program ./whisper")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Allow for this project" })).toBeInTheDocument();
   });
 
   it("doesn't ask again once it is allowed", () => {
-    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: true };
+    const settings = { hash: "a".repeat(64), asks: ["run the program ./whisper"], allowed: true, restart: false };
     show({ permissions: { sessions: { tools: [], on: [] }, settings } });
     expect(screen.queryByRole("button", { name: "Allow for this project" })).not.toBeInTheDocument();
   });

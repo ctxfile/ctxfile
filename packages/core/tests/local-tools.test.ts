@@ -4,14 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { PromptListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, type ServeScope } from "../src/config.js";
 import type { Provider } from "../src/consult/providers.js";
 import { KeyUnavailableError } from "../src/memory/keychain.js";
 import { openEncryptedStores } from "../src/memory/stores.js";
 import { allowSettings, settingsRequest, setSessionSources } from "../src/permissions.js";
 import { createRuntime } from "../src/runtime.js";
-import { createServerForRuntime } from "../src/server.js";
+import { createServer, createServerForRuntime } from "../src/server.js";
 
 const LOCAL_TOOLS = [
   "consult",
@@ -98,6 +99,65 @@ describe("the tools for this computer only", () => {
     const names = (await remote.client.listTools()).tools.map(({ name }) => name);
     expect(names.filter((name) => LOCAL_TOOLS.includes(name))).toEqual([]);
     expect((await remote.call("get_context")).text).not.toContain("velvet plan");
+  });
+
+  it("offers none of them to a connection with limited scopes", async () => {
+    const config = loadConfig({ root, env: {}, homedir: home });
+    const connectTo = async (scopes?: ServeScope[]) => {
+      const server = createServer(config, { homedir: home, cache: null, ...(scopes ? { scopes } : {}) });
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await server.connect(remote);
+      const client = new Client({ name: "scoped", version: "0" });
+      await client.connect(local);
+      clients.push(client);
+      return (await client.listTools()).tools.map(({ name }) => name).filter((name) => LOCAL_TOOLS.includes(name));
+    };
+    expect(await connectTo(["read:context"])).toEqual([]);
+    expect(await connectTo()).toHaveLength(LOCAL_TOOLS.length);
+  });
+
+  it("asks for the user's OK, and keeps the key, where the caller's home folder is", async () => {
+    writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify({ consult: { providers: [{ type: "ollama", model: "m", baseUrl: "http://127.0.0.1:9" }] }, voice: { audioDir: home } }));
+    const config = loadConfig({ root, env: {}, homedir: home });
+    allowSettings(config, settingsRequest(config)!.hash, home);
+    const server = createServer(config, { homedir: home, cache: null });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    const client = new Client({ name: "elsewhere", version: "0" });
+    await client.connect(local);
+    clients.push(client);
+    const result = await client.callTool({ name: "transcribe_voice", arguments: { audioPath: path.join(home, "none.wav") } });
+    expect(JSON.stringify(result.content)).toContain("audio file not found");
+  });
+
+  it("learns from every session of a named thread, however old", async () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const ask = vi.fn((_context: string, _question: string) => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it."));
+    const { call, runtime } = await connect({ settings, ok: true, providers: [{ name: "a", ask }] });
+    await call("save_session", { thread: "Release", summary: "The very old release notes." });
+    const { ingest } = runtime;
+    for (let i = 0; i < 60; i += 1) {
+      const session = { summary: `later ${i}`, thread: "Other", key_decisions: [], files_touched: [], open_items: [] };
+      ingest!.ingest(root, { ctxfile_ingest_schema: "2", source: { harness: "codex" }, session }, Date.now() + 1_000 + i, "ingest_context");
+    }
+    expect((await call("distill_playbook", { thread: "Release" })).text).toContain("Ship a release");
+    expect(ask.mock.calls[0]!.join("\n")).toContain("The very old release notes.");
+  });
+
+  it("offers a new playbook as a prompt at once, and no longer once it is removed", async () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const distiller: Provider = { name: "a", ask: () => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it.") };
+    const { client, call } = await connect({ settings, ok: true, providers: [distiller] });
+    const changed = vi.fn();
+    client.setNotificationHandler(PromptListChangedNotificationSchema, changed);
+    const titles = async () => (await client.listPrompts()).prompts.map(({ title }) => title);
+    await call("save_session", { thread: "Release", summary: "Tagged and published 1.0." });
+    expect(await titles()).not.toContain("Ship a release");
+    const { text } = await call("distill_playbook");
+    expect(await titles()).toContain("Ship a release");
+    expect(changed).toHaveBeenCalled();
+    await call("rm_playbook", { id: /\[([^\]]+)\]/.exec(text)![1]! });
+    expect(await titles()).not.toContain("Ship a release");
   });
 
   it("shows the chats of another tool from the moment the user allows it, and no longer once they don't", async () => {

@@ -127,7 +127,7 @@ function AgentMemory({ onServerGone }: MemoryProps) {
 
       <div className="trust-strip">
         <Icon name="shield" size={13} />
-        <span>AES-256-GCM at rest · key in the OS keychain · every entry carries provenance</span>
+        <span>AES-256-GCM at rest · key in your keychain, or in a file only you can read where there is none · every entry carries provenance</span>
       </div>
 
       {error !== null && (

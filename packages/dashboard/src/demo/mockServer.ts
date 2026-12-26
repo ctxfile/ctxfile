@@ -47,7 +47,7 @@ const SETTINGS_REQUEST = {
     "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",
     "send this project's content, with the key in OPENROUTER_API_KEY, to https://openrouter.ai/api/v1",
   ],
-  allowed: true,
+  allowed: true, restart: false,
 };
 
 const CONNECTORS: ConnectorStatus[] = [
@@ -87,11 +87,11 @@ function state(): DashboardState {
       include: [],
       exclude: [],
       notion: { configured: false, pageCount: 0 },
-      ollama: { summarize: true, model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434" },
+      ollama: { summarize: true, model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434", remote: false },
       consult: {
         providers: [
-          { type: "anthropic", model: "claude-sonnet-5" },
-          { type: "openrouter", model: "openrouter/auto" },
+          { type: "anthropic", model: "claude-sonnet-5", remote: true },
+          { type: "openrouter", model: "openrouter/auto", remote: true },
         ],
       },
       voice: { configured: false },

@@ -30,6 +30,8 @@ export interface SettingsRequest {
   hash: string;
   asks: string[];
   allowed: boolean;
+  /** Allowed, but ctxfile has to start again before it uses the data folder they name. */
+  restart: boolean;
 }
 
 export interface Permissions {
@@ -44,8 +46,9 @@ export interface DashboardConfig {
   include: string[];
   exclude: string[];
   notion: { configured: boolean; pageCount: number };
-  ollama: { summarize: boolean; model: string | null; baseUrl: string };
-  consult: { providers: { type: string; model: string | null }[] };
+  ollama: { summarize: boolean; model: string | null; baseUrl: string; remote: boolean };
+  /** Remote ones are not on this computer. */
+  consult: { providers: { type: string; model: string | null; remote: boolean }[] };
   voice: { configured: boolean };
   telemetry: { enabled: boolean };
 }

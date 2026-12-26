@@ -19,6 +19,8 @@ interface MapSceneProps {
   chosen?: number;
   /** When set, only these stay lit. */
   matches?: boolean[];
+  /** Switched off, so not on the map at all. */
+  hidden?: boolean[];
   /** A card is showing. The map moves out of its way: to the left, or up when there is no room beside it. */
   card: boolean;
   still: boolean;
@@ -28,6 +30,9 @@ interface MapSceneProps {
   /** Nothing when the click hit empty space. */
   onChoose: (index?: number) => void;
 }
+/** With reduced motion nothing moves by itself. A few pictures show every change, names included, and then drawing rests. */
+const SETTLE = 6;
+
 interface Size {
   width: number;
   height: number;
@@ -56,23 +61,26 @@ export function MapScene(props: MapSceneProps) {
   const [named, setNamed] = useState<number[]>([]);
   // The computer can take the graphics card away, for example after sleep. After a few times the plain drawing takes over.
   const [losses, setLosses] = useState(0);
+  const wake = useRef(() => {});
 
   useEffect(() => {
     latest.current = props;
+    wake.current();
   });
   useEffect(() => show(stage, map), [map, stage]);
 
   const step = useCallback(
     (elapsed: number) => {
-      const { chosen, matches, card, still: calm, day } = latest.current;
+      const { chosen, matches, hidden, card, still: calm, day } = latest.current;
       const { width, height } = size.current;
       if (chosen !== stage.chosen) choose(stage, chosen);
       stage.matches = matches;
+      stage.hidden = hidden;
       stage.covered = !card ? [0, 0] : width < CARD.beside ? [0, CARD.height] : [CARD.width / width, 0];
       stage.day = daylight(stage.day, day ? 1 : 0, elapsed, calm);
       advanceMap(stage, elapsed, width / height, calm);
       const camera = mapCamera(stage);
-      const next = nameMap(stage, { camera, width, height, elapsed, most: width < 700 ? 12 : 22 });
+      const next = nameMap(stage, { camera, width, height, elapsed, most: width < 700 ? 12 : 22, still: calm });
       for (const { index, x, y, light, strong } of next) {
         const name = names.current.get(index);
         if (!name) continue;
@@ -101,15 +109,18 @@ export function MapScene(props: MapSceneProps) {
       if (!painter) return;
       density = Math.min(window.devicePixelRatio || 1, sharpness[level] ?? 1, painter.limit / Math.max(width, height));
       painter.resize(Math.max(1, Math.round(width * density)), Math.max(1, Math.round(height * density)));
+      wake.current();
     };
     const pace = createPace();
     let last = 0;
+    let left = SETTLE;
     const draw = (now: number) => {
-      request = requestAnimationFrame(draw);
+      request = latest.current.still && left <= 0 ? 0 : requestAnimationFrame(draw);
       const elapsed = last ? (now - last) / 1000 : 1 / 60;
-      // Sixty pictures a second are plenty, and half as many when nothing should move.
-      if (last && elapsed < (latest.current.still ? 1 / 31 : 1 / 62)) return;
+      // Sixty pictures a second are plenty.
+      if (last && elapsed < 1 / 62) return;
       last = now;
+      left -= 1;
       if (count(pace, elapsed) && level < sharpness.length - 1) {
         level += 1;
         fit();
@@ -134,14 +145,21 @@ export function MapScene(props: MapSceneProps) {
         return;
       }
       painter = opened;
+      wake.current = () => {
+        left = SETTLE;
+        if (request) return;
+        last = 0;
+        request = requestAnimationFrame(draw);
+      };
       fit();
-      request = requestAnimationFrame(draw);
+      wake.current();
       void lost?.then(() => {
         if (!closed) setLosses((times) => times + 1);
       });
     });
     return () => {
       closed = true;
+      wake.current = () => {};
       cancelAnimationFrame(request);
       watcher.disconnect();
       document.removeEventListener("visibilitychange", sharpen);
@@ -157,12 +175,13 @@ export function MapScene(props: MapSceneProps) {
       // Pinching on a trackpad arrives as a wheel with the control key held.
       const lines = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 24 : 1;
       zoom(stage, Math.exp(Math.max(-60, Math.min(event.deltaY * lines, 60)) * (event.ctrlKey ? 0.012 : 0.0028)));
+      wake.current();
     };
     room?.addEventListener("wheel", turn, { passive: false });
     return () => room?.removeEventListener("wheel", turn);
   }, [stage]);
 
-  const handlers = usePointers(stage, size, onChoose);
+  const handlers = usePointers({ stage, size, wake, onChoose });
   const press = (event: KeyboardEvent) => {
     const turns: Record<string, () => void> = {
       ArrowLeft: () => orbit(stage, -0.22, 0),
@@ -178,6 +197,7 @@ export function MapScene(props: MapSceneProps) {
     event.preventDefault();
     event.stopPropagation();
     move();
+    wake.current();
   };
 
   return (
@@ -210,8 +230,13 @@ interface Pointer {
   x: number;
   y: number;
 }
+interface Pointers extends Pick<MapSceneProps, "onChoose"> {
+  stage: MapStage;
+  size: { current: Size };
+  wake: { current: () => void };
+}
 /** One pointer turns the map or chooses, and two come closer or move away. */
-function usePointers(stage: MapStage, size: { current: Size }, onChoose: (index?: number) => void) {
+function usePointers({ stage, size, wake, onChoose }: Pointers) {
   const down = useRef(new Map<number, Pointer>());
   const moved = useRef(0);
   const at = ({ clientX, clientY, currentTarget }: PointerEvent): Pointer => {
@@ -241,7 +266,9 @@ function usePointers(stage: MapStage, size: { current: Size }, onChoose: (index?
       const next = at(event);
       if (!down.current.has(event.pointerId)) {
         if (event.pointerType !== "mouse") return;
+        const before = stage.hovered;
         stage.hovered = under(next, "mouse");
+        if (stage.hovered !== before) wake.current();
         (event.currentTarget as HTMLElement).dataset.over = stage.hovered ? "point" : "";
         return;
       }
@@ -255,6 +282,7 @@ function usePointers(stage: MapStage, size: { current: Size }, onChoose: (index?
       stage.hovered = undefined;
       orbit(stage, -across / 170, along / 260);
       if (before.apart && after.apart) zoom(stage, before.apart / after.apart);
+      wake.current();
     },
     onPointerUp: (event: PointerEvent) => {
       const clicked = down.current.has(event.pointerId) && moved.current <= SLIP;
@@ -264,6 +292,7 @@ function usePointers(stage: MapStage, size: { current: Size }, onChoose: (index?
     onPointerCancel: release,
     onPointerLeave: () => {
       stage.hovered = undefined;
+      wake.current();
     },
   };
 }

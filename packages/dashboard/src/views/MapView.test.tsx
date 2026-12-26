@@ -177,6 +177,30 @@ describe("Map view", () => {
     expect(screen.queryByRole("group", { name: /Agent/ })).toBeNull();
   });
 
+  it("opens nothing that is switched off", async () => {
+    open();
+    const agents = await screen.findByRole("button", { name: "6 agents" });
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    draw(4);
+    draw(1);
+    const name = [...document.querySelectorAll<HTMLElement>(".map__name")].find((item) => item.textContent === "Claude");
+    const [, x = 0, y = 0] = /translate\((.+?)px, (.+?)px\)/.exec(name?.style.transform ?? "")?.map(Number) ?? [];
+    const spot = { clientX: x, clientY: y - 45, pointerId: 1, button: 0, pointerType: "mouse" };
+    fireEvent.click(agents);
+    draw(2);
+    fireEvent.pointerDown(scene(), spot);
+    fireEvent.pointerUp(scene(), spot);
+    expect(screen.queryByRole("group", { name: /Agent/ })).toBeNull();
+  });
+
+  it("closes the card of something that is switched off", async () => {
+    open();
+    await choose("Checkout webhooks");
+    expect(await card(/Thread: Checkout webhooks/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "8 threads" }));
+    expect(screen.queryByRole("group", { name: /Thread: Checkout webhooks/ })).toBeNull();
+  });
+
   it("comes closer when two fingers spread, which is never a tap", async () => {
     open();
     await screen.findByRole("button", { name: "8 threads" });

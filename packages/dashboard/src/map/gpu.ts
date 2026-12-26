@@ -2,7 +2,7 @@
 import { cast, ICON, loadMarks, tint, tints, type Painter } from "./look";
 import type { Camera, V3 } from "./camera";
 import { backdrop, grains, marks, post, signs, unpack } from "./shaders";
-import { gathered, TALL, type MapStage } from "./stage";
+import { gathered, presence, TALL, type MapStage } from "./stage";
 import type { MapPoint } from "../lib/types";
 
 const LIGHT: GPUTextureFormat = "rgba16float";
@@ -280,7 +280,7 @@ function sceneNumbers(stage: MapStage, camera: Camera, width: number, density: n
   for (const index of groups.marks) {
     const point = map.points[index];
     const slot = point?.agent ? cast.indexOf(point.agent) : -1;
-    if (point && slot >= 0) scene.set([...at(index), point.size, ...tint(point), 0.62 + 0.38 * bright(index), time * 0.4 + index, slot, 0, 0], BODIES + slot * BODY);
+    if (point && slot >= 0 && bright(index) > 0.01) scene.set([...at(index), point.size * presence(stage, index), ...tint(point), 0.62 + 0.38 * bright(index), time * 0.4 + index, slot, 0, 0], BODIES + slot * BODY);
   }
   return { scene, sky, per };
 }

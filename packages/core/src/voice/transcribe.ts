@@ -17,7 +17,8 @@ const defaultExecFile: ExecFileLike = async (file, args) => {
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
-const WHISPER_BINARIES = ["whisper-cli", "whisper-cpp", "whisper"];
+// Not "whisper": that is another program, with other options.
+const WHISPER_BINARIES = ["whisper-cli", "whisper-cpp"];
 const MAX_VOCAB_TERMS = 60;
 
 const NOT_INSTALLED = "Install whisper.cpp to turn voice notes into text on this computer (on a Mac: brew install whisper-cpp).";

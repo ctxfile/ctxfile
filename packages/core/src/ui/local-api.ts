@@ -35,11 +35,14 @@ const consultBody = z.object({ question: z.string().trim().min(1) });
 /** How each feature stands and what the user allowed, for GET /state. */
 export function localState({ config, homedir, env }: LocalApiDeps): Record<string, unknown> {
   const request = settingsRequest(config);
+  const allowed = settingsAllowed(config, homedir);
+  // A running ctxfile keeps the data folder it started with.
+  const restart = allowed && config.askedCacheDir !== null && config.askedCacheDir !== config.cacheDir;
   return {
     capabilities: capabilities(config, { homedir, env }),
     permissions: {
       sessions: { tools: SESSION_SOURCES, on: sessionSources(config.root, homedir) },
-      settings: request && { ...request, allowed: settingsAllowed(config, homedir) },
+      settings: request && { ...request, allowed, restart },
     },
   };
 }

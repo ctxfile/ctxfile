@@ -15,7 +15,8 @@ import {
   settingsAllowed,
   settingsRequest,
 } from "../src/permissions.js";
-import { TokenBudget } from "../src/engine/tokens.js";
+import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
+import type { ContextObject } from "../src/engine/types.js";
 import { createRuntime } from "../src/runtime.js";
 import { sendPingIfDue } from "../src/telemetry.js";
 
@@ -37,7 +38,40 @@ describe("what a project may do beyond reading itself", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it.skipIf(process.platform === "win32")("names the real place behind a link, and asks again when the link leads elsewhere", () => {
+    const [first, second] = ["first", "second"].map((name) => path.join(home, name));
+    for (const dir of [first!, second!]) mkdirSync(dir);
+    const link = path.join(root, "recordings");
+    symlinkSync(first!, link);
+    const settings = { voice: { audioDir: "./recordings", modelPath: "./recordings/model.bin" } };
+    const config = project(settings);
+    expect(settingsRequest(config)!.asks).toEqual([
+      `use the speech model ${path.join(realpathSync(first!), "model.bin")}`,
+      `read audio files in ${realpathSync(first!)}`,
+    ]);
+    allowSettings(config, settingsRequest(config)!.hash, home);
+    expect(settingsAllowed(project(settings), home)).toBe(true);
+    rmSync(link);
+    symlinkSync(second!, link);
+    expect(settingsAllowed(project(settings), home)).toBe(false);
+  });
+
   describe("reading the chats of other tools", () => {
+    it("shares a part of the token budget between the tools that are on", async () => {
+      const long = Array.from({ length: 60 }, (_, i) => `#### question ${i}\n\n${"answer ".repeat(150)}\n`).join("\n");
+      writeFileSync(path.join(root, ".aider.chat.history.md"), `# aider chat started at 2026-01-01 10:00:00\n\n${long}`);
+      writeFileSync(path.join(root, "big.md"), "word ".repeat(20_000));
+      const config = project({ tokenBudget: 3_000 });
+      const build = async () => (await createRuntime(config, { cache: null, homedir: home, summarizer: null }).service.getContext()) as ContextObject;
+      const size = (value: unknown) => estimateTokens(JSON.stringify(value));
+      setSessionSources(root, ["aider"], home);
+      const alone = await build();
+      expect(size(alone.sessions)).toBeGreaterThan(500);
+      expect(size(alone.sessions) + size(alone.keyFiles)).toBeLessThan(3_300);
+      setSessionSources(root, ["aider", "codex"], home);
+      expect(size((await build()).sessions)).toBeLessThan(700);
+    });
+
     it("is off until the user turns it on, here or everywhere", () => {
       expect(sessionSources(root, home)).toEqual([]);
       setSessionSources(root, ["codex", "claude-code"], home);
@@ -89,8 +123,8 @@ describe("what a project may do beyond reading itself", () => {
       expect(settingsRequest(project({ ...service, voice: { whisperPath: "./run-me", modelPath: "m.bin", audioDir: "/tmp" } }))?.asks).toEqual([
         "send this project's content, with the key in MY_KEY, to https://models.example/v1",
         `run the program ${path.join(root, "run-me")}`,
-        `use the speech model ${path.join(root, "m.bin")}`,
-        `read audio files in ${path.resolve("/tmp")}`,
+        `use the speech model ${path.join(realpathSync(root), "m.bin")}`,
+        `read audio files in ${realpathSync("/tmp")}`,
       ]);
       expect(settingsRequest(project({ consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x/y" }] } }))?.asks).toEqual([
         "send this project's content, with the key in ANTHROPIC_API_KEY, to https://api.anthropic.com",

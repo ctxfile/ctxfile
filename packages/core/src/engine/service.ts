@@ -5,6 +5,7 @@ import { mergeIngestedSessions } from "../ingest.js";
 import { settingsAllowed } from "../permissions.js";
 import type { SnapshotCache } from "../storage/cache.js";
 import type { IngestStore } from "../storage/ingest-store.js";
+import { UserError } from "../user-error.js";
 import { buildContext, filterScope } from "./build.js";
 import type { BuildEvent, ContextObject, ContextScope } from "./types.js";
 
@@ -16,6 +17,9 @@ export interface SnapshotService {
   latestCached(): ContextObject | null;
   recentSnapshots(limit?: number): { createdAt: number; tokensUsed: number }[];
 }
+
+/** How often a snapshot is made again because what the user allows changed in the meantime. */
+const MAX_BUILDS = 3;
 
 export function createSnapshotService(
   config: ResolvedConfig,
@@ -82,17 +86,27 @@ export function createSnapshotService(
   }
 
   async function rebuildWith(hints: SnapshotHints | undefined, onEvent?: (event: BuildEvent) => void): Promise<ContextObject> {
-    let ctx = await buildContext(config, connectors, summarizer, "full", onEvent, hints);
-    if (ingest) {
-      try {
-        const merged = mergeIngestedSessions(ctx.sessions, ingest.list(config.root));
-        if (merged !== undefined) ctx = { ...ctx, sessions: merged };
-      } catch {
-        // A broken ingest store must never fail a snapshot.
-      }
+    for (let tries = 0; tries < MAX_BUILDS; tries += 1) {
+      const fingerprint = fingerprintFor(hints);
+      const built = await buildContext(config, connectors, summarizer, "full", onEvent, hints);
+      // The user took back or gave a yes while it was made, so it may hold what is no longer allowed.
+      if (fingerprintFor(hints) !== fingerprint) continue;
+      const ctx = withIngested(built);
+      cache?.save(config.root, ctx, fingerprint);
+      return ctx;
     }
-    cache?.save(config.root, ctx, fingerprintFor(hints));
-    return ctx;
+    throw new UserError("This project's settings keep changing. Try again in a moment.");
+  }
+
+  function withIngested(ctx: ContextObject): ContextObject {
+    if (!ingest) return ctx;
+    try {
+      const sessions = mergeIngestedSessions(ctx.sessions, ingest.list(config.root));
+      return sessions === undefined ? ctx : { ...ctx, sessions };
+    } catch {
+      // A broken ingest store must never fail a snapshot.
+      return ctx;
+    }
   }
 
   async function rebuild(onEvent?: (event: BuildEvent) => void): Promise<ContextObject> {

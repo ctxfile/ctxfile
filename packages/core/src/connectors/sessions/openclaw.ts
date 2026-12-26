@@ -15,9 +15,10 @@ import {
  * `$OPENCLAW_STATE_DIR/agents/<agentId>/sessions/<sessionId>.jsonl`
  * (default state dir ~/.openclaw). Sessions are agent-global, not
  * project-scoped, so we match each transcript's header `cwd` against the
- * project root. Lines are a tree (`id`/`parentId`); we read in file order,
- * best-effort, keeping `message` entries with Anthropic-style content blocks
- * and skipping custom/compaction/branch bookkeeping.
+ * project root. Lines are a tree (`id`/`parentId`): the conversation is the
+ * way from the last entry, or from where a `leaf` entry points, back to the
+ * start. Of those we keep `message` entries with Anthropic-style content
+ * blocks and skip custom/compaction/branch bookkeeping.
  */
 
 export interface OpenClawConnectorOptions {
@@ -43,6 +44,10 @@ interface OpenClawHeader {
 
 interface OpenClawEntry {
   type?: string;
+  id?: string;
+  parentId?: string | null;
+  /** Of a `leaf` entry: where the conversation went back to. */
+  targetId?: string | null;
   timestamp?: string;
   message?: { role?: string; content?: unknown };
 }
@@ -56,6 +61,27 @@ function headerFor(filePath: string): OpenClawHeader | null {
   } catch {
     return null;
   }
+}
+
+/** What belongs to the conversation as it is now, without the ways it left; everything where entries don't say what they follow. */
+function currentBranch(entries: OpenClawEntry[]): OpenClawEntry[] {
+  if (entries.every(({ parentId }) => parentId === undefined)) return entries;
+  const byId = new Map<string, OpenClawEntry>();
+  const before = (entry: OpenClawEntry) => (entry.type === "leaf" ? entry.targetId : entry.parentId);
+  let next: string | null | undefined;
+  for (const entry of entries) {
+    if (typeof entry.id !== "string") continue;
+    byId.set(entry.id, entry);
+    next = entry.type === "leaf" ? before(entry) : entry.id;
+  }
+  const branch = new Set<OpenClawEntry>();
+  while (typeof next === "string") {
+    const entry = byId.get(next);
+    if (!entry || branch.has(entry)) break;
+    branch.add(entry);
+    next = before(entry);
+  }
+  return entries.filter((entry) => branch.has(entry));
 }
 
 export function createOpenClawConnector(options: OpenClawConnectorOptions = {}): Connector {
@@ -102,16 +128,19 @@ export function createOpenClawConnector(options: OpenClawConnectorOptions = {}):
       },
 
       parseTurns(raw): Turn[] {
-        const turns: Turn[] = [];
+        const entries: OpenClawEntry[] = [];
         for (const line of raw.split("\n")) {
           if (!line.trim()) continue;
-          let entry: OpenClawEntry;
           try {
-            entry = JSON.parse(line) as OpenClawEntry;
+            const entry = JSON.parse(line) as OpenClawEntry;
+            if (entry.type !== "session") entries.push(entry);
           } catch {
             continue;
           }
-          // Skip the session header, extension state, compaction summaries,
+        }
+        const turns: Turn[] = [];
+        for (const entry of currentBranch(entries)) {
+          // Skip extension state, compaction summaries,
           // and branch bookkeeping: only real messages become turns.
           if (entry.type !== "message") continue;
           const role = entry.message?.role;

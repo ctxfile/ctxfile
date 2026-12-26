@@ -3,7 +3,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type RegisteredPrompt } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import type { ResolvedConfig, ServeScope } from "./config.js";
@@ -64,7 +64,7 @@ const SESSION_IDLE_MS = 30 * 60_000;
 const SESSION_SWEEP_MS = 5 * 60_000;
 
 export function createServer(config: ResolvedConfig, options: ServerOptions = {}): McpServer {
-  return createServerForRuntime(config, createRuntime(config, options), { scopes: options.scopes });
+  return createServerForRuntime(config, createRuntime(config, options), { scopes: options.scopes, local: { homedir: options.homedir } });
 }
 
 export interface CreateServerForRuntimeOptions {
@@ -768,15 +768,32 @@ export function createServerForRuntime(
     })
   );
 
-  if (surface === "stdio") {
+  // They have no scope of their own, so a connection with limited scopes doesn't get them.
+  if (surface === "stdio" && scopes === undefined) {
     const deps: LocalToolsDeps = { ...options.local, stores, ingest };
-    for (const { name, run, ...tool } of localTools(config, deps)) {
-      server.registerTool(name, tool, (args, { signal }) => run(args, signal));
-    }
-    for (const { name, title, description, text } of playbookPrompts(deps)) {
-      server.registerPrompt(name, { title, description }, async () => ({
-        messages: [{ role: "user" as const, content: { type: "text" as const, text: await text() } }],
-      }));
+    const offered = new Map<string, RegisteredPrompt>();
+    const offerPlaybooks = (): void => {
+      const now = playbookPrompts(deps);
+      for (const [name, prompt] of offered) {
+        if (now.some((playbook) => playbook.name === name)) continue;
+        prompt.remove();
+        offered.delete(name);
+      }
+      for (const { name, title, description, text } of now) {
+        if (offered.has(name)) continue;
+        const prompt = server.registerPrompt(name, { title, description }, async () => ({
+          messages: [{ role: "user" as const, content: { type: "text" as const, text: await text() } }],
+        }));
+        offered.set(name, prompt);
+      }
+    };
+    offerPlaybooks();
+    for (const { name, run, changesPlaybooks, ...tool } of localTools(config, deps)) {
+      server.registerTool(name, tool, async (args, { signal }) => {
+        const result = await run(args, signal);
+        if (changesPlaybooks) offerPlaybooks();
+        return result;
+      });
     }
   }
 

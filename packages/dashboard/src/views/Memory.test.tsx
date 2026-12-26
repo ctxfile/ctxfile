@@ -14,6 +14,12 @@ describe("the encrypted stores", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("doesn't promise a keychain, which not every computer has", async () => {
+    vi.spyOn(api, "memory").mockResolvedValue({ entries: [] });
+    render(<Memory onServerGone={() => {}} />);
+    expect(await screen.findByText(/key in your keychain, or in a file only you can read where there is none/)).toBeInTheDocument();
+  });
+
   it("lists what agents remember, and forgets an entry after asking", async () => {
     vi.spyOn(api, "memory").mockResolvedValue({ entries: [{ id: "m1", agentId: "codex", content: "Small commits.", createdAt: CREATED, provenance: "mcp" }] });
     const forget = vi.spyOn(api, "forget").mockResolvedValue({ forgotten: true });

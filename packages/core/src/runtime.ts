@@ -8,6 +8,7 @@ import type { Connector, Summarizer } from "./connectors/types.js";
 import { createSessionConnectors } from "./connectors/sessions/index.js";
 import { createVaultConnectors } from "./connectors/vault.js";
 import { createSnapshotService, type SnapshotService } from "./engine/service.js";
+import { getOrCreateKey } from "./memory/keychain.js";
 import { openEncryptedStores, type EncryptedStores } from "./memory/stores.js";
 import { SnapshotCache } from "./storage/cache.js";
 import { IngestStore } from "./storage/ingest-store.js";
@@ -56,6 +57,6 @@ export function createRuntime(config: ResolvedConfig, options: RuntimeOptions = 
         ? null
         : new IngestStore(path.join(config.cacheDir, "ingest.db"));
   const service = createSnapshotService(config, { cache, connectors, summarizer, ingest, homedir: options.homedir });
-  const stores = options.stores ?? openEncryptedStores(config.cacheDir);
+  const stores = options.stores ?? openEncryptedStores(config.cacheDir, (request) => getOrCreateKey({ ...request, homedir: options.homedir }));
   return { connectors, summarizer, cache, ingest, service, stores };
 }

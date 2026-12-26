@@ -4,7 +4,7 @@ import type { MemoryMap } from "../lib/types";
 import { place } from "./camera";
 import { itemNumbers, linkNumbers } from "./gpu";
 import { count, createPace } from "./pace";
-import { advanceMap, choose, createMapStage, daylight, family, gathered, mapCamera, type MapStage, nameMap, orbit, pick, show, zoom } from "./stage";
+import { advanceMap, choose, createMapStage, daylight, family, gathered, mapCamera, type MapStage, nameMap, orbit, pick, presence, show, zoom } from "./stage";
 
 const map = sample as MemoryMap;
 const [width, height] = [1120, 800];
@@ -43,6 +43,53 @@ describe("map: movement", () => {
     advanceMap(stage, 1 / 60, 1.4, true);
     stage.places.forEach((spot, index) => expect(spot).toEqual(map.points[index]?.place));
     expect(gathered(stage)).toBe(1);
+  });
+
+  it("stands still with reduced motion, and goes straight to a choice", () => {
+    const stage = createMapStage();
+    show(stage, map);
+    const wait = (frames: number) => {
+      for (let frame = 0; frame < frames; frame++) advanceMap(stage, 1 / 31, 1.4, true);
+      return structuredClone({ camera: mapCamera(stage), places: stage.places, lights: stage.lights, links: stage.links, time: stage.time, ring: stage.ring });
+    };
+    const first = wait(1);
+    expect(first.lights).toEqual(map.points.map(() => 1));
+    expect(wait(300)).toEqual(first);
+    choose(stage, find("Checkout webhooks", stage));
+    const there = wait(1);
+    expect(there.camera).not.toEqual(first.camera);
+    expect(wait(60)).toEqual(there);
+  });
+
+  it("takes what is switched off away completely, and brings it back", () => {
+    const stage = shown();
+    const spots = map.points.map((_, index) => at(stage, index));
+    const threads = map.points.flatMap(({ kind }, index) => (kind === "thread" ? [index] : []));
+    stage.hidden = map.points.map(({ kind }) => kind === "thread");
+    run(stage);
+    for (const index of threads) {
+      expect(stage.lights[index]).toBeLessThan(0.001);
+      expect(presence(stage, index)).toBeLessThan(0.01);
+      const { x, y } = spots[index]!;
+      expect(threads).not.toContain(pick(stage, x * width, y * height, screen(stage), 24));
+    }
+    for (const { from, to, light } of stage.links) if (threads.includes(from) || threads.includes(to)) expect(light).toBeLessThan(0.001);
+    choose(stage, find("acme-checkout", stage));
+    run(stage, 2);
+    expect(stage.lights[find("Checkout webhooks", stage)]).toBeLessThan(0.001);
+    expect(nameMap(stage, { ...screen(stage), elapsed: 1, most: 22 }).some(({ index }) => threads.includes(index))).toBe(false);
+    choose(stage, undefined);
+    stage.hidden = undefined;
+    run(stage);
+    expect(stage.lights[threads[0]!]).toBeGreaterThan(0.95);
+  });
+
+  it("can't be asked for something at the moment it is switched off", () => {
+    const stage = shown();
+    const thread = find("Checkout webhooks", stage);
+    const { x, y } = at(stage, thread);
+    stage.hidden = map.points.map(({ kind }) => kind === "thread");
+    expect(pick(stage, x * width, y * height, screen(stage))).not.toBe(thread);
   });
 
   it.each([[1120 / 800], [1680 / 780], [390 / 700], [640 / 900]])("fits the whole map in a view of shape %f", (aspect) => {

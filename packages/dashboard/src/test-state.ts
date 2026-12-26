@@ -24,7 +24,7 @@ export function dashboardState(overrides: Partial<DashboardState> = {}): Dashboa
       include: [],
       exclude: [],
       notion: { configured: false, pageCount: 0 },
-      ollama: { summarize: false, model: null, baseUrl: "http://127.0.0.1:11434" },
+      ollama: { summarize: false, model: null, baseUrl: "http://127.0.0.1:11434", remote: false },
       consult: { providers: [] },
       voice: { configured: false },
       telemetry: { enabled: false },
