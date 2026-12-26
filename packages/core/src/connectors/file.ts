@@ -81,7 +81,8 @@ function collectCandidates(root: string, ig: Ignore, includeMatcher: Ignore | nu
       // this is an explicit guarantee, not a behavior change).
       if (entry.isSymbolicLink() || TOOL_FILES.test(entry.name)) continue;
       if (entry.isDirectory()) {
-        if (ALWAYS_EXCLUDED_DIRS.has(entry.name)) continue;
+        // .ctxfile holds what `ctxfile export` wrote: reading it back in would bring chats into places they were kept out of.
+        if (ALWAYS_EXCLUDED_DIRS.has(entry.name) || entry.name.toLowerCase() === ".ctxfile") continue;
         if (ig.ignores(`${rel}/`)) continue;
         walk(rel);
         continue;

@@ -1,4 +1,8 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { APPROVAL_KEY_FILE, loadOrCreateApprovalKey } from "../src/approval-keys.js";
 import { isDeniedPath, redactContent } from "../src/redact.js";
 
 describe("isDeniedPath", () => {
@@ -20,6 +24,8 @@ describe("isDeniedPath", () => {
     ".netrc",
     "aws/credentials.json",
     "android/release.keystore",
+    "store/approval-key.json",
+    "approval-key.json.bak",
   ])("denies %s", (p) => {
     expect(isDeniedPath(p)).toBe(true);
   });
@@ -45,6 +51,22 @@ describe("redactContent", () => {
     expect(result.text).not.toContain("AKIAIOSFODNN7EXAMPLE");
     expect(result.text).toContain("[REDACTED:");
     expect(result.redactions).toBe(1);
+  });
+
+  it("redacts ctxfile's own approval key, however it is written down", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cb-redact-"));
+    try {
+      loadOrCreateApprovalKey(dir);
+      const text = readFileSync(path.join(dir, APPROVAL_KEY_FILE), "utf8");
+      const secret = (JSON.parse(text) as Record<string, string>)["private_key_pkcs8_b64"]!;
+      for (const copy of [text, JSON.stringify(JSON.parse(text)), JSON.stringify(text), `private_key_pkcs8_b64: '${secret}'`]) {
+        const result = redactContent(copy);
+        expect(result.text).not.toContain(secret);
+        expect(result.redactions).toBe(1);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("redacts GitHub tokens", () => {

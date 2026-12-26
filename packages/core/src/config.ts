@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { EXPORT_PROFILES, EXPORT_SECTIONS, type ExportProfile, type ExportSection } from "./export.js";
-import { futurePath } from "./paths.js";
+import { futurePath, isWithin, realPath } from "./paths.js";
 import { agreedDataDir } from "./permissions.js";
 
 /** Scopes for the HTTP door: what a bearer token may do on a connection.
@@ -137,6 +137,14 @@ function expandHome(p: string, homedir: string): string {
 
 /** Reads a path in a project's settings: ~ is the home folder, and anything relative starts at the project, wherever ctxfile was started. */
 type PathReader = (p: string) => string;
+
+/** The exclude pattern for exactly this folder when it lies beneath `base`, links followed; none when it doesn't. */
+function carveOut(base: string, folder: string): string[] {
+  const [from, to] = [realPath(base), futurePath(folder)];
+  if (from === to || !isWithin(to, from)) return [];
+  const inside = path.relative(from, to).split(path.sep).join("/");
+  return [`${inside.replace(/[\\*?[\]]|^[!#]/g, "\\$&")}/**`];
+}
 
 /** Warn-only guard (spec §1): pointing a vault at a known-sensitive root is
     legal (explicit config is consent) but almost always a mistake. */
@@ -308,19 +316,13 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
       );
       return v;
     }
-    if (root.startsWith(v.path + path.sep)) {
-      const reverseCarveOut = `${path.relative(v.path, root).split(path.sep).join("/")}/**`;
-      return { ...v, exclude: [...v.exclude, reverseCarveOut] };
-    }
-    return v;
+    return { ...v, exclude: [...v.exclude, ...carveOut(v.path, root)] };
   });
   // A vault inside the project root would be double-read by the file
   // connector into keyFiles — which repo-safe exports DO include. Carve the
   // vault subtree out of the file walk so notes enter only via the vault
   // connector (redacted, repo-safe-excluded).
-  const vaultExcludes = vaults
-    .filter((v) => v.path.startsWith(root + path.sep))
-    .map((v) => `${path.relative(root, v.path).split(path.sep).join("/")}/**`);
+  const vaultExcludes = vaults.flatMap((v) => carveOut(root, v.path));
 
   const config: ResolvedConfig = {
     root,
@@ -331,8 +333,10 @@ export function loadConfig(opts: LoadConfigOptions = {}): ResolvedConfig {
     askedCacheDir: futurePath(askedDir) === futurePath(ownDir) ? null : askedDir,
     cacheMaxAgeMs: fileConfig.cacheMaxAgeMs ?? 30_000,
     include: fileConfig.include ?? [],
-    exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes],
-    vaults,
+    // Last, so nothing the project writes brings ctxfile's own data back in: it
+    // holds the user's approval key, and may lie here from before they were asked.
+    exclude: [...(fileConfig.exclude ?? []), ...vaultExcludes, ...carveOut(root, askedDir)],
+    vaults: vaults.map((v) => ({ ...v, exclude: [...v.exclude, ...carveOut(v.path, askedDir)] })),
     notion: { token: notionToken, pageIds: notionToken ? askedPageIds : [], askedPageIds },
     ollama: {
       baseUrl: env.OLLAMA_BASE_URL?.trim() || fileConfig.ollama?.baseUrl || "http://localhost:11434",

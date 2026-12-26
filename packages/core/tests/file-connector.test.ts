@@ -1,10 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadOrCreateApprovalKey } from "../src/approval-keys.js";
 import { loadConfig } from "../src/config.js";
 import { fileConnector } from "../src/connectors/file.js";
+import { createVaultConnectors } from "../src/connectors/vault.js";
 import { TokenBudget } from "../src/engine/tokens.js";
+import { allowSettings, settingsRequest } from "../src/permissions.js";
 
 describe("fileConnector", () => {
   let dir: string;
@@ -60,6 +63,56 @@ describe("fileConnector", () => {
   it("leaves out what Aider keeps in the project: chats are read only after the user allows it", async () => {
     for (const name of [".aider.chat.history.md", ".aider.input.history", ".aider.conf.yml"]) writeFileSync(path.join(dir, name), "the velvet plan");
     expect(JSON.stringify(await snapshot())).not.toContain("velvet plan");
+  });
+
+  it.each(["data", "my data [1]", "deep/er/store"])("leaves out ctxfile's own data when it is kept in the project, in %s", async (cacheDir) => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "cb-files-home-"));
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const data = path.join(dir, cacheDir);
+    mkdirSync(data, { recursive: true });
+    writeFileSync(path.join(data, "notes.txt"), "kept by ctxfile");
+    // The project can't put it back in: neither here nor in its .gitignore.
+    writeFileSync(path.join(dir, ".gitignore"), `!${cacheDir}/**\n`);
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ cacheDir, include: ["**"], exclude: ["!**"], vaults: [{ path: ".", exclude: ["!**"] }] }));
+    const load = () => loadConfig({ root: dir, env: {}, homedir: home });
+    const read = async () => {
+      const config = load();
+      const input = { config, budget: new TokenBudget(50_000) };
+      const notes = await Promise.all(createVaultConnectors(config, home).map((vault) => vault.snapshot(input)));
+      return JSON.stringify([await fileConnector.snapshot(input), notes]);
+    };
+    try {
+      loadOrCreateApprovalKey(data);
+      writeFileSync(path.join(data, "chat.md"), "kept by ctxfile");
+      // Before the yes the folder may hold what an older version kept there; after it, it is in use.
+      for (const agreed of [false, true]) {
+        if (agreed) allowSettings(load(), settingsRequest(load())!.hash, home);
+        expect(load().cacheDir === path.join(home, ".ctxfile")).toBe(!agreed);
+        const text = await read();
+        expect(text).toContain("Ship ctxfile");
+        expect(text).not.toMatch(/kept by ctxfile|private_key|approval-key/);
+      }
+    } finally {
+      said.mockRestore();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("never reads an approval key, wherever it lies", async () => {
+    loadOrCreateApprovalKey(dir);
+    loadOrCreateApprovalKey(path.join(dir, "src"));
+    expect(JSON.stringify(await snapshot())).not.toMatch(/private_key|approval-key/);
+  });
+
+  it.each([".ctxfile", "packages/app/.ctxfile", ".CTXFILE"])("doesn't read its own exports back in from %s", async (folder) => {
+    mkdirSync(path.join(dir, folder), { recursive: true });
+    writeFileSync(path.join(dir, folder, "context.json"), '{"sessions":["the velvet plan"]}');
+    writeFileSync(path.join(dir, folder, "context.md"), "the velvet plan");
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: "." }] }));
+    const config = loadConfig({ root: dir, env: {} });
+    const input = { config, budget: new TokenBudget(50_000) };
+    const [vault] = createVaultConnectors(config);
+    expect(JSON.stringify([await fileConnector.snapshot(input), await vault!.snapshot(input)])).not.toContain("velvet plan");
   });
 
   it("redacts secrets in collected file content", async () => {

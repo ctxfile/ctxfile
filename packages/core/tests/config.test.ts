@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ignore from "ignore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRootDir, loadConfig } from "../src/config.js";
 
@@ -164,6 +165,15 @@ describe("vaults config", () => {
     writeConfig([{ path: path.join(dir, "notes") }]);
     const config = loadConfig({ root: dir, env: {} });
     expect(config.exclude).toContain("notes/**");
+  });
+
+  it.skipIf(process.platform === "win32")("leaves a vault out of the file walk by its true place, links followed", () => {
+    mkdirSync(path.join(dir, "real [1]", "notes"), { recursive: true });
+    symlinkSync(path.join(dir, "real [1]"), path.join(dir, "link"));
+    writeFileSync(path.join(dir, ".ctxfile.json"), JSON.stringify({ vaults: [{ path: "./link/notes" }] }));
+    const config = loadConfig({ root: dir, env: {} });
+    expect(ignore().add(config.exclude).ignores("real [1]/notes/a.md")).toBe(true);
+    expect(ignore().add(config.exclude).ignores("real 1/notes/a.md")).toBe(false);
   });
 
   it("keeps vaults outside the root out of the exclude list", () => {

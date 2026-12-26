@@ -19,7 +19,8 @@ const STUBS_PER_VAULT = 50;
 const STUB_FIRSTLINE_TOKENS = 200;
 const MD_FILE = /\.(md|markdown)$/i;
 // Skipped case-insensitively at ANY depth (Obsidian users capitalize freely).
-const SKIPPED_DIRS = new Set([".obsidian", "templates"]);
+// .ctxfile holds what `ctxfile export` wrote, which is no note.
+const SKIPPED_DIRS = new Set([".obsidian", "templates", ".ctxfile"]);
 
 interface Candidate {
   relPath: string;

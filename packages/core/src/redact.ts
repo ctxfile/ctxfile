@@ -16,6 +16,8 @@ const DENIED_BASENAME_PATTERNS: RegExp[] = [
   /^\.netrc$/i,
   /credentials/i,
   /\.keystore$/i,
+  // Whoever has ctxfile's own signing key can approve tasks in the user's name.
+  /^approval-key\.json/i,
 ];
 
 export function isDeniedPath(relPath: string): boolean {
@@ -32,6 +34,8 @@ interface SecretPattern {
 // then the generic quoted-assignment catch-all.
 const SECRET_PATTERNS: SecretPattern[] = [
   { kind: "private-key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
+  // An Ed25519 key without its PEM frame, as in ctxfile's approval-key.json.
+  { kind: "private-key", pattern: /MC4CAQAwBQYDK2VwBCIEI[A-Za-z0-9+/]{43}/g },
   { kind: "aws-access-key", pattern: /\bAKIA[0-9A-Z]{16}\b/g },
   { kind: "aws-secret-key", pattern: /\baws_secret_access_key\s*[:=]\s*['"]?[A-Za-z0-9/+=]{40}['"]?/gi },
   { kind: "github-token", pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
