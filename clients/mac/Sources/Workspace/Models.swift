@@ -61,6 +61,8 @@ struct Message: Identifiable, Codable, Sendable {
     var text: String
     var date = Date()
     var source: String? = nil
+    /// The model that wrote it, when its client says.
+    var model: String? = nil
     var work: WorkRecord? = nil
     var suggestion: Proposal? = nil
     var contributions: [Contribution]? = nil
@@ -116,7 +118,7 @@ struct Conversation: Identifiable, Codable, Sendable {
 enum WorkspaceFailure: String, Error, Sendable {
     case sync, github, branch, publish, session, sessionInUse
     case missing, signIn, client, plan, timeout, blocked
-    case file, limit, update, microphone, provider, credential, folder, invalid, offline, helper, keychain, history, historyInUse, cancelled
+    case file, limit, update, microphone, provider, credential, folder, invalid, offline, helper, keychain, connection, history, historyInUse, cancelled
     var message: String {
         switch self {
         case .sync: "Couldn’t update shared memory. Check the project and retry in Memory Center."
@@ -146,6 +148,8 @@ enum WorkspaceFailure: String, Error, Sendable {
         case .helper: "The local helper couldn’t start. Reopen ctxfile or reinstall the app."
         case .keychain: "Allow Keychain access to use this connection."
         case .history: "Couldn’t open or update saved threads. Your previous file is preserved."
+        case .connection:
+            "The model or address of an API connection was changed by another copy of ctxfile. Nothing was sent. Review your question again to see where it goes now."
         case .historyInUse:
             "Your saved threads are in use or were changed by another copy of ctxfile. Quit the other one, then reopen this one. Until then new threads here aren’t saved."
         case .cancelled: "Request stopped."

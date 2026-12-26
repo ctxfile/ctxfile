@@ -222,6 +222,18 @@ struct Connection: Codable {
         return try JSONDecoder().decode(Connection.self, from: data)
     }
 
+    /// Whether a connection is still the one the review shows. Another copy of the app may have changed it.
+    /// If so, the next review shows the new one.
+    private func isAsShown(_ agent: Agent, _ found: Connection) -> Bool {
+        let sameModel = connected[agent] == nil || connected[agent] == found.model
+        guard sameModel && (agent != .custom || customEndpoint == found.endpoint) else {
+            connected[agent] = found.model
+            if agent == .custom { customEndpoint = found.endpoint }
+            return false
+        }
+        return true
+    }
+
     func update(_ agent: Agent, model: String, key: String, endpoint: String? = nil, remove: Bool = false) {
         do {
             if remove {
@@ -461,6 +473,16 @@ struct Connection: Codable {
         let context = panel?.id == Panel.review.id ? reviewedContext : active.context
         guard !locked, !recipients.isEmpty, !question.isEmpty else { return [] }
         panel = nil
+        // Read once, so that what was checked is what gets used.
+        let found = Dictionary(uniqueKeysWithValues: recipients.map { agent in (agent, Result { try lookup(agent) }) })
+        let changed = found.filter { agent, result in
+            guard let connection = try? result.get() else { return false }
+            return !isAsShown(agent, connection)
+        }
+        guard changed.isEmpty else {
+            notice = WorkspaceFailure.connection.message
+            return []
+        }
         clearDraft(question)
         failures = [:]
         let questionMessage = Message(author: nil, text: question)
@@ -475,7 +497,7 @@ struct Connection: Codable {
                 }
                 do {
                     try Task.checkCancellation()
-                    guard let item = try lookup(agent) else { throw WorkspaceFailure.keychain }
+                    guard let item = try found[agent]?.get() else { throw WorkspaceFailure.keychain }
                     let request = Request(
                         action: "ask", agent: agent, key: item.key, model: item.model, text: question, context: context,
                         endpoint: item.endpoint)
@@ -505,9 +527,8 @@ struct Connection: Codable {
         var api: [Agent: Connection] = [:]
         do {
             for person in participants where useAPI.contains(person) {
-                guard let value = try connection(for: person), value.model == connected[person] else {
-                    throw WorkspaceFailure.keychain
-                }
+                guard let value = try connection(for: person) else { throw WorkspaceFailure.keychain }
+                guard isAsShown(person, value) else { throw WorkspaceFailure.connection }
                 api[person] = value
             }
         } catch {
@@ -535,7 +556,7 @@ struct Connection: Codable {
                 try Task.checkCancellation()
                 let prompt = Message(author: nil, text: question)
                 answer.work = WorkRecord(
-                    thread: active.id, request: prompt.id, agent: agent, model: turn.models[agent],
+                    thread: active.id, request: prompt.id, agent: agent, model: answer.model ?? turn.models[agent],
                     mode: mode, sources: active.links, assistants: answer.contributions?.map(\.agent) ?? [],
                     apiAgents: Agent.web.filter { turn.api[$0] != nil })
                 active.messages.append(contentsOf: [capture(prompt), capture(answer)])
