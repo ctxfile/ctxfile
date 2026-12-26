@@ -1005,7 +1005,9 @@ export function parseTaskRecord(value: unknown): TaskRecord | null {
   const updatedAt = num(v.updated_at);
   const createdAt = num(v.created_at);
   const expiresAt = num(v.expires_at);
-  if (!taskId || !thread || !title || instructions === null || !assignee || !state || !origin) return null;
+  // An id is shown and logged as it is, so it can hold nothing but an id.
+  if (!taskId || !/^[\w-]+$/.test(taskId)) return null;
+  if (!thread || !title || instructions === null || !assignee || !state || !origin) return null;
   if (updatedAt === null || createdAt === null || expiresAt === null) return null;
   if (!Array.isArray(v.capabilities) || !v.capabilities.every(isCapability)) return null;
   const postedBy = isRecord(v.posted_by) ? v.posted_by : {};

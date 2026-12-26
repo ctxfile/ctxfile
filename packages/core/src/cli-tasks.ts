@@ -306,7 +306,7 @@ export async function runTasks(argv: string[], deps: TasksCliDeps = {}): Promise
         out(renderTaskForAgent(task, now));
         out("");
         out("History:");
-        for (const h of task.history) out(`  ${iso(h.at)}  ${h.action} -> ${h.state}  (${h.actor})`);
+        for (const h of task.history) out(`  ${iso(h.at)}  ${singleLine(h.action)} -> ${h.state}  (${singleLine(h.actor)})`);
         return;
       }
       case "post": {
