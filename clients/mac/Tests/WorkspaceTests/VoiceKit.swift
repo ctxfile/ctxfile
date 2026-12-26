@@ -1,0 +1,153 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+import os
+@testable import Workspace
+
+// Stand-ins for the station, the microphone, the recognizer and the Keychain. Nothing here opens the real ones.
+
+let fixtures = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures").standardizedFileURL
+func lines(_ name: String) throws -> [Data] {
+    try String(contentsOf: fixtures.appending(path: name), encoding: .utf8).split(separator: "\n").map { Data($0.utf8) }
+}
+func frames() throws -> [StationFrame] {
+    try lines("voice-frames.jsonl").map { try JSONDecoder().decode(StationFrame.self, from: $0) }
+}
+
+final class FakeConnection: VoiceConnection {
+    let frames: AsyncStream<StationFrame>
+    let feed: AsyncStream<StationFrame>.Continuation
+    private let log = OSAllocatedUnfairLock(initialState: [String]())
+    init() { (frames, feed) = AsyncStream.makeStream(of: StationFrame.self) }
+    func send(_ value: some Encodable & Sendable) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let text = (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        log.withLock { $0.append(text) }
+    }
+    func stop() { feed.finish() }
+    var sent: [String] { log.withLock { $0 } }
+    var configurations: [String] { sent.filter { $0.contains("configure") } }
+}
+
+final class FakeSound: VoiceSound {
+    enum Event: Equatable { case start(VoiceUse), stop, play(Int), flush, mute(Bool) }
+    private struct Memory { var events: [Event] = [], capture: (@Sendable (Data) -> Void)?, failed: (@Sendable () -> Void)? }
+    private let memory = OSAllocatedUnfairLock(initialState: Memory())
+    var levels: VoiceLevels { VoiceLevels(you: 0.5, voice: 0.25) }
+    /// Muting repeats with every state, so it is left out unless it is on.
+    var events: [Event] { memory.withLock { $0.events.filter { $0 != .mute(false) } } }
+    func hear(_ data: Data) { memory.withLock { $0.capture }?(data) }
+    func fail() { memory.withLock { $0.failed }?() }
+    func mute(_ on: Bool) { memory.withLock { $0.events.append(.mute(on)) } }
+    func start(_ use: VoiceUse, capture: @escaping @Sendable (Data) -> Void, failed: @escaping @Sendable () -> Void) {
+        memory.withLock {
+            $0.events.append(.start(use))
+            $0.capture = use == .playing ? nil : capture
+            $0.failed = failed
+        }
+    }
+    func stop() { memory.withLock { $0.events.append(.stop) } }
+    func play(_ data: Data) { memory.withLock { $0.events.append(.play(data.count)) } }
+    func flush() { memory.withLock { $0.events.append(.flush) } }
+}
+
+final class FakeNames: NameListening {
+    private struct Memory {
+        var matcher: NameMatcher?, practicing = false, heard: (@Sendable (NameEvent) -> Void)?, failed: (@Sendable () -> Void)?, audio = Data()
+    }
+    private let memory = OSAllocatedUnfairLock(initialState: Memory())
+    var matcher: NameMatcher? { memory.withLock { $0.matcher } }
+    var practicing: Bool { memory.withLock { $0.practicing } }
+    func start(_ matcher: NameMatcher, practicing: Bool, heard: @escaping @Sendable (NameEvent) -> Void, failed: @escaping @Sendable () -> Void) {
+        memory.withLock { $0 = Memory(matcher: matcher, practicing: practicing, heard: heard, failed: failed) }
+    }
+    func hear(_ data: Data) { memory.withLock { $0.audio.append(data) } }
+    func audio(from: Int) -> Data { memory.withLock { Data($0.audio.dropFirst(from)) } }
+    func stop() { memory.withLock { $0 = Memory() } }
+    func say(_ event: NameEvent) { memory.withLock { $0.heard }?(event) }
+    func fail() { memory.withLock { $0.failed }?() }
+}
+
+/// Lets what was handed to the main actor happen.
+@MainActor func settle() async { for _ in 0..<20 { await Task.yield() } }
+
+@MainActor final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+
+@MainActor struct Kit {
+    let model: VoiceModel
+    let sound = FakeSound()
+    let names = FakeNames()
+    let connections: () -> [FakeConnection]
+    let stored: () -> [String: String]
+    let store: UserDefaults
+    /// Stands still unless a test moves it, so a slow computer changes nothing.
+    let clock = Clock()
+    var connection: FakeConnection { connections()[connections().count - 1] }
+
+    init(keys: [String: String] = [:], microphone: Bool = true, launches: Bool = true, store: UserDefaults? = nil,
+         read: (@Sendable (String) throws -> String?)? = nil) throws {
+        let made = OSAllocatedUnfairLock(initialState: [FakeConnection]())
+        let saved = OSAllocatedUnfairLock(initialState: keys)
+        let store = try store ?? #require(UserDefaults(suiteName: "voice-tests-" + UUID().uuidString))
+        self.store = store
+        connections = { made.withLock { $0 } }
+        stored = { saved.withLock { $0 } }
+        model = VoiceModel(
+            sound: sound, names: names,
+            launch: {
+                guard launches else { throw WorkspaceFailure.helper }
+                let connection = FakeConnection()
+                made.withLock { $0.append(connection) }
+                return connection
+            },
+            allowed: { microphone },
+            keys: VoiceKeys(read: read ?? { name in saved.withLock { $0[name] } }, write: { value, name in saved.withLock { $0[name] = value } }),
+            store: store, clock: { [clock] in clock.now })
+    }
+
+    /// Opens the model and gives it the providers and an idle state, the way a real station does.
+    func open() throws {
+        model.open()
+        model.receive(try frames()[0])
+        model.receive(try state())
+    }
+}
+
+func state(_ phase: String = "idle", floor: String? = nil, muted: Bool = false, typed: Bool = false,
+                   jobs: [[String: Any]] = [], name: String = "Jarvis", calls: Int? = nil, announcing: Bool = false) throws -> StationFrame {
+    var object = try #require(JSONSerialization.jsonObject(with: lines("voice-frames.jsonl")[1]) as? [String: Any])
+    var state = try #require(object["state"] as? [String: Any])
+    var provider = try #require(state["provider"] as? [String: Any])
+    provider["typed"] = typed
+    state["provider"] = provider
+    state["phase"] = phase
+    state["muted"] = muted
+    state["floor"] = floor
+    state["jobs"] = jobs
+    state["name"] = name
+    state["setup"] = calls.map { ["named": name != VoiceState.unnamed, "calls": $0] }
+    if announcing { state["announcing"] = true }
+    object["state"] = state
+    return try JSONDecoder().decode(StationFrame.self, from: JSONSerialization.data(withJSONObject: object))
+}
+func job(_ id: String, _ status: String) -> [String: Any] {
+    ["id": id, "kind": "solo", "lead": "claude", "agents": ["claude"], "task": "T", "access": "answer", "state": status, "startedAt": 1]
+}
+
+/// Draws a view in a real window with the theme of the app. Set VOICE_STILLS to a folder to also save what it looks like.
+@MainActor func draw(_ view: some View, light: Bool, name: String) throws -> CGSize {
+    let host = NSHostingView(rootView: view.background(Color.dusk))
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .titled, backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+    if let folder = ProcessInfo.processInfo.environment["VOICE_STILLS"] {
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        try image.representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "\(name)-\(light ? "light" : "dark").png"))
+    }
+    return host.fittingSize
+}
