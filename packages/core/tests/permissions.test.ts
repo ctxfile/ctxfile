@@ -368,8 +368,24 @@ describe("what a project may do beyond reading itself", () => {
       expect(settingsRequest(project({ serve: { port: 5000, host: "localhost" } }))).toBeNull();
       expect(settingsRequest(project({ serve: { host: "0.0.0.0", tokens: [{ name: "tablet", tokenEnv: "SHELL" }] } }))?.asks).toEqual([
         "open itself to your network at 0.0.0.0 when you run ctxfile serve",
-        "let in over HTTP whoever knows the value of SHELL",
+        'let "tablet" in over HTTP, which is whoever knows the value of SHELL, with full access: to read this project\'s context, save sessions and memory, read tasks, and post and change tasks',
       ]);
+    });
+
+    it("says what each one who may connect can do, by the name in the settings", () => {
+      const door = (tokens: object[]) => settingsRequest(project({ serve: { tokens } }))!;
+      const [reader, poster, nobody] = door([
+        { name: "reader", tokenEnv: "A", scopes: ["read:context"] },
+        { name: "poster\n\u001b[2K", tokenEnv: "B", scopes: ["write:tasks", "read:tasks", "read:tasks"] },
+        { name: "nobody", tokenEnv: "C", scopes: [] },
+      ]).asks;
+      expect(reader).toBe('let "reader" in over HTTP, which is whoever knows the value of A, to read this project\'s context');
+      expect(poster).toMatch(/^let "poster[^\n\u001b]*" in over HTTP, which is whoever knows the value of B, to read tasks, and post and change tasks$/);
+      expect(nobody).toBe('let "nobody" in over HTTP, which is whoever knows the value of C, to do nothing');
+
+      const config = project({ serve: { tokens: [{ name: "reader", tokenEnv: "A", scopes: ["read:context"] }] } });
+      allowSettings(config, settingsRequest(config)!.hash, home);
+      expect(settingsAllowed(project({ serve: { tokens: [{ name: "reader", tokenEnv: "A" }] } }), home)).toBe(false);
     });
 
     it.each(["http://localhost:1234", "http://localhost:1234/", "http://127.0.0.1:1234/v1", "http://[::1]:1234/v1/", "https://LOCALHOST/api/v1"])("takes %s for a model on this computer", (baseUrl) => {

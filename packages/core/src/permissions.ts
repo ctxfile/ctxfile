@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { canonicalJson } from "./canonical-json.js";
-import type { ConsultProviderSpec, ResolvedConfig, VaultSpec } from "./config.js";
+import type { ConsultProviderSpec, ResolvedConfig, ServeScope, VaultSpec } from "./config.js";
 import { withLock } from "./lock.js";
 import { futurePath, isWithin, realPath } from "./paths.js";
 import { replaceFile } from "./project-files.js";
@@ -193,12 +193,30 @@ export function outsideVault(vault: VaultSpec, root: string): string | null {
   return isWithin(notes, realPath(root)) ? null : notes;
 }
 
+const RIGHTS: Record<ServeScope, string> = {
+  "read:context": "read this project's context",
+  "write:sessions": "save sessions and memory",
+  "read:tasks": "read tasks",
+  "write:tasks": "post and change tasks",
+};
+
+/** What a connection with these scopes can do. */
+function rights(scopes: readonly string[]): string {
+  const all = Object.entries(RIGHTS);
+  const named = all.filter(([scope]) => scopes.includes(scope)).map(([, words]) => words);
+  const last = named.pop() ?? "do nothing";
+  return `${named.length + 1 === all.length ? "with full access: " : ""}to ${[...named, ""].join(", ")}${named.length === 0 ? "" : "and "}${last}`;
+}
+
 /** What the project's settings for `ctxfile serve` need the user's yes for: they decide who gets in. */
 export function serveAsks({ serve }: ResolvedConfig): string[] {
   const host = serve.host.includes(":") ? `[${serve.host}]` : serve.host;
   return [
     ...(isThisComputer(`http://${host}`) ? [] : [`open itself to your network at ${singleLine(serve.host)} when you run ctxfile serve`]),
-    ...serve.tokens.map(({ tokenEnv }) => `let in over HTTP whoever knows the value of ${singleLine(tokenEnv)}`),
+    ...serve.tokens.map(
+      ({ name, tokenEnv, scopes }) =>
+        `let "${singleLine(name)}" in over HTTP, which is whoever knows the value of ${singleLine(tokenEnv)}, ${rights(scopes)}`
+    ),
   ];
 }
 
