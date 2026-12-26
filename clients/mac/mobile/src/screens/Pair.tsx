@@ -15,6 +15,7 @@ interface PairProps {
   onPair: (pairing: Pairing) => void;
   /** Opens straight into the camera, for replacing a code. */
   scanning?: boolean;
+  /** Set when there is something to go back to. */
   onCancel?: () => void;
 }
 
@@ -105,6 +106,7 @@ export function Pair({ onPair, scanning: first = false, onCancel }: PairProps) {
             ) : (
               <Button label="Paste a link instead" onPress={() => setPasting(true)} />
             )}
+            {onCancel ? <Button label="Cancel" hint="Goes back to your computer" onPress={onCancel} /> : null}
           </ScrollView>
         </Behind>
         {denied ? (

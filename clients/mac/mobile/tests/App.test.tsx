@@ -170,6 +170,19 @@ describe("pairing", () => {
     await press("Connect");
     await screen.findByLabelText("Studio, connected");
   });
+  it("uses new addresses of the same computer right away", async () => {
+    await open();
+    const moved = { ...pairing, at: ["10.0.0.7:8791"] };
+    await change(() => mockLinks.open?.({ url: pairingLink(moved) }));
+    await press("Connect");
+    await waitFor(() => expect(computer.tried).toEqual(["ws://192.168.1.5:8791/channel", "ws://10.0.0.7:8791/channel"]));
+    await screen.findByLabelText("Studio, connected");
+    expect(parsePairing(mockSaved.get("pairing") ?? "")).toEqual(moved);
+    // Opening the same link again is no reason to hang up.
+    await change(() => mockLinks.open?.({ url: pairingLink(moved) }));
+    await press("Connect");
+    expect(computer.tried).toHaveLength(2);
+  });
   it("starts over when the saved computer can't be read", async () => {
     const failure = jest.spyOn(console, "error").mockImplementation(() => undefined);
     jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error("locked"));
@@ -188,6 +201,45 @@ describe("pairing", () => {
     await press("Forget Studio");
     expect(await screen.findByText("Talk to every agent on your computer.")).toBeOnTheScreen();
     expect(mockSaved.has("pairing")).toBe(false);
+    expect(screen.queryByText("Studio is still saved")).toBeNull();
+  });
+  it("says when a computer couldn’t be forgotten, and tries again", async () => {
+    const failure = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const refuse = () => jest.mocked(SecureStore.deleteItemAsync).mockRejectedValueOnce(new Error("locked"));
+    await open();
+    refuse();
+    await press("Settings");
+    await press("Forget this computer");
+    await press("Forget Studio");
+    await screen.findByText("Studio is still saved");
+    // It hangs up in any case.
+    expect(screen.getByText("Talk to every agent on your computer.", { includeHiddenElements: true })).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Studio, connected", { includeHiddenElements: true })).toBeNull();
+    expect(failure).toHaveBeenCalledWith("The computer could not be forgotten", expect.any(Error));
+    expect(screen.queryByText(/locked/)).toBeNull();
+    refuse();
+    await press("Try again");
+    await screen.findByText("Studio is still saved");
+    expect(mockSaved.has("pairing")).toBe(true);
+    await press("Try again");
+    await waitFor(() => expect(mockSaved.has("pairing")).toBe(false));
+    expect(screen.queryByText("Studio is still saved")).toBeNull();
+  });
+  it("lets go of the question about an old computer once there is another", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await open();
+    jest.mocked(SecureStore.deleteItemAsync).mockRejectedValueOnce(new Error("locked"));
+    await press("Settings");
+    await press("Forget this computer");
+    await press("Forget Studio");
+    await screen.findByText("Studio is still saved");
+    await press("Not now");
+    expect(screen.queryByText("Studio is still saved")).toBeNull();
+    await change(() => mockLinks.open?.({ url: link }));
+    await press("Connect");
+    await screen.findByLabelText("Studio, connected");
+    expect(screen.queryByText("Studio is still saved")).toBeNull();
+    expect(mockSaved.has("pairing")).toBe(true);
   });
 });
 
@@ -842,6 +894,31 @@ describe("memory", () => {
   it("makes way for the reason when the computer turns this phone away", async () => {
     await open();
     await press("Memory");
+  });
+  it.each(["the form", "the denied camera", "a pasted link"])("goes back from scanning again without the camera, from %s", async (place) => {
+    camera(false);
+    computer.key = "z".repeat(43);
+    mockSaved.set("pairing", link);
+    await render(<App />);
+    await screen.findByText("This code no longer works");
+    await press("Scan the new code");
+    await screen.findByText("Talk to every agent on your computer.");
+    if (place === "the denied camera") {
+      await press("Scan the code");
+      await screen.findByText("Turn on the camera");
+      await press("Close");
+    }
+    if (place === "a pasted link") await press("Paste a link instead");
+    await press("Cancel");
+    expect(screen.queryByText("Talk to every agent on your computer.")).toBeNull();
+    computer.key = pairing.key;
+    await press("Try again");
+    await screen.findByLabelText("Studio, connected");
+  });
+  it("offers no way back when there is nothing to go back to", async () => {
+    await render(<App />);
+    await screen.findByText("Talk to every agent on your computer.");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await change(() => computer.send({ type: "map", map: { points: [point("core", "Everything"), point("project", "cart")], links: [[0, 1]], reach: 2, hidden: 0 } }));
     computer.key = "z".repeat(43);
     await change(() => computer.drop());
