@@ -411,9 +411,18 @@ func thePictureOfTheMapFollowsTheScreen() async throws {
     }
 
     // The helper answers, but the fact still says the same.
-    let unchanged = memory { $0.action == "map" ? Reply(map: map) : Reply(facts: [fact]) }
-    #expect(await !unchanged.change(point, "edit", text: "answer in plain english first"))
-    #expect(unchanged.problem == "That fact still says the same, because only its spelling is different. Forget it and add it again.")
+    let kept = Sent()
+    let unchanged = memory { request in
+        kept.add(request)
+        return request.action == "map" ? Reply(map: map) : Reply(facts: [fact])
+    }
+    #expect(await !unchanged.change(point, "edit", text: fact.text.lowercased()))
+    // Never "forget it and add it again": the same words are refused once they were forgotten.
+    #expect(unchanged.problem == "That wasn’t saved, because only capital letters, spaces or the end are different. Change a word as well.")
+    #expect(kept.all.last?.action == "map", "Its time may be new, and the next try needs that")
+    // Nothing to change is no mistake.
+    #expect(await unchanged.change(point, "edit", text: fact.text))
+    #expect(unchanged.problem == nil)
 
     let gone = memory { $0.action == "map" ? Reply(map: map) : Reply(facts: []) }
     #expect(await !gone.change(point, "forget"))

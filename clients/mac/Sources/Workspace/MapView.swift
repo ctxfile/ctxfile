@@ -155,8 +155,9 @@ struct MemoryScreen: View {
             guard let fact = list.facts?.first(where: { $0.id == id && $0.scope == scope }), fact.changed == point.at else { throw WorkspaceFailure.sync }
             let reply = try await run(Request(action: "library", text: text, root: point.root, operation: operation, scope: scope, fact: fact))
             guard let facts = reply.facts else { throw WorkspaceFailure.sync }
-            if operation == "edit", facts.contains(where: { $0.id == id && $0.text == fact.text }) {
-                problem = "That fact still says the same, because only its spelling is different. Forget it and add it again."
+            if operation == "edit", text != fact.text, facts.contains(where: { $0.id == id && $0.text == fact.text }) {
+                problem = "That wasn’t saved, because only capital letters, spaces or the end are different. Change a word as well."
+                await loadQuietly()
                 return false
             }
             await load()
