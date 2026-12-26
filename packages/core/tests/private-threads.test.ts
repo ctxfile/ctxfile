@@ -152,15 +152,14 @@ describe("a private thread", () => {
     expect(answer.text).not.toMatch(SECRET);
   });
 
-  it("goes to a model only when the user names it", async () => {
+  it("goes to no model, not even when an agent knows its name", async () => {
     const { call } = await connect("stdio");
     await call("distill_playbook");
-    await call("distill_playbook", { thread: "party" });
-    expect(ask).toHaveBeenCalledOnce();
-    expect(ask.mock.calls.flat().join("\n")).toContain("Wrote the report.");
-    expect(ask.mock.calls.flat().join("\n")).not.toMatch(SECRET);
-    await call("distill_playbook", { thread: PRIVATE });
-    expect(ask.mock.calls.flat().join("\n")).toContain("Ordered the cake.");
+    expect(JSON.stringify(ask.mock.calls)).toContain("Wrote the report.");
+    expect(JSON.stringify(ask.mock.calls)).not.toContain("Ordered the cake.");
+    ask.mockClear();
+    expect(await call("distill_playbook", { thread: PRIVATE })).toEqual({ text: expect.stringContaining("is private") as string, failed: true });
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it("doesn't exist for who is connected over HTTP", async () => {
