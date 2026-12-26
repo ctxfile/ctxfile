@@ -70,7 +70,7 @@ export default function MacPreview() {
               <p>
                 {release
                   ? "Use the disk image or build from the tagged source."
-                  : "The code is public, so you can build the app today with Xcode and Node.js 24. A signed, notarized disk image isn’t available yet."}
+                  : "The code is public, so you can build the app today with Xcode 26 or newer and Node.js 24. A signed, notarized disk image isn’t available yet."}
               </p>
               {!release && (
                 <div className="intro-actions">

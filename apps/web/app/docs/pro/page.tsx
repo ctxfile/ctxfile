@@ -51,8 +51,9 @@ ctxfile sessions off --everywhere      # stop, for every project without its own
         Your agents can use <code>remember</code>, <code>recall</code> and <code>forget</code> right away.
         Entries are encrypted with AES-256-GCM under <code>~/.ctxfile/</code>, and the key is in your system
         keychain, or in a file only you can read where there is none. Your computer may ask once whether ctxfile
-        may use the keychain. The Memory page lists every entry, says
-        which agent wrote it, and deletes it when you ask.
+        may use the keychain. The Memory page lists the newest 500
+        entries of each agent and deletes an entry when you ask. Agents give their own name, and those that give
+        none share the name <code>default</code>.
       </p>
 
       <h2 id="allow">Say yes to a project&apos;s settings</h2>

@@ -28,14 +28,15 @@ export default function MacGuide() {
           <p>
             <a href={release.url}>Download {release.tag}</a> for Apple silicon on macOS 14 or newer. Check the{" "}
             <Link href="/mac#install-mac">checksum</Link>, open the DMG and drag ctxfile into Applications.
-            Developers can <a href={release.source}>build from source</a>.
+            Developers can <a href={release.source}>build from source</a> with Xcode 26 or newer.
           </p>
         </div>
       ) : (
         <div className="callout">
           <p>
             <strong>Preview 0.3.0.</strong> <a href={MAC_SOURCE}>Build it from source</a> on an Apple silicon Mac
-            with macOS 14 or newer. There is no signed download yet. To work across editors today, use the{" "}
+            with Xcode 26 or newer. The app then runs on macOS 14 or newer, but Xcode 26 itself needs a newer
+            macOS. There is no signed download yet. To work across editors today, use the{" "}
             <Link href="/docs/clients#manual">published MCP server</Link>.
           </p>
         </div>

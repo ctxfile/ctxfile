@@ -53,7 +53,7 @@ If CocoaPods stops with a Unicode error, run `LANG=en_US.UTF-8 npm run ios`. The
 
 ## Build from source
 
-Use the Swift 6 toolchain with the macOS SDK and an Apple silicon Node.js 24 distribution. Run these commands in `clients/mac`.
+Use Xcode 26 or newer (the code uses the macOS 26 SDK; the app itself runs on macOS 14 or newer) and an Apple silicon Node.js 24 distribution. Run these commands in `clients/mac`.
 
 ```sh
 npm ci
