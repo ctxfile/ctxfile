@@ -102,6 +102,8 @@ export class Harness {
   private readonly work: WorkLog;
   private checked = 0;
   private unasked = 0;
+  /** How often the user has said something, so turns are only given back while they still count. */
+  private period = 0;
   private closed = false;
   private waiting?: { request: PermissionRequest; job: Job; answer: (allow: boolean) => void };
 
@@ -228,6 +230,7 @@ export class Harness {
   /** The user said something, so agents may take on work of their own accord again. */
   heard() {
     this.unasked = 0;
+    this.period++;
   }
 
   get project() {
@@ -358,8 +361,15 @@ export class Harness {
       const turns = asked ? 0 : tool.turns(value);
       if (turns && this.unasked + turns > UNASKED)
         throw new ToolProblem("The agents have done a lot since the user last said something. Tell them what you would do next and wait for a yes.");
-      result = await tool.call(this, value);
+      // Counted before the work starts, because several requests can come at once.
       this.unasked += turns;
+      const { period } = this;
+      try {
+        result = await tool.call(this, value);
+      } catch (error) {
+        if (period === this.period) this.unasked -= turns;
+        throw error;
+      }
     } catch (error) {
       outcome = error instanceof ToolProblem ? "refused" : "failed";
       result = { problem: true, message: error instanceof ToolProblem ? error.message : "That didn’t work. Try again." };

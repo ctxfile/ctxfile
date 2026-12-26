@@ -302,6 +302,29 @@ describe("work nobody asked for", () => {
   });
 });
 
+it("counts turns before the work starts, so requests that come at once can't share them", async () => {
+  const attempt = async (name: string, input: unknown) => (JSON.parse(await harness.call(name, JSON.stringify(input), false)) as { message: string }).message;
+  const replies = await Promise.all([
+    attempt("team_up", { lead: "grok", partners: ["chatgpt", "gemini"], task: "Go", access: "answer", rounds: 2 }),
+    attempt("team_up", { lead: "claude", partners: ["muse"], task: "Go", access: "answer", rounds: 2 }),
+  ]);
+  expect(replies[0]).toContain("talking it through");
+  expect(replies[1]).toContain("wait for a yes");
+});
+
+it("doesn't hand turns back that the user has already renewed", async () => {
+  const attempt = async () => (JSON.parse(await harness.call("ask_agents", JSON.stringify({ agents: ["claude"], task: "Go", access: "answer" }), false)) as { message: string }).message;
+  const start = vi.spyOn(harness, "start");
+  start.mockImplementationOnce(() => {
+    harness.heard();
+    throw new Error("no");
+  });
+  expect(await attempt()).toContain("didn’t work");
+  start.mockReturnValue([]);
+  for (let turn = 0; turn < 10; turn++) expect(await attempt()).toBe("Claude is on it.");
+  expect(await attempt()).toContain("wait for a yes");
+});
+
 it("allows edits only in projects the person added", async () => {
   const found = join(home, "found-by-ctxfile");
   mkdirSync(found);
