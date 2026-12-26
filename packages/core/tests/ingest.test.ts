@@ -158,6 +158,23 @@ describe("thread resolution", () => {
     expect(resolveThread("payments outage", threads)).toEqual({ kind: "none" });
     expect(resolveThread("anything", [])).toEqual({ kind: "none" });
   });
+
+  it("knows titles in every script, and never takes one for another", () => {
+    const at = "2026-07-01T00:00:00.000Z";
+    const threads = [thread(1, "出張", at), thread(2, "Übergabe München", at), thread(3, "C++", at), thread(4, "C#", at), thread(5, "🚀", at)];
+    const found = (query: string) => {
+      const resolution = resolveThread(query, threads);
+      return resolution.kind === "resolved" ? resolution.thread.title : resolution.kind;
+    };
+    expect(found("Travel")).toBe("none");
+    expect(found("出張")).toBe("出張");
+    expect(found("次の出張")).toBe("出張");
+    expect(found("münchen")).toBe("Übergabe München");
+    expect(found("c#")).toBe("C#");
+    expect(found("🚀")).toBe("🚀");
+    // Two of them could be meant, so the user is asked.
+    expect(found("C")).toBe("ambiguous");
+  });
 });
 
 describe("harness inference from client names", () => {

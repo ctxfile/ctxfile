@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decrypt, encrypt } from "../src/memory/crypto.js";
 import { getOrCreateFileKey } from "../src/memory/keychain.js";
 import { EncryptedMemoryStore } from "../src/memory/store.js";
@@ -54,6 +54,16 @@ describe("EncryptedMemoryStore", () => {
     expect(research[0]!.content).toBe("API uses cursor pagination");
     expect(research[0]!.provenance).toBe("user");
     expect(store.recall("researcher", "tone")).toHaveLength(0);
+  });
+
+  it("finds the newest first, even when two were stored in the same millisecond", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const content of ["first", "second", "third"]) store.remember({ agentId: "a", kind: "fact", content, provenance: "user" });
+      expect(store.recall("a", "", 2).map(({ content }) => content)).toEqual(["third", "second"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reads and migrates legacy rows written without AAD (upgrade path)", () => {

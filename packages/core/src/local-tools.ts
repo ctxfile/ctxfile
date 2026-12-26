@@ -184,10 +184,12 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
       async run({ thread, limit = 3 }, signal) {
         const providers = readyProviders(config, deps, "playbooks");
         let sessions = ingest?.list(config.root).slice(0, limit) ?? [];
+        let from = "";
         if (thread) {
           const match = resolveThread(thread, ingest?.listThreads(config.root) ?? []);
           if (match.kind !== "resolved") throw new UserError(`no thread matches "${thread}"; list_threads shows what exists`);
           sessions = ingest?.threadSessions(config.root, match.thread.id).slice(-MAX_THREAD_SESSIONS).reverse() ?? [];
+          from = ` in thread "${match.thread.title}"`;
         }
         if (sessions.length === 0) throw new UserError("There are no saved sessions to learn from yet; save_session adds one.");
         const candidates = await distillPlaybook(sessions, providers, { signal });
@@ -197,7 +199,7 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
           library.add({
             title,
             prompt,
-            provenance: `distilled by ${provider} from ${sessions.length} session(s)${thread ? ` in thread "${thread}"` : ""}`,
+            provenance: `distilled by ${provider} from ${sessions.length} session(s)${from}`,
           })
         );
         return say(`Stored ${stored.length} playbook(s):\n\n${stored.map((entry) => `[${entry.id}] ${entry.title}\n${entry.prompt}`).join("\n\n---\n\n")}`);

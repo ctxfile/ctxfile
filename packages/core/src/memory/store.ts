@@ -84,7 +84,7 @@ export class EncryptedMemoryStore {
     // v1 ranking: decrypt agent-scoped entries newest-first and filter by
     // case-insensitive substring; embeddings come later.
     const rows = this.db
-      .prepare("SELECT * FROM memories WHERE agent_id = ? ORDER BY created_at DESC")
+      .prepare("SELECT * FROM memories WHERE agent_id = ? ORDER BY created_at DESC, rowid DESC")
       .all(agentId) as Row[];
     const needle = query.trim().toLowerCase();
     const results: MemoryEntry[] = [];

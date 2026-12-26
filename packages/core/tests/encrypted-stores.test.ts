@@ -31,6 +31,20 @@ describe("the encrypted stores", () => {
     stores.close();
   });
 
+  it("lists the newest playbook first, even when two were stored in the same millisecond", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const stores = openEncryptedStores(dir, () => Promise.resolve(key));
+    try {
+      const library = await stores.playbooks();
+      for (const title of ["first", "second", "third"]) library.add({ title, prompt: "Run the checks", provenance: "test" });
+      expect(library.list().map(({ title }) => title)).toEqual(["third", "second", "first"]);
+      expect(stores.playbookTitles().map(({ title }) => title)).toEqual(["third", "second", "first"]);
+    } finally {
+      vi.useRealTimers();
+      stores.close();
+    }
+  });
+
   it("asks for the key once when several tools need it at the same moment", async () => {
     const getKey = vi.fn(() => Promise.resolve(key));
     const stores = openEncryptedStores(dir, getKey);

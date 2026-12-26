@@ -323,7 +323,16 @@ const MATCH_THRESHOLD = 0.45;
 const AMBIGUITY_MARGIN = 0.15;
 
 function normalizeTitle(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
+const WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
+/** Whether the query names it, from the start of a word: "campaigns" names
+    "campaign", but "quiz" doesn't name "ui". */
+function names(query: string, title: string): boolean {
+  if (!title) return false;
+  return WITHOUT_SPACES.test(title) ? query.includes(title) : ` ${query}`.includes(` ${title}`);
 }
 
 /** Deterministic fuzzy score in [0, 1]: exact 1, containment 0.85, tag hit
@@ -334,12 +343,12 @@ export function scoreThreadMatch(query: string, thread: Pick<ThreadSummary, "tit
   const title = normalizeTitle(thread.title);
   if (q === title) return 1;
   let score = 0;
-  if (title.includes(q) || q.includes(title)) score = 0.85;
+  if (title.includes(q) || names(q, title)) score = 0.85;
   for (const tag of thread.tags) {
     const t = normalizeTitle(tag);
     if (!t) continue;
     if (t === q) score = Math.max(score, 0.8);
-    else if (t.includes(q) || q.includes(t)) score = Math.max(score, 0.6);
+    else if (t.includes(q) || names(q, t)) score = Math.max(score, 0.6);
   }
   const queryTokens = new Set(q.split(" "));
   const titleTokens = new Set(title.split(" "));
@@ -361,12 +370,14 @@ export function resolveThread(query: string | undefined, threads: ThreadSummary[
     const byRecency = [...threads].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
     return { kind: "resolved", thread: byRecency[0] as ThreadSummary, assumed: true };
   }
+  const exact = threads.find(({ title }) => title.toLowerCase() === query.trim().toLowerCase());
+  if (exact) return { kind: "resolved", thread: exact, assumed: false };
   const scored = threads
     .map((thread) => ({ thread, score: scoreThreadMatch(query, thread) }))
     .sort((a, b) => b.score - a.score || b.thread.lastActiveAt.localeCompare(a.thread.lastActiveAt));
   const top = scored[0] as { thread: ThreadSummary; score: number };
   if (top.score < MATCH_THRESHOLD) return { kind: "none" };
-  if (top.score === 1) return { kind: "resolved", thread: top.thread, assumed: false };
+  if (top.score === 1 && scored[1]?.score !== 1) return { kind: "resolved", thread: top.thread, assumed: false };
   const contenders = scored.filter((s) => s.score >= MATCH_THRESHOLD && top.score - s.score < AMBIGUITY_MARGIN);
   if (contenders.length > 1) {
     return { kind: "ambiguous", candidates: contenders.slice(0, 4).map((s) => s.thread) };

@@ -34,7 +34,7 @@ function readTitles(dbPath: string): PlaybookTitle[] {
   let db: Database.Database | null = null;
   try {
     db = new Database(dbPath, { readonly: true, fileMustExist: true });
-    return db.prepare("SELECT id, title, provenance FROM playbooks ORDER BY created_at DESC LIMIT ?").all(MAX_TITLES) as PlaybookTitle[];
+    return db.prepare("SELECT id, title, provenance FROM playbooks ORDER BY created_at DESC, rowid DESC LIMIT ?").all(MAX_TITLES) as PlaybookTitle[];
   } catch (error) {
     console.error(`ctxfile: could not list the playbooks: ${error instanceof Error ? error.message : String(error)}`);
     return [];

@@ -84,7 +84,7 @@ export class PlaybookLibrary {
 
   /** Newest first; rows that fail authenticated decryption are skipped (fail closed). */
   list(): PlaybookEntry[] {
-    const rows = this.db.prepare("SELECT * FROM playbooks ORDER BY created_at DESC").all() as Row[];
+    const rows = this.db.prepare("SELECT * FROM playbooks ORDER BY created_at DESC, rowid DESC").all() as Row[];
     const entries: PlaybookEntry[] = [];
     for (const row of rows) {
       const prompt = this.decryptRow(row);
