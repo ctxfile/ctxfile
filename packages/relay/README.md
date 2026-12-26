@@ -58,7 +58,7 @@ fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Docker
 | `POST /v1/push/targets`, `GET /v1/push/targets`, `DELETE /v1/push/targets/:id`, `POST /v1/push/targets/:id/test` | bearer (write; standard vaults) | Push targets: a webhook (the `whsec_` secret is returned once) or a Claude Code Routine (its token is stored wrapped by the keyring and never returned) |
 | `GET /v1/push/outbox` | bearer | Recent push deliveries: event, task id, status, attempts (no content) |
 | `GET /v1/audit` | bearer (read) | The vault's audit rows |
-| `/mcp` | bearer (vault or grant token) | Streamable HTTP MCP; one session per client, session bound to its token |
+| `/mcp` | bearer (vault or grant token) | Streamable HTTP MCP; one session per client, session bound to its token, at most 20 for each token (the one idle the longest makes room) |
 
 Tokens are stored as SHA-256 hashes and carry scopes (`read:context`, `write:sessions`, `read:tasks`, `write:tasks`). CLI: `vaults`, `vaults invite`, `tokens list|create|revoke`, `grants issue`, `org show|trust`, `federation issue|redeem`, `audit tail|export`, `stats`.
 

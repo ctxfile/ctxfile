@@ -12,8 +12,8 @@ import {
   TASK_POSTS_PER_MINUTE_PER_TOKEN,
   WRITE_MAX_PER_MINUTE,
   type GrantScope,
-  type VaultMcpServer,
 } from "./mcp.js";
+import { McpSessions, type McpSession } from "./mcp-sessions.js";
 import {
   loadOrCreateOrgIdentity,
   verifyGrantSig,
@@ -47,10 +47,6 @@ const VAULT_CREATES_PER_HOUR = 10;
 /** Anybody can send a grant that this hub never signed, and each refusal is an
     audit row, so those are capped per source address too. */
 const UNSIGNED_REDEEMS_PER_MINUTE = 30;
-/** Bounds on the in-memory MCP session map so init-without-close cannot grow
-    it without limit; idle sessions are swept on an interval. */
-const MAX_MCP_SESSIONS = 1000;
-const SESSION_IDLE_MS = 30 * 60_000;
 const SESSION_SWEEP_MS = 5 * 60_000;
 
 export interface RelayContext {
@@ -153,10 +149,7 @@ interface AuthedRequest {
 
 export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   const { db, config } = ctx;
-  const sessions = new Map<
-    string,
-    { transport: StreamableHTTPServerTransport; server: VaultMcpServer; tokenId: string; lastSeen: number }
-  >();
+  const sessions = new McpSessions();
   const blobWriteTimestamps = new Map<string, number[]>();
   const vaultCreateTimestamps = new Map<string, number[]>();
   const redeemTimestamps = new Map<string, number[]>();
@@ -200,19 +193,26 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   const overBlobLimit = (tokenId: string, now: number): boolean =>
     !withinWindow(blobWriteTimestamps, tokenId, now, 60_000, BLOB_WRITES_PER_MINUTE, true);
 
+  /** Lets a session answer a request. While it does, the session is not idle. */
+  const answer = async (session: McpSession, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+    session.lastSeen = Date.now();
+    if (req.method !== "GET") {
+      session.running += 1;
+      res.once("close", () => {
+        session.running -= 1;
+        session.lastSeen = Date.now();
+        // What came was no request to open a session.
+        if (session.transport.sessionId === undefined) sessions.drop(session);
+      });
+    }
+    await session.transport.handleRequest(req, res);
+  };
+
   const clientAddr = (req: http.IncomingMessage): string => req.socket.remoteAddress ?? "unknown";
 
   // Sweep idle MCP sessions so init-without-close cannot pin memory forever.
   ctx.push.start();
-  const sweeper = setInterval(() => {
-    const cutoff = Date.now() - SESSION_IDLE_MS;
-    for (const [id, entry] of sessions) {
-      if (entry.lastSeen < cutoff) {
-        sessions.delete(id);
-        void entry.server.close().catch(() => undefined);
-      }
-    }
-  }, SESSION_SWEEP_MS);
+  const sweeper = setInterval(() => sessions.closeIdle(), SESSION_SWEEP_MS);
   sweeper.unref();
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -660,43 +660,24 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
           json(res, 401, { error: "session was opened with a different token" });
           return;
         }
-        entry.lastSeen = Date.now();
-        await entry.transport.handleRequest(req, res);
+        await answer(entry, req, res);
         return;
       }
       if (method !== "POST") {
         json(res, 400, { error: "missing mcp-session-id; initialize with a POST first" });
         return;
       }
-      if (sessions.size >= MAX_MCP_SESSIONS) {
-        // Reclaim closed/idle sessions before rejecting.
-        const cutoff = Date.now() - SESSION_IDLE_MS;
-        for (const [id, e] of sessions) {
-          if (e.lastSeen < cutoff) {
-            sessions.delete(id);
-            void e.server.close().catch(() => undefined);
-          }
-        }
-        if (sessions.size >= MAX_MCP_SESSIONS) {
-          json(res, 503, { error: "relay at session capacity; retry shortly" });
-          return;
-        }
+      const room = sessions.makeRoom(token.id);
+      if (room === "token-busy") {
+        json(res, 429, { error: "too many requests are running with this token; try again when one is done" });
+        return;
       }
-      const entry: {
-        transport: StreamableHTTPServerTransport;
-        server: VaultMcpServer;
-        tokenId: string;
-        lastSeen: number;
-      } = {
-        transport: new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-          onsessioninitialized: (id: string) => {
-            sessions.set(id, entry);
-          },
-          onsessionclosed: (id: string) => {
-            sessions.delete(id);
-          },
-        }),
+      if (room === "relay-full") {
+        json(res, 503, { error: "relay at session capacity; retry shortly" });
+        return;
+      }
+      const entry: McpSession = {
+        transport: new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() }),
         server: createVaultMcpServer({
           db,
           keyring: ctx.keyring,
@@ -718,13 +699,13 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         }),
         tokenId: token.id,
         lastSeen: Date.now(),
+        running: 0,
       };
-      entry.transport.onclose = () => {
-        const id = entry.transport.sessionId;
-        if (id) sessions.delete(id);
-      };
+      // Takes its place now, so that many opened at once cannot pass the limit.
+      sessions.add(entry);
+      entry.transport.onclose = () => sessions.drop(entry);
       await entry.server.connect(entry.transport);
-      await entry.transport.handleRequest(req, res);
+      await answer(entry, req, res);
       return;
     }
 
@@ -762,10 +743,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     close: async () => {
       clearInterval(sweeper);
       ctx.push.stop();
-      for (const entry of sessions.values()) {
-        await entry.server.close().catch(() => undefined);
-      }
-      sessions.clear();
+      await sessions.closeAll();
       clearViewCache();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     },
