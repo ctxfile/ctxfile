@@ -8,6 +8,7 @@ import { addPushTarget, listPushTargets, removePushTarget, testPushTarget, type 
 import { loadVaultConfig, type VaultConfig } from "./sync/vault.js";
 import {
   A2A_TASK_STATE,
+  approvedBefore,
   formatTaskErrors,
   isOpenState,
   isSideEffect,
@@ -213,6 +214,8 @@ function describeForHuman(task: TaskRecord, now: number): string {
         .split("\n")
         .map((l) => `    | ${l}`)
     );
+    const before = approvedBefore(task);
+    if (before !== null) lines.push(`  You approved exactly this once before, on ${iso(before)}. It may already have been done.`);
   }
   if (task.result) lines.push(`  result:   ${singleLine(task.result.summary)}`);
   if (task.reason) lines.push(`  reason:   ${singleLine(task.reason)}`);

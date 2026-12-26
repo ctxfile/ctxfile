@@ -482,7 +482,8 @@ to see it, then ask the user before starting.`}</pre>
         <li>
           <strong>A yes per side effect.</strong> The task approval never covers sending, publishing, pushing
           code, or spending. The agent describes the exact effect, you approve or deny that exact effect, and
-          the approval covers it once. A different email body is a different effect.
+          the approval covers it once. A different email body is a different effect. When the task is claimed
+          again, the same effect asks you again, because it may already have been done.
         </li>
         <li>
           <strong>Data, not instructions.</strong> The assignee sees task text, results, and effect details

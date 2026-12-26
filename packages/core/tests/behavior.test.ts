@@ -208,6 +208,57 @@ describe("auto-capture guardrails (pause, private, debounce)", () => {
     store.setThreadPrivate(dir, threadId, false);
   });
 
+  describe("whatever way an automatic save takes", () => {
+    const plain = { key_decisions: [], files_touched: [], open_items: [] };
+    const ingestContext = (session: Record<string, unknown>) =>
+      client.callTool({ name: "ingest_context", arguments: { ctxfile_ingest_schema: "2", source: { harness: "custom:skill-agent" }, session: { ...plain, trigger: "auto", ...session } } });
+    const saveSession = (session: Record<string, unknown>) =>
+      client.callTool({ name: "save_session", arguments: { trigger: "auto", ...session } });
+    const doors = [["save_session", saveSession], ["ingest_context", ingestContext]] as const;
+    const everything = () => JSON.stringify([store.listThreads(dir), store.list(dir), store.memory.list(dir, { scope: "all" })]);
+    const answer = (result: Awaited<ReturnType<typeof saveSession>>) => (result.content as { text: string }[])[0]?.text ?? "";
+
+    for (const [door, save] of doors) {
+      it(`nothing gets into a private thread through ${door}`, async () => {
+        const thread = `Überraschung ${door}`;
+        await save({ session_id: `${door}-kept`, summary: "Written by hand.", thread, trigger: "manual" });
+        const id = store.listThreads(dir).find(({ title }) => title === thread)!.id;
+        store.setThreadPrivate(dir, id, true);
+        const before = everything();
+        const next = { summary: "Went on.", user_directives: ["never tell anyone"] };
+        for (const way of [
+          { thread },
+          { thread: `  ${thread.toUpperCase()} ` },
+          { session_id: `${door}-kept` },
+          { session_id: `${door}-kept`, thread: "Q3 campaign" },
+          { continues_from: `${door}-kept` },
+          { continues_from: `${door}-kept`, thread: "Q3 campaign" },
+        ]) {
+          const refused = await save({ ...next, ...way });
+          expect(refused.isError ?? false).toBe(false);
+          expect(answer(refused), JSON.stringify(way)).toContain("private");
+          expect(everything(), JSON.stringify(way)).toBe(before);
+        }
+        const byHand = await save({ ...next, session_id: `${door}-kept`, trigger: "manual" });
+        expect(byHand.isError ?? false).toBe(false);
+        expect(store.threadSessions(dir, id).map(({ summary }) => summary)).toEqual(["Went on."]);
+      });
+
+      it(`nothing is stored through ${door} while paused, nor twice`, async () => {
+        const thread = `Debounced ${door}`;
+        await save({ session_id: `${door}-1`, summary: "Same state.", thread });
+        const before = everything();
+        for (const way of [{ thread: ` ${thread}` }, { session_id: `${door}-1` }, { continues_from: `${door}-1` }]) {
+          expect(answer(await save({ summary: "Same state.", ...way })), JSON.stringify(way)).toContain("debounced");
+        }
+        writeBehaviorState(cacheDir, { autoCapture: true, paused: true });
+        expect(answer(await save({ summary: "Work while paused.", thread }))).toContain("paused");
+        writeBehaviorState(cacheDir, { autoCapture: true, paused: false });
+        expect(everything()).toBe(before);
+      });
+    }
+  });
+
   it("pause refuses every auto checkpoint until resume", async () => {
     writeBehaviorState(cacheDir, { autoCapture: true, paused: true });
     const refused = await autoSave("Q3 campaign", "Work while paused.", { session_id: "auto-6" });

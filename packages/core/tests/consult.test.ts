@@ -38,6 +38,20 @@ describe("consult fan-out", () => {
     expect(diverging.diff).toContain("diverge");
   });
 
+  it.each([
+    { script: "Cyrillic", a: "используйте базу данных с пулом соединений", b: "используйте пул соединений, база данных готова", other: "перепишите весь сервис на языке программирования заново" },
+    { script: "Japanese", a: "データベースには接続プールを使ってください", b: "接続プールをデータベースに使ってください", other: "全部のコードを最初から書き直しましょう" },
+  ])("compares answers in $script too", async ({ a, b, other }) => {
+    expect((await consult([fake("a", a), fake("b", b)], "ctx", "q")).diff).toMatch(/largely agree|partially agree/);
+    expect((await consult([fake("a", a), fake("b", other)], "ctx", "q")).diff).toContain("a vs b: diverge");
+  });
+
+  it("claims nothing about answers that are too short to compare", async () => {
+    const { diff } = await consult([fake("a", "Yes."), fake("b", "Yes.")], "ctx", "q");
+    expect(diff).not.toContain("diverge");
+    expect(diff).toContain("a vs b: too short to compare");
+  });
+
   it("includes answers side-by-side", async () => {
     const result = await consult([fake("a", "ANSWER-A")], "ctx", "q");
     expect(result.diff).toContain("### a");
@@ -62,6 +76,16 @@ describe("provider request contracts", () => {
     const messages = seen!.body.messages as { role: string; content: string }[];
     expect(messages[0]!.content).toContain("CTX");
     expect(messages[0]!.content).toContain("Q?");
+  });
+
+  it("anthropic: leaves room for an answer after long thinking, which counts towards the same limit", async () => {
+    const thought = 8_000;
+    const fetchImpl: FetchLike = (_url, init) => {
+      const { max_tokens } = JSON.parse(String(init?.body)) as { max_tokens: number };
+      const thinking = { type: "thinking", thinking: "" };
+      return Promise.resolve(jsonResponse({ content: max_tokens > thought ? [thinking, { type: "text", text: "use sqlite" }] : [thinking] }));
+    };
+    expect(await anthropicProvider("sk-ant-test", undefined, fetchImpl).ask("CTX", "Q?")).toBe("use sqlite");
   });
 
   it("openai-compatible: bearer auth and choices response", async () => {

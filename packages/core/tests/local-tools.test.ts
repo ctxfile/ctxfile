@@ -149,6 +149,19 @@ describe("the tools for this computer only", () => {
     expect(ask.mock.calls[0]!.join("\n")).toContain("The very old release notes.");
   });
 
+  it("never learns from another thread than the one that was named, and says which one it was", async () => {
+    const settings = { consult: { providers: [{ type: "anthropic" }] } };
+    const ask = vi.fn((_context: string, _question: string) => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it."));
+    const { call } = await connect({ settings, ok: true, providers: [{ name: "a", ask }] });
+    await call("save_session", { thread: "出張", summary: "Booked the hotel in Osaka." });
+    await call("save_session", { thread: "Release train", summary: "Tagged and published 1.0." });
+    expect((await call("distill_playbook", { thread: "Travel" })).text).toContain('no thread matches "Travel"');
+    expect(ask).not.toHaveBeenCalled();
+    await call("distill_playbook", { thread: "release" });
+    expect(ask.mock.calls.flat().join("\n")).not.toContain("Osaka");
+    expect((await call("list_playbooks")).text).toContain('in thread "Release train"');
+  });
+
   it("offers a new playbook as a prompt at once, and no longer once it is removed", async () => {
     const settings = { consult: { providers: [{ type: "anthropic" }] } };
     const distiller: Provider = { name: "a", ask: () => Promise.resolve("TITLE: Ship a release\nPROMPT: Run the checks, then tag the release and publish it.") };
@@ -163,6 +176,37 @@ describe("the tools for this computer only", () => {
     expect(changed).toHaveBeenCalled();
     await call("rm_playbook", { id: /\[([^\]]+)\]/.exec(text)![1]! });
     expect(await titles()).not.toContain("Ship a release");
+  });
+
+  it("lists the playbooks as they are now, whatever another program did with them", async () => {
+    const { client, config } = await connect();
+    const titles = async () => (await client.listPrompts()).prompts.map(({ title }) => title);
+    const before = await titles();
+    const other = openEncryptedStores(config.cacheDir, getKey);
+    try {
+      const { id } = (await other.playbooks()).add({ title: "Ship a release", prompt: "Run the checks", provenance: "test" });
+      expect(await titles()).toEqual([...before, "Ship a release"]);
+      const prompt = (await client.listPrompts()).prompts.at(-1);
+      expect(JSON.stringify(await client.getPrompt({ name: prompt?.name ?? "" }))).toContain("Run the checks");
+      (await other.playbooks()).remove(id);
+      expect(await titles()).toEqual(before);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("says in plain words that a playbook picked from the menu can't be opened", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, config } = await connect({ key: () => Promise.reject(new Error("dbus: no such file /run/user/1000/bus")) });
+    const other = openEncryptedStores(config.cacheDir, getKey);
+    (await other.playbooks()).add({ title: "Ship a release", prompt: "Run the checks", provenance: "test" });
+    other.close();
+    const prompt = (await client.listPrompts()).prompts.at(-1);
+    const picked = client.getPrompt({ name: prompt?.name ?? "" });
+    await expect(picked).rejects.toThrow("Encrypted memory can't be opened right now.");
+    await expect(picked).rejects.not.toThrow("dbus");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("dbus"));
+    log.mockRestore();
   });
 
   it("shows the chats of another tool from the moment the user allows it, and no longer once they don't", async () => {

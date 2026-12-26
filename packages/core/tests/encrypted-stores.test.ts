@@ -31,6 +31,20 @@ describe("the encrypted stores", () => {
     stores.close();
   });
 
+  it("lists the newest playbook first, even when two were stored in the same millisecond", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const stores = openEncryptedStores(dir, () => Promise.resolve(key));
+    try {
+      const library = await stores.playbooks();
+      for (const title of ["first", "second", "third"]) library.add({ title, prompt: "Run the checks", provenance: "test" });
+      expect(library.list().map(({ title }) => title)).toEqual(["third", "second", "first"]);
+      expect(stores.playbookTitles().map(({ title }) => title)).toEqual(["third", "second", "first"]);
+    } finally {
+      vi.useRealTimers();
+      stores.close();
+    }
+  });
+
   it("asks for the key once when several tools need it at the same moment", async () => {
     const getKey = vi.fn(() => Promise.resolve(key));
     const stores = openEncryptedStores(dir, getKey);
@@ -67,7 +81,15 @@ describe("the encrypted stores", () => {
     expect(told).toEqual([false, false, true]);
   });
 
-  it("never opens a store with a key that can't read it, so nothing seems forgotten", async () => {
+  it.each([
+    { how: "gives nothing", read: () => null },
+    {
+      how: "fails",
+      read: () => {
+        throw new Error("User interaction is not allowed.");
+      },
+    },
+  ])("never opens a store with a key that can't read it, so nothing seems forgotten, when the keychain is locked and $how", async ({ read }) => {
     const home = path.join(dir, "home");
     const inKeychain = Buffer.alloc(32, 7);
     let locked = false;
@@ -75,10 +97,7 @@ describe("the encrypted stores", () => {
       getOrCreateKey({
         ...options,
         homedir: home,
-        openEntry: () => {
-          if (locked) throw new Error("User interaction is not allowed.");
-          return { getPassword: () => inKeychain.toString("base64"), setPassword: () => {} };
-        },
+        openEntry: () => ({ getPassword: () => (locked ? read() : inKeychain.toString("base64")), setPassword: () => {} }),
       });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const use = async <T>(folder: string, work: (stores: EncryptedStores) => Promise<T>): Promise<T> => {
@@ -102,6 +121,92 @@ describe("the encrypted stores", () => {
     expect(await recalled("usual")).toEqual([fact.content]);
     expect(await recalled("elsewhere")).toEqual([fact.content]);
     vi.restoreAllMocks();
+  });
+
+  describe("used by two programs, of which only one can use the keychain", () => {
+    const kinds = {
+      memory: {
+        write: async (stores: EncryptedStores, text: string) => (await stores.memory()).remember({ ...fact, content: text }).id,
+        remove: async (stores: EncryptedStores, id: string) => (await stores.memory()).forget(id),
+        read: async (stores: EncryptedStores) => ((await stores.savedMemory())?.recall("claude", "") ?? []).map(({ content }) => content).sort(),
+      },
+      playbooks: {
+        write: async (stores: EncryptedStores, text: string) => (await stores.playbooks()).add({ title: text, prompt: text, provenance: "test" }).id,
+        remove: async (stores: EncryptedStores, id: string) => (await stores.playbooks()).remove(id),
+        read: async (stores: EncryptedStores) => ((await stores.savedPlaybooks())?.list() ?? []).map(({ prompt }) => prompt).sort(),
+      },
+    };
+    let entries: Map<string, string>;
+    let opened: EncryptedStores[];
+    const program = (keychain: boolean, folder = "data") => {
+      const stores = openEncryptedStores(path.join(dir, folder), (options: KeyOptions) =>
+        getOrCreateKey({
+          ...options,
+          homedir: path.join(dir, "home"),
+          openEntry: (service, account) => ({
+            getPassword: () => (keychain ? (entries.get(`${service}/${account}`) ?? null) : null),
+            setPassword: (password) => {
+              if (!keychain) throw new Error("User interaction is not allowed.");
+              entries.set(`${service}/${account}`, password);
+            },
+          }),
+        })
+      );
+      opened.push(stores);
+      return stores;
+    };
+
+    beforeEach(() => {
+      entries = new Map();
+      opened = [];
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      for (const stores of opened) stores.close();
+      vi.restoreAllMocks();
+    });
+
+    it.each(["memory", "playbooks"] as const)("keeps one key for all %s, also after the last entry was removed", async (kind) => {
+      const { write, remove, read } = kinds[kind];
+      const [desktop, background] = [program(true), program(false)];
+      await remove(desktop, await write(desktop, "gone"));
+      await write(background, "from the background");
+      expect(await read(desktop)).toEqual(["from the background"]);
+      await write(desktop, "from the desktop");
+      for (const stores of [desktop, background, program(true), program(false)]) {
+        expect(await read(stores)).toEqual(["from the background", "from the desktop"]);
+      }
+    });
+
+    it("never writes with a second key when both opened the empty store before", async () => {
+      const [desktop, background] = [program(true), program(false)];
+      const [ours, theirs] = [await desktop.memory(), await background.memory()];
+      ours.remember({ ...fact, content: "first" });
+      expect(() => theirs.remember({ ...fact, content: "second" })).toThrow("Try again");
+      await expect(kinds.memory.write(background, "second")).rejects.toThrow("Unlock your keychain");
+      expect(await kinds.memory.read(desktop)).toEqual(["first"]);
+    });
+
+    it.each(["memory", "playbooks"] as const)("brings %s together that an earlier version wrote with two keys", async (kind) => {
+      const { write, read } = kinds[kind];
+      await write(program(true, "one"), "from the desktop");
+      const elsewhere = program(false, "two");
+      await write(elsewhere, "from the background");
+      const file = kind === "memory" ? "memory.db" : "playbooks.db";
+      const db = new Database(path.join(dir, "one", file));
+      db.prepare("ATTACH ? AS two").run(path.join(dir, "two", file));
+      db.exec(`INSERT INTO ${kind === "memory" ? "memories" : "playbooks"} SELECT * FROM two.${kind === "memory" ? "memories" : "playbooks"}`);
+      db.close();
+      expect(await read(program(true, "one"))).toEqual(["from the background", "from the desktop"]);
+      rmSync(path.join(dir, "home", ".ctxfile", "memory.key"));
+      expect(await read(program(true, "one"))).toEqual(["from the background", "from the desktop"]);
+    });
+
+    it("finds the key when only the data folder is left of ctxfile's files", async () => {
+      await kinds.memory.write(program(true), "kept");
+      rmSync(path.join(dir, "home"), { recursive: true });
+      expect(await kinds.memory.read(program(true))).toEqual(["kept"]);
+    });
   });
 
   it("opens each store with its own key when an earlier version used two", async () => {

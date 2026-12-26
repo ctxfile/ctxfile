@@ -108,6 +108,15 @@ function scopeSessions(sessions: IngestedSession[], grant: GrantScope | undefine
   return sessions.filter((s) => s.threadTitle?.toLowerCase() === grant.thread.toLowerCase());
 }
 
+/** Why an entry can't be saved here: it would go into a private thread. */
+function refusedAsPrivate(view: VaultView, thread: string | null, session: { session_id?: string; continues_from?: string }): string | null {
+  const { threads, sessions } = view.hidden;
+  const isPrivate =
+    (thread !== null && threads.includes(redactContent(thread.trim()).text.toLowerCase())) ||
+    [session.session_id, session.continues_from].some((id) => id !== undefined && sessions.includes(id));
+  return isPrivate ? "The user made this thread private, so nothing is added to it here. They can still save to it on their own computer." : null;
+}
+
 export function createVaultMcpServer(options: VaultServerOptions): McpServer {
   const { db, keyring, vault, actor, grant } = options;
   // Device tokens minted before tasks existed hold only read:context and
@@ -261,6 +270,8 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       const harness = declared ?? inferHarnessFromClientName(server.server.getClientVersion()?.name);
       // A grant can only ever write into its own thread.
       const threadTitle = grant ? grant.thread : (session.thread ?? null);
+      const refused = refusedAsPrivate(await view(), threadTitle, session);
+      if (refused) return fail(refused);
       const result = await writeSession(db, keyring, vault, {
         harness,
         session_id: session.session_id ?? `relay-${now.toString(36)}`,
@@ -577,6 +588,8 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
       recordWrite(now);
       const session = parsed.data.session;
       const threadTitle = grant ? grant.thread : (session.thread ?? null);
+      const refused = refusedAsPrivate(await view(), threadTitle, session);
+      if (refused) return fail(refused);
       const result = await writeSession(db, keyring, vault, {
         harness: parsed.data.source.harness,
         harness_version: parsed.data.source.harness_version ?? null,
@@ -680,6 +693,8 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         const v = await view();
         const clean = redactPostInput(input);
         const key = clean.thread.toLowerCase();
+        const refused = refusedAsPrivate(v, clean.thread, {});
+        if (refused) return { ok: false as const, error: refused };
         if (v.frozenThreads.includes(key)) {
           return { ok: false as const, error: `thread "${clean.thread}" is frozen for tasks by the user` };
         }
@@ -708,7 +723,7 @@ export function createVaultMcpServer(options: VaultServerOptions): McpServer {
         // compare-and-set write; the second read sees it.
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const current = await readTask(db, keyring, vault, clean.task_id);
-          if (!current || current.task.deleted) {
+          if (!current || current.task.deleted || (await view()).hidden.threads.includes(current.task.thread.toLowerCase())) {
             return { ok: false as const, code: "not_found" as const, error: `no task ${clean.task_id} in this vault; call list_tasks for valid ids` };
           }
           if (clean.action === "claim" && (await view()).frozenThreads.includes(current.task.thread.toLowerCase())) {

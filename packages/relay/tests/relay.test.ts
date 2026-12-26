@@ -257,6 +257,19 @@ describe("the relay (M3-M5 + federation), end to end", () => {
     expect(text(resumed)).toContain("social copy");
     await partnerAgent.close();
 
+    // While the thread is private at the desk, the grant opens nothing.
+    const sync = await openVaultSync(vaultA, PASSPHRASE, storeA, rootA);
+    const mark = async (isPrivate: boolean) => {
+      await sync.sync();
+      storeA.setThreadPrivate(rootA, storeA.listThreads(rootA).find((t) => t.title === "Q3 campaign")?.id ?? 0, isPrivate);
+      await sync.sync();
+    };
+    await mark(true);
+    await expect(
+      redeemFederatedGrant({ db: hubB.ctx.db, keyring: hubB.ctx.keyring, org: hubB.ctx.org, grantB64: grant_b64, targetVaultId: vaultB.config.vaultId })
+    ).rejects.toThrow(/private now/);
+    await mark(false);
+
     // The audit trail is the deliverable: issuance + redemption on A, import on B.
     const auditA = hubA.ctx.db.auditRows(vaultA.vaultId).map((r) => r.action);
     expect(auditA).toContain("federation.issue");

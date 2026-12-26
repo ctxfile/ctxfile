@@ -121,12 +121,12 @@ describe("memory map: what is on it", () => {
 
   it("leaves private and deleted threads out, with everything in them", () => {
     const shop = folder("shop");
-    save(shop, "Salaries", "claude-code", { key_decisions: ["Raise in May"] });
+    save(shop, "Salaries", "claude-code", { key_decisions: ["Raise in May"], user_directives: ["Never name an amount"] });
     post(shop, "Pay everyone", "claude-code", "Salaries");
     save(shop, "Launch", "codex");
     const secret = store.listThreads(shop).find(({ title }) => title === "Salaries");
     store.setThreadPrivate(shop, secret?.id ?? 0, true, NOW);
-    expect(JSON.stringify(build())).not.toMatch(/Salaries|Raise in May|Pay everyone|"Claude"/);
+    expect(JSON.stringify(build())).not.toMatch(/Salaries|Raise in May|Pay everyone|Never name an amount|"Claude"/);
     const launch = store.list(shop).find(({ threadTitle }) => threadTitle === "Launch");
     store.remove(shop, launch?.id ?? 0, NOW);
     expect(build().points.filter(({ kind }) => kind === "decision" || kind === "agent")).toHaveLength(0);

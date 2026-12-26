@@ -179,8 +179,12 @@ export default function AutomaticDocs() {
           manual saves keep working.
         </li>
         <li>
-          <code>ctxfile threads private &lt;id&gt;</code> excludes one thread from auto-capture entirely
-          (<code>--off</code> to include it again).
+          <code>ctxfile threads private &lt;id&gt;</code> keeps one thread on this computer. Nothing is saved to
+          it automatically, it is in no snapshot or export, clients connected over HTTP don&apos;t see it, and
+          nothing new from it goes to your vault. If the vault already had the thread, it learns that the
+          thread is private; what was synced before stays on your other computers. An agent on this computer
+          still finds the thread when you give its exact name. <code>--off</code> shares it again, with
+          everything saved in the meantime.
         </li>
         <li>
           <strong>Debounce:</strong> an unchanged checkpoint on the same thread inside the window (default 5

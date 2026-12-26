@@ -62,6 +62,13 @@ const say = (text: string, structuredContent?: Record<string, unknown>): LocalTo
   ...(structuredContent ? { structuredContent } : {}),
 });
 
+/** What the user reads about an error. What really happened goes to the log. */
+function plainError(error: unknown, name: string, failed: string): UserError {
+  if (error instanceof UserError) return error;
+  console.error(`ctxfile: ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  return new UserError(failed);
+}
+
 function defineTool<Input extends z.ZodRawShape>({ failed, run, ...tool }: ToolDefinition<Input>): LocalTool {
   const input = z.object(tool.inputSchema);
   return {
@@ -70,9 +77,7 @@ function defineTool<Input extends z.ZodRawShape>({ failed, run, ...tool }: ToolD
       try {
         return await run(input.parse(args), signal);
       } catch (error) {
-        if (error instanceof UserError) return { ...say(error.message), isError: true };
-        console.error(`ctxfile: ${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`);
-        return { ...say(failed), isError: true };
+        return { ...say(plainError(error, tool.name, failed).message), isError: true };
       }
     },
   };
@@ -184,11 +189,13 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
       failed: "The playbook could not be made. Try again.",
       async run({ thread, limit = 3 }, signal) {
         const providers = readyProviders(config, deps, "playbooks");
-        let sessions = ingest?.list(config.root).slice(0, limit) ?? [];
+        let sessions = ingest?.listPublic(config.root, limit) ?? [];
+        let from = "";
         if (thread) {
           const match = resolveThread(thread, ingest?.listThreads(config.root) ?? []);
           if (match.kind !== "resolved") throw new UserError(`no thread matches "${thread}"; list_threads shows what exists`);
           sessions = ingest?.threadSessions(config.root, match.thread.id).slice(-MAX_THREAD_SESSIONS).reverse() ?? [];
+          from = ` in thread "${match.thread.title}"`;
         }
         if (sessions.length === 0) throw new UserError("There are no saved sessions to learn from yet; save_session adds one.");
         const candidates = await distillPlaybook(sessions, providers, { signal });
@@ -198,7 +205,7 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
           library.add({
             title,
             prompt,
-            provenance: `distilled by ${provider} from ${sessions.length} session(s)${thread ? ` in thread "${thread}"` : ""}`,
+            provenance: `distilled by ${provider} from ${sessions.length} session(s)${from}`,
           })
         );
         return say(`Stored ${stored.length} playbook(s):\n\n${stored.map((entry) => `[${entry.id}] ${entry.title}\n${entry.prompt}`).join("\n\n---\n\n")}`);
@@ -301,9 +308,13 @@ export function playbookPrompts({ stores }: Pick<LocalToolsDeps, "stores">): Loc
     title,
     description: `Playbook distilled from your sessions (${provenance})`,
     async text() {
-      const entry = (await stores.savedPlaybooks())?.get(playbook);
-      if (!entry) throw new UserError("This playbook is no longer there.");
-      return entry.prompt;
+      try {
+        const entry = (await stores.savedPlaybooks())?.get(playbook);
+        if (!entry) throw new UserError("This playbook is no longer there.");
+        return entry.prompt;
+      } catch (error) {
+        throw plainError(error, "opening a playbook", MEMORY_FAILED);
+      }
     },
   }));
 }

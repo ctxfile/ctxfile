@@ -650,8 +650,8 @@ function runThreads(argv: string[]): void {
       console.error(
         changed
           ? off
-            ? `ctxfile: thread #${id} is public again (auto-capture included)`
-            : `ctxfile: thread #${id} is now private (excluded from auto-capture; manual saves still work)`
+            ? `ctxfile: thread #${id} is public again (auto-capture and sync include it, with everything saved in the meantime)`
+            : `ctxfile: thread #${id} is now private (it stays on this computer, and only manual saves go into it)`
           : `ctxfile: no thread #${id} for this project`
       );
     } finally {

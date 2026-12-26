@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 export interface EncryptedBlob {
   iv: string; // base64
@@ -8,6 +8,11 @@ export interface EncryptedBlob {
 
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
+
+/** Tells one key from another without giving anything of it away. */
+export function keyName(key: Buffer): string {
+  return createHash("sha256").update("ctxfile memory key\n").update(key).digest("hex").slice(0, 32);
+}
 
 /** `aad` binds the ciphertext to its row's stable metadata (id, agent,
     provenance). Passing it makes moving a ciphertext to a different row, or

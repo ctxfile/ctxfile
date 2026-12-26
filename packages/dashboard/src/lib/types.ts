@@ -306,6 +306,8 @@ export interface TaskEffectView {
   details: string;
   requested_at: string;
   effect_hash: string;
+  /** When you approved exactly this for an earlier claim; it may already have been done. */
+  approved_before: string | null;
 }
 
 export interface TaskDecisionView {

@@ -27,7 +27,9 @@ function answersStamp(homedir = os.homedir()): string {
 }
 
 export interface SnapshotService {
-  getContext(scope?: ContextScope): Promise<ContextObject>;
+  /** A private thread is in no snapshot. A rule the user stated there and then
+      approved is, unless `withPrivate` is false. */
+  getContext(scope?: ContextScope, options?: { withPrivate?: boolean }): Promise<ContextObject>;
   rebuild(onEvent?: (event: BuildEvent) => void): Promise<ContextObject>;
   /** Fresh cache hit only (cacheMaxAgeMs), scope-filtered; null means a rebuild is needed. */
   getCached(scope?: ContextScope): ContextObject | null;
@@ -68,7 +70,19 @@ export function createSnapshotService(
     vaults: config.vaults,
     // So what the user just allowed shows at once.
     allowed: settingsAllowed(config, deps.homedir),
+    // And what they just made private no longer does.
+    private: privateSessionIds(),
   });
+
+  /** Null when that can't be told. Then a snapshot is made without any chats, and none that has some is used again. */
+  function privateSessionIds(): string[] | null {
+    try {
+      return ingest?.privateSessionIds(config.root) ?? [];
+    } catch (error) {
+      console.error("ctxfile: can't tell which threads are private, so all chats are left out:", error);
+      return null;
+    }
+  }
 
   /** Thread-relevance hints (spec §5): titles+tags of the 5 most-recently-
       active non-private threads. Tags are empty until a write path ships;
@@ -120,12 +134,17 @@ export function createSnapshotService(
 
   function withIngested(ctx: ContextObject): ContextObject {
     if (!ingest) return ctx;
+    // A private thread is in no snapshot, however its chats are read.
+    const isPrivate = privateSessionIds();
+    if (isPrivate === null) return { ...ctx, sessions: undefined };
+    const hidden = new Set(isPrivate);
+    const chats = ctx.sessions?.filter(({ sessionId }) => !hidden.has(sessionId));
     try {
-      const sessions = mergeIngestedSessions(ctx.sessions, ingest.list(config.root));
-      return sessions === undefined ? ctx : { ...ctx, sessions };
-    } catch {
+      return { ...ctx, sessions: mergeIngestedSessions(chats, ingest.listPublic(config.root)) };
+    } catch (error) {
       // A broken ingest store must never fail a snapshot.
-      return ctx;
+      console.error("ctxfile: the saved sessions can't be read:", error);
+      return { ...ctx, sessions: chats };
     }
   }
 
@@ -135,10 +154,10 @@ export function createSnapshotService(
 
   /** Memory is attached after the cache, never stored in it: an approval or
       import must show on the very next call, not after cacheMaxAgeMs. */
-  function withMemory(ctx: ContextObject, scope: ContextScope): ContextObject {
+  function withMemory(ctx: ContextObject, scope: ContextScope, withPrivate = true): ContextObject {
     if (scope !== "full" || !ingest) return ctx;
     try {
-      const memory = ingest.memory.contextMemory(config.root);
+      const memory = ingest.memory.contextMemory(config.root, withPrivate);
       return memory ? { ...ctx, memory } : ctx;
     } catch {
       // A broken memory table must never fail a snapshot.
@@ -148,14 +167,14 @@ export function createSnapshotService(
 
   return {
     rebuild,
-    async getContext(scope: ContextScope = "full"): Promise<ContextObject> {
+    async getContext(scope: ContextScope = "full", { withPrivate = true } = {}): Promise<ContextObject> {
       // Compute hints once and reuse for both the lookup and a possible
       // rebuild — computeHints() re-queries the ingest store, so doing it
       // twice per miss was a redundant query on every cache miss.
       const hints = computeHints();
       const cached = cache?.latest(config.root, config.cacheMaxAgeMs, fingerprintFor(hints));
-      if (cached) return withMemory(filterScope(cached, scope), scope);
-      return withMemory(filterScope(await rebuildWith(hints), scope), scope);
+      if (cached) return withMemory(filterScope(cached, scope), scope, withPrivate);
+      return withMemory(filterScope(await rebuildWith(hints), scope), scope, withPrivate);
     },
     getCached(scope: ContextScope = "full"): ContextObject | null {
       const cached = cache?.latest(config.root, config.cacheMaxAgeMs, fingerprintFor(computeHints()));

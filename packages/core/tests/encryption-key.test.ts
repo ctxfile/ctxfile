@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { keyName } from "../src/memory/crypto.js";
 import { getOrCreateKey, type KeyEntry } from "../src/memory/keychain.js";
 
 // Every test brings its own keychain and home folder; the real ones are never opened.
@@ -11,14 +12,24 @@ describe("the key to encrypted memory", () => {
   const keyFile = () => path.join(home, ".ctxfile", "memory.key");
   const some = (fill: number) => Buffer.alloc(32, fill).toString("base64");
 
+  /** An entry goes by its service, plus its account if that isn't the one all versions so far used. What can't be
+      read is null, as the keyring library has it: nothing tells it from an entry that isn't there. */
   function keychain(initial: Record<string, string> = {}) {
     const entries = new Map(Object.entries(initial));
-    const save = vi.fn((service: string, password: string) => void entries.set(service, password));
-    const openEntry = (service: string): KeyEntry => ({
-      getPassword: () => entries.get(service) ?? null,
-      setPassword: (password) => save(service, password),
+    const denied = new Set<string>();
+    const access = { locked: false };
+    const save = vi.fn((name: string, password: string) => {
+      if (access.locked) throw new Error("User interaction is not allowed.");
+      entries.set(name, password);
     });
-    return { entries, save, openEntry };
+    const openEntry = (service: string, account = "memory-encryption-key"): KeyEntry => {
+      const name = account === "memory-encryption-key" ? service : `${service}/${account}`;
+      return {
+        getPassword: () => (access.locked || denied.has(name) ? null : (entries.get(name) ?? null)),
+        setPassword: (password) => save(name, password),
+      };
+    };
+    return { entries, denied, access, save, openEntry };
   }
 
   function writeKeyFile(value: string): void {
@@ -64,23 +75,63 @@ describe("the key to encrypted memory", () => {
     expect(await getOrCreateKey({ homedir: home, openEntry, patience: 50 })).toHaveLength(32);
   });
 
-  it("carries the key over from the name ctxfile had before", async () => {
-    const { entries, openEntry } = keychain({ "context-bridge": some(7) });
+  it("uses the key under the name ctxfile had before, and writes it nowhere else", async () => {
+    const { save, openEntry } = keychain({ "context-bridge": some(7) });
     expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true })).toEqual(Buffer.alloc(32, 7));
-    expect(entries.get("ctxfile")).toBe(some(7));
+    // The entry under today's name may hold another key that just can't be read.
+    expect(save).not.toHaveBeenCalled();
   });
 
-  it("never replaces the key while the keychain is locked", async () => {
-    const save = vi.fn();
-    const openEntry = (): KeyEntry => ({
-      getPassword: () => {
+  it.each([
+    { how: "gives nothing", read: () => null },
+    {
+      how: "fails",
+      read: () => {
         throw new Error("User interaction is not allowed.");
       },
-      setPassword: save,
-    });
-    await expect(getOrCreateKey({ homedir: home, openEntry, hasData: () => true })).rejects.toThrow("Unlock your keychain");
+    },
+  ])("never replaces the key while the keychain is locked and $how", async ({ read }) => {
+    const save = vi.fn();
+    const openEntry = (): KeyEntry => ({ getPassword: read, setPassword: save });
+    const asked = getOrCreateKey({ homedir: home, openEntry, hasData: () => true });
+    await expect(asked).rejects.toThrow("Unlock your keychain");
+    await expect(asked).rejects.not.toThrow(/start over|memory\.db/);
     expect(save).not.toHaveBeenCalled();
     expect(existsSync(keyFile())).toBe(false);
+  });
+
+  it.each(["locked", "denied"] as const)("leaves a key alone that it can't read because it is %s, also where nothing is encrypted yet", async (refused) => {
+    const { entries, denied, access, openEntry } = keychain({ ctxfile: some(7), "context-bridge": some(8) });
+    if (refused === "locked") access.locked = true;
+    else for (const name of entries.keys()) denied.add(name);
+    const key = await getOrCreateKey({ homedir: home, openEntry, hasData: () => false });
+    expect(key).toHaveLength(32);
+    expect([entries.get("ctxfile"), entries.get("context-bridge")]).toEqual([some(7), some(8)]);
+    expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true, opens: (one) => one.equals(key) })).toEqual(key);
+  });
+
+  it("remembers that there is a key in the keychain, but nothing of the key itself", async () => {
+    const { entries, access, save, openEntry } = keychain();
+    const key = await getOrCreateKey({ homedir: home, openEntry });
+    const notes = readdirSync(path.join(home, ".ctxfile")).filter((name) => name !== "memory.lock");
+    expect(notes).toHaveLength(1);
+    const note = path.join(home, ".ctxfile", notes[0] ?? "");
+    expect(readFileSync(note, "utf8")).not.toMatch(new RegExp(`${key.toString("base64").slice(0, 12).replace(/[+/]/g, ".")}|${key.toString("hex").slice(0, 12)}`));
+    if (process.platform !== "win32") expect(statSync(note).mode & 0o777).toBe(0o600);
+    // So a locked keychain isn't taken for an empty one, and gets no second key.
+    access.locked = true;
+    await getOrCreateKey({ homedir: home, openEntry });
+    access.locked = false;
+    expect([...entries.values()]).toEqual([key.toString("base64")]);
+    expect(save).toHaveBeenCalledOnce();
+    expect(existsSync(keyFile())).toBe(true);
+  });
+
+  it("finds a key by the name that a store keeps, when the note about it is gone", async () => {
+    const { openEntry } = keychain();
+    const key = await getOrCreateKey({ homedir: home, openEntry });
+    rmSync(path.join(home, ".ctxfile"), { recursive: true });
+    expect(await getOrCreateKey({ homedir: home, openEntry, hasData: () => true, names: () => [keyName(key)] })).toEqual(key);
   });
 
   it("creates no new key when something is encrypted and its key is gone", async () => {

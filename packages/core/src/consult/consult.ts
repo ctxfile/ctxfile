@@ -11,17 +11,22 @@ export interface ConsultResult {
   diff: string;
 }
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Scripts that put no spaces between words, or where one or two characters are a whole word. */
+const COMPACT_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+/** The words that carry meaning, in any script. */
 function tokenize(text: string): Set<string> {
-  return new Set(
-    text
-      .toLowerCase()
-      .split(/[^a-z0-9_]+/)
-      .filter((word) => word.length > 3)
-  );
+  const words = text
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}_]+/u)
+    .flatMap((piece) => (COMPACT_SCRIPT.test(piece) ? [...segmenter.segment(piece)].map(({ segment }) => segment) : [piece]));
+  return new Set(words.filter((word) => word.length > (COMPACT_SCRIPT.test(word) ? 1 : 3)));
 }
 
-function overlap(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0;
+/** null when one of them has no words to compare. */
+function overlap(a: Set<string>, b: Set<string>): number | null {
+  if (a.size === 0 || b.size === 0) return null;
   let shared = 0;
   for (const word of a) if (b.has(word)) shared += 1;
   return shared / Math.min(a.size, b.size);
@@ -41,6 +46,10 @@ function buildDiff(answers: ConsultAnswer[]): string {
     for (let i = 0; i < ok.length; i += 1) {
       for (let j = i + 1; j < ok.length; j += 1) {
         const score = overlap(tokenize(ok[i]!.answer), tokenize(ok[j]!.answer));
+        if (score === null) {
+          lines.push(`- ${ok[i]!.provider} vs ${ok[j]!.provider}: too short to compare`);
+          continue;
+        }
         const label = score > 0.5 ? "largely agree" : score > 0.25 ? "partially agree" : "diverge";
         lines.push(`- ${ok[i]!.provider} vs ${ok[j]!.provider}: ${label} (${Math.round(score * 100)}% shared terms)`);
       }

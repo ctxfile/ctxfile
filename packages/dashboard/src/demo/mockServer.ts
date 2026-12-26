@@ -699,6 +699,7 @@ let demoTasks: TaskView[] = [
       details: PUSH_DIFF,
       requested_at: iso(4 * MIN),
       effect_hash: DEMO_HASH(3),
+      approved_before: null,
     },
     content_hash: DEMO_HASH(4),
     created_at: iso(4 * HOUR),

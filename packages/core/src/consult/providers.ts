@@ -32,6 +32,9 @@ function userContent(context: string, question: string): string {
   return `<project_context>\n${context}\n</project_context>\n\nQuestion: ${question}`;
 }
 
+/** What Claude thinks before it answers counts towards this too, and it thinks unless told otherwise. */
+const ANTHROPIC_MAX_TOKENS = 16_000;
+
 export function anthropicProvider(
   apiKey: string,
   model = "claude-sonnet-5",
@@ -50,7 +53,7 @@ export function anthropicProvider(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 2048,
+          max_tokens: ANTHROPIC_MAX_TOKENS,
           system: SYSTEM_PROMPT,
           messages: [{ role: "user", content: userContent(context, question) }],
         }),

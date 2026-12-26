@@ -15,6 +15,7 @@ import {
   type MemoryStatus,
 } from "../memory.js";
 import { redactContent } from "../redact.js";
+import { setUp } from "./database.js";
 import type { SyncEntry } from "../sync/client.js";
 import type { MemorySyncPayload } from "../sync/payload.js";
 
@@ -23,7 +24,8 @@ import type { MemorySyncPayload } from "../sync/payload.js";
  * threads (the IngestStore owns the connection and hands it here). Global
  * memories live under GLOBAL_MEMORY_ROOT; project memories under their root.
  * Rejection is a tombstone so it syncs, and so a later re-import of the same
- * fact cannot quietly bring it back.
+ * fact cannot quietly bring it back. What the user decided has its own time,
+ * so that hearing of the same fact again on another device can't either.
  */
 
 export type { MemoryImportResult } from "../memory.js";
@@ -47,7 +49,34 @@ interface MemoryRow {
   created_at: number;
   updated_at: number;
   deleted: number;
+  /** When the user last approved or rejected it; 0 when they never did. */
+  decided_at: number;
+  /** The thread it was said in, if it is known from nowhere else. */
+  thread_id: number | null;
 }
+
+type Decision = Pick<MemoryRow, "decided_at" | "deleted" | "status">;
+
+/** Which of two decisions holds: the later one. At the same time, or without a
+    time from an older build, no goes before yes and yes before nothing. */
+function holding(own: Decision, theirs: Decision): Decision {
+  const weight = ({ deleted, status }: Decision): number => (deleted === 1 ? 2 : status === "active" ? 1 : 0);
+  const isTheirs = theirs.decided_at === own.decided_at ? weight(theirs) > weight(own) : theirs.decided_at > own.decided_at;
+  return isTheirs ? theirs : own;
+}
+
+/** An older build says only that something was rejected, which it was by its last change. */
+function decisionOf(payload: MemorySyncPayload): Decision {
+  const at = Number.isFinite(payload.decided_at) ? (payload.decided_at ?? 0) : 0;
+  return {
+    decided_at: at > 0 || !payload.deleted ? at : payload.updated_at,
+    deleted: payload.deleted ? 1 : 0,
+    status: payload.status === "pending" ? "pending" : "active",
+  };
+}
+
+/** Not said in a thread that is private now. */
+const IS_PUBLIC = "NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = memories.thread_id AND t.private = 1)";
 
 const textEncoder = new TextEncoder();
 
@@ -94,6 +123,10 @@ function scopeRoot(root: string, scope: MemoryScope): string {
 
 export class MemoryStore {
   constructor(private readonly db: Database.Database) {
+    setUp(db, () => this.createTables());
+  }
+
+  private createTables(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,32 +148,41 @@ export class MemoryStore {
       );
       CREATE INDEX IF NOT EXISTS idx_memories_root_status ON memories (root, deleted, status);
     `);
+    const columns = new Set((this.db.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).map(({ name }) => name));
+    if (!columns.has("decided_at")) {
+      this.db.exec("ALTER TABLE memories ADD COLUMN decided_at INTEGER NOT NULL DEFAULT 0");
+      this.db.exec("UPDATE memories SET decided_at = updated_at WHERE deleted = 1");
+    }
+    if (!columns.has("thread_id")) this.db.exec("ALTER TABLE memories ADD COLUMN thread_id INTEGER");
   }
 
   /** Upserts a validated batch. Same fact again = merge (sources, seen count,
-      stronger origin), never a duplicate; status is preserved on merge. */
-  import(root: string, input: MemoryInput, now = Date.now()): MemoryImportResult {
+      stronger origin), never a duplicate; status is preserved on merge.
+      `saidIn` is the thread it comes from: while that is private, what is known
+      from nowhere else stays on this computer. */
+  import(root: string, input: MemoryInput, now = Date.now(), saidIn: number | null = null): MemoryImportResult {
     const target = scopeRoot(root, input.scope);
     const harness = input.source.harness;
     const result: MemoryImportResult = { created: 0, merged: 0, pending: 0, skippedRejected: 0 };
     const select = this.db.prepare(
-      "SELECT id, verbatim, origin, date, sources, deleted FROM memories WHERE root = ? AND memory_id = ?"
+      "SELECT id, verbatim, origin, date, sources, deleted, thread_id FROM memories WHERE root = ? AND memory_id = ?"
     );
     const insert = this.db.prepare(
-      `INSERT INTO memories (root, memory_id, category, text, verbatim, origin, date, project, status, sources, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO memories (root, memory_id, category, text, verbatim, origin, date, project, status, sources, created_at, updated_at, thread_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const update = this.db.prepare(
       `UPDATE memories SET verbatim = ?, origin = ?, date = ?, sources = ?, seen_count = seen_count + 1,
-         updated_at = MAX(updated_at + 1, ?) WHERE id = ?`
+         updated_at = MAX(updated_at + 1, ?), thread_id = ? WHERE id = ?`
     );
+    const isPrivate = saidIn !== null && this.db.prepare("SELECT 1 FROM threads WHERE id = ? AND private = 1").get(saidIn) !== undefined;
     const apply = this.db.transaction(() => {
       for (const entry of input.entries) {
         const text = redact(entry.text);
         const project = entry.project ? redact(entry.project) : null;
         const id = memoryId(input.scope, entry.category, text);
         const existing = select.get(target, id) as
-          | { id: number; verbatim: number; origin: string; date: string | null; sources: string; deleted: number }
+          | Pick<MemoryRow, "id" | "verbatim" | "origin" | "date" | "sources" | "deleted" | "thread_id">
           | undefined;
         if (existing?.deleted === 1) {
           result.skippedRejected += 1;
@@ -156,6 +198,7 @@ export class MemoryStore {
             existing.date ?? entry.date,
             JSON.stringify(sources),
             now,
+            isPrivate || saidIn === existing.thread_id ? existing.thread_id : null,
             existing.id
           );
           result.merged += 1;
@@ -174,7 +217,8 @@ export class MemoryStore {
           status,
           JSON.stringify([harness]),
           now,
-          now
+          now,
+          saidIn
         );
         result.created += 1;
         if (status === "pending") result.pending += 1;
@@ -186,12 +230,12 @@ export class MemoryStore {
 
   /** Live (non-rejected) memories visible from this root: its project scope
       and/or the global scope. */
-  list(root: string, options: { scope?: MemoryListScope; status?: MemoryListStatus } = {}): MemoryRecord[] {
+  list(root: string, options: { scope?: MemoryListScope; status?: MemoryListStatus; withPrivate?: boolean } = {}): MemoryRecord[] {
     const scope = options.scope ?? "all";
     const status = options.status ?? "all";
     const roots = scope === "global" ? [GLOBAL_MEMORY_ROOT] : scope === "project" ? [root] : [GLOBAL_MEMORY_ROOT, root];
     const placeholders = roots.map(() => "?").join(", ");
-    const statusClause = status === "all" ? "" : " AND status = ?";
+    const statusClause = (status === "all" ? "" : " AND status = ?") + (options.withPrivate === false ? ` AND ${IS_PUBLIC}` : "");
     const params: string[] = status === "all" ? roots : [...roots, status];
     const rows = this.db
       .prepare(
@@ -201,9 +245,9 @@ export class MemoryStore {
     return rows.map(rowToRecord);
   }
 
-  pendingCount(root: string): number {
+  pendingCount(root: string, withPrivate = true): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM memories WHERE root IN (?, ?) AND deleted = 0 AND status = 'pending'")
+      .prepare(`SELECT COUNT(*) AS n FROM memories WHERE root IN (?, ?) AND deleted = 0 AND status = 'pending'${withPrivate ? "" : ` AND ${IS_PUBLIC}`}`)
       .get(GLOBAL_MEMORY_ROOT, root) as { n: number };
     return row.n;
   }
@@ -213,20 +257,20 @@ export class MemoryStore {
     return (
       this.db
         .prepare(
-          `UPDATE memories SET status = 'active', updated_at = MAX(updated_at + 1, ?)
+          `UPDATE memories SET status = 'active', decided_at = MAX(decided_at + 1, ?), updated_at = MAX(updated_at + 1, ?)
            WHERE id = ? AND root IN (?, ?) AND deleted = 0 AND status = 'pending'`
         )
-        .run(now, id, GLOBAL_MEMORY_ROOT, root).changes > 0
+        .run(now, now, id, GLOBAL_MEMORY_ROOT, root).changes > 0
     );
   }
 
   approveAllPending(root: string, now = Date.now()): number {
     return this.db
       .prepare(
-        `UPDATE memories SET status = 'active', updated_at = MAX(updated_at + 1, ?)
+        `UPDATE memories SET status = 'active', decided_at = MAX(decided_at + 1, ?), updated_at = MAX(updated_at + 1, ?)
          WHERE root IN (?, ?) AND deleted = 0 AND status = 'pending'`
       )
-      .run(now, GLOBAL_MEMORY_ROOT, root).changes;
+      .run(now, now, GLOBAL_MEMORY_ROOT, root).changes;
   }
 
   /** Changes how one memory visible from this root is written. Only as far as
@@ -247,19 +291,19 @@ export class MemoryStore {
     return (
       this.db
         .prepare(
-          `UPDATE memories SET deleted = 1, updated_at = MAX(updated_at + 1, ?)
+          `UPDATE memories SET deleted = 1, decided_at = MAX(decided_at + 1, ?), updated_at = MAX(updated_at + 1, ?)
            WHERE id = ? AND root IN (?, ?) AND deleted = 0`
         )
-        .run(now, id, GLOBAL_MEMORY_ROOT, root).changes > 0
+        .run(now, now, id, GLOBAL_MEMORY_ROOT, root).changes > 0
     );
   }
 
   /** The `memory` block for this root's snapshots; undefined when empty. */
-  contextMemory(root: string): ContextMemory | undefined {
+  contextMemory(root: string, withPrivate = true): ContextMemory | undefined {
     return buildContextMemory(
-      this.list(root, { scope: "global", status: "active" }),
-      this.list(root, { scope: "project", status: "active" }),
-      this.pendingCount(root)
+      this.list(root, { scope: "global", status: "active", withPrivate }),
+      this.list(root, { scope: "project", status: "active", withPrivate }),
+      this.pendingCount(root, withPrivate)
     );
   }
 
@@ -268,7 +312,9 @@ export class MemoryStore {
   // memories ride their own root's vault. Imports route by payload scope.
   // -------------------------------------------------------------------------
 
-  exportSyncEntries(root: string): SyncEntry[] {
+  /** `hidden` are the private threads: what was said only there stays on this
+      device, unless the vault knew it before. */
+  exportSyncEntries(root: string, hidden: ReadonlySet<number> = new Set()): SyncEntry[] {
     const rows = this.db
       .prepare("SELECT * FROM memories WHERE root IN (?, ?)")
       .all(GLOBAL_MEMORY_ROOT, root) as MemoryRow[];
@@ -290,23 +336,37 @@ export class MemoryStore {
         created_at: row.created_at,
         updated_at: row.updated_at,
         deleted: row.deleted === 1,
+        decided_at: row.decided_at,
       };
+      const naturalId = `memory:${record.scope}:${row.memory_id}`;
       return {
-        naturalId: `memory:${record.scope}:${row.memory_id}`,
+        naturalId,
         version: row.updated_at,
         deleted: row.deleted === 1,
+        merges: true,
         payload: textEncoder.encode(JSON.stringify(payload)),
+        ...(row.thread_id !== null && hidden.has(row.thread_id) ? { onlyWith: naturalId } : {}),
       };
     });
   }
 
-  /** LWW apply of one decrypted memory payload; 1 when local state changed. */
+  /** Merges one decrypted memory payload: the fact by its last change, and what
+      the user decided by when they decided it. Whatever the vault's record
+      lacks or has older goes out again. Returns 1 when local state changed. */
   applySyncPayload(root: string, payload: MemorySyncPayload): number {
     const target = scopeRoot(root, payload.scope === "global" ? "global" : "project");
-    const existing = this.db
-      .prepare("SELECT id, updated_at FROM memories WHERE root = ? AND memory_id = ?")
-      .get(target, payload.memory_id) as { id: number; updated_at: number } | undefined;
-    if (existing && payload.updated_at <= existing.updated_at) return 0;
+    const existing = this.db.prepare("SELECT * FROM memories WHERE root = ? AND memory_id = ?").get(target, payload.memory_id) as MemoryRow | undefined;
+    const theirs = decisionOf(payload);
+    const decision = existing ? holding(existing, theirs) : theirs;
+    const isOutdated =
+      decision.decided_at !== (payload.decided_at ?? 0) || decision.deleted !== theirs.deleted || decision.status !== theirs.status;
+    const updatedAt = Math.max(existing?.updated_at ?? 0, payload.updated_at + (isOutdated ? 1 : 0));
+    if (existing && payload.updated_at < existing.updated_at) {
+      this.db
+        .prepare("UPDATE memories SET status = ?, deleted = ?, decided_at = ?, updated_at = ? WHERE id = ?")
+        .run(decision.status, decision.deleted, decision.decided_at, updatedAt, existing.id);
+      return decision === theirs ? 1 : 0;
+    }
     const values = [
       toCategory(payload.category),
       payload.text,
@@ -314,26 +374,27 @@ export class MemoryStore {
       payload.origin === "stored" ? "stored" : "inferred",
       payload.date,
       payload.project,
-      payload.status === "pending" ? "pending" : "active",
+      decision.status,
       JSON.stringify(payload.sources),
       payload.seen_count,
       payload.created_at,
-      payload.updated_at,
-      payload.deleted ? 1 : 0,
+      updatedAt,
+      decision.deleted,
+      decision.decided_at,
     ];
     if (existing) {
       this.db
         .prepare(
           `UPDATE memories SET category = ?, text = ?, verbatim = ?, origin = ?, date = ?, project = ?, status = ?,
-             sources = ?, seen_count = ?, created_at = ?, updated_at = ?, deleted = ? WHERE id = ?`
+             sources = ?, seen_count = ?, created_at = ?, updated_at = ?, deleted = ?, decided_at = ? WHERE id = ?`
         )
         .run(...values, existing.id);
-      return 1;
+      return decision === theirs || payload.updated_at > existing.updated_at ? 1 : 0;
     }
     this.db
       .prepare(
         `INSERT INTO memories (category, text, verbatim, origin, date, project, status, sources, seen_count,
-           created_at, updated_at, deleted, root, memory_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, deleted, decided_at, root, memory_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(...values, target, payload.memory_id);
     return 1;
