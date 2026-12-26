@@ -9,8 +9,6 @@ import simd
     /// How many bodies light up the haze and the water, as in the voice scene.
     private static let lamps = 5
 
-    static let shared = MapRenderer(painter: .shared)
-
     var stage = MapStage()
     var still = false
     var day = Daylight()

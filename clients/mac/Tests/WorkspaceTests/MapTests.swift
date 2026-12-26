@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Metal
 import Testing
 import simd
 @testable import Workspace
@@ -242,12 +243,49 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
 }
 
 @MainActor private func memory(_ replies: @escaping @Sendable (Request) throws -> Reply) -> MapModel {
-    MapModel(renderer: MapRenderer(painter: painter), run: { try replies($0) })
+    MapModel(painter: painter, run: { try replies($0) })
+}
+
+/// Without a graphics card there is no picture, but that must be the only reason. Shaders that don't compile are a mistake.
+@Test @MainActor func onlyAMacWithoutGraphicsHasNoPicture() {
+    #expect((painter == nil) == (MTLCreateSystemDefaultDevice() == nil))
 }
 
 @Test @MainActor func theMapScreenSearchesFiltersAndFollowsTies() async throws {
     let map = try sample()
+    // The words work the same on a Mac that can't draw the map.
+    let screen = MapModel(painter: nil, run: { _ in Reply(map: map) })
+    #expect(screen.renderer == nil)
+    await screen.load()
+    #expect(screen.loaded && screen.map == map && screen.problem == nil)
+    screen.query = "phone"
+    #expect(screen.found.map { map.points[$0].title }.first == "Battery drain on old phones")
+    screen.query = "zebra"
+    #expect(screen.found.isEmpty)
+    screen.query = ""
+    screen.toggle(.fact)
+    #expect(screen.off == [.fact])
+    screen.toggle(.fact)
+    #expect(screen.off.isEmpty)
+
+    screen.choose(map.points.firstIndex { $0.title == "Checkout redesign" })
+    #expect(screen.point?.kind == .thread)
+    #expect(Set(screen.ties.map { map.points[$0].title }).isSuperset(of: ["storefront", "Claude", "Drop the address step"]))
+    screen.choose(nil)
+    #expect(screen.point == nil && screen.ties.isEmpty)
+
+    // Going to something of a kind that was switched off shows that kind again.
+    screen.toggle(.agent)
+    screen.toggle(.fact)
+    screen.choose(map.points.firstIndex { $0.title == "Claude" })
+    #expect(screen.point?.title == "Claude" && screen.off == [.fact])
+}
+
+@Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Needs a graphics card")) @MainActor
+func thePictureOfTheMapFollowsTheScreen() async throws {
+    let map = try sample()
     let screen = memory { _ in Reply(map: map) }
+    #expect(screen.renderer != nil)
     await screen.load()
     #expect(screen.loaded && screen.map == map && screen.problem == nil)
     screen.query = "phone"
@@ -280,6 +318,46 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     #expect(screen.renderer?.stage.hidden == Set(facts))
 }
 
+@Test(arguments: [true, false]) @MainActor func onlyWhatIsOnTheMapCanBeChosen(drawn: Bool) async throws {
+    let map = try sample(), last = map.points.count - 1
+    let first = MapModel(painter: drawn ? painter : nil, run: { _ in Reply(map: map) })
+    await first.load()
+    first.choose(last)
+    #expect(first.point == map.points[last])
+
+    // The screen opens again. Its map isn't there yet, or can't be read at all.
+    let next = MapModel(painter: drawn ? painter : nil, run: { _ in throw WorkspaceFailure.sync })
+    #expect(next.renderer?.stage.map.points.isEmpty ?? true, "Nothing to click on from the last time")
+    for index in [0, last, -1] {
+        next.choose(index)
+        #expect(next.chosen == nil && next.point == nil && next.ties.isEmpty)
+    }
+    await next.load()
+    next.choose(last)
+    #expect(next.chosen == nil && next.point == nil)
+
+    // The middle is no memory.
+    first.choose(map.points.firstIndex { $0.kind == .core })
+    #expect(first.chosen == nil && first.point == nil)
+    first.choose(map.points.count)
+    #expect(first.point == nil)
+}
+
+@Test @MainActor func aMapThatWasLeftIsForgotten() async throws {
+    let map = try sample(), renderer = MapRenderer(painter: painter)
+    var screen: MapModel? = MapModel(renderer: renderer, run: { _ in Reply(map: map) })
+    weak let left = screen
+    await screen?.load()
+    screen?.followNames { CGSize(width: 800, height: 560) }
+    if let renderer {
+        for _ in 0..<40 { renderer.stage.advance(by: 0.1, aspect: 1.43, still: true) }
+        renderer.moved(&renderer.stage, renderer.stage.camera, 0.1)
+        #expect(screen?.labels.isEmpty == false)
+    }
+    screen = nil
+    #expect(left == nil, "Not even the renderer keeps it")
+}
+
 @Test @MainActor func everythingOnTheMapCanBeReachedWithoutSeeingIt() async throws {
     let map = try sample()
     let screen = memory { _ in Reply(map: map) }
@@ -305,7 +383,8 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     let sent = Sent()
     let screen = memory { request in
         sent.add(request)
-        return request.action == "map" ? Reply(map: map) : Reply(facts: [fact])
+        // An edited fact is stored as a new one.
+        return request.action == "map" ? Reply(map: map) : Reply(facts: request.operation == "edit" ? [] : [fact])
     }
     await screen.load()
     #expect(await screen.change(point, "approve"))
@@ -313,6 +392,28 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     #expect(approval.fact == fact && approval.scope == "global" && approval.root == nil)
     #expect(await screen.change(point, "edit", text: "Answer plainly"))
     #expect(sent.all.contains { $0.operation == "edit" && $0.text == "Answer plainly" })
+
+    // Someone changed it, or it is another fact by now. Nobody has read that one here.
+    for changed in [
+        MemoryFact(id: fact.id, memoryId: "m", text: "answer in Plain English first", scope: "global", category: "instruction", status: "pending", updatedAt: "2026-12-20T09:00:00.001Z"),
+        MemoryFact(id: fact.id, memoryId: "m", text: fact.text, scope: "project", category: "instruction", status: "pending", updatedAt: fact.updatedAt),
+        MemoryFact(id: fact.id, memoryId: "m", text: fact.text, scope: "global", category: "instruction", status: "pending", updatedAt: "yesterday"),
+    ] {
+        let asked = Sent()
+        let other = memory { request in
+            asked.add(request)
+            return request.action == "map" ? Reply(map: map) : Reply(facts: [changed])
+        }
+        for operation in ["approve", "edit", "forget"] { #expect(await !other.change(point, operation, text: "Answer plainly")) }
+        #expect(other.problem == "That change couldn’t be saved. The fact may have changed since. Try again.")
+        #expect(asked.all.allSatisfy { ["map", "library"].contains($0.action) && [nil, "list"].contains($0.operation) })
+        #expect(asked.all.last?.action == "map", "What it says now is on the map")
+    }
+
+    // The helper answers, but the fact still says the same.
+    let unchanged = memory { $0.action == "map" ? Reply(map: map) : Reply(facts: [fact]) }
+    #expect(await !unchanged.change(point, "edit", text: "answer in plain english first"))
+    #expect(unchanged.problem == "That fact still says the same, because only its spelling is different. Forget it and add it again.")
 
     let gone = memory { $0.action == "map" ? Reply(map: map) : Reply(facts: []) }
     #expect(await !gone.change(point, "forget"))
