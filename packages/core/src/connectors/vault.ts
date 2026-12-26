@@ -8,6 +8,7 @@ import { ownDataIn } from "../own-data.js";
 import { outsideVault, settingsAllowed } from "../permissions.js";
 import { isDeniedPath, redactContent } from "../redact.js";
 import { UserError } from "../user-error.js";
+import { isAiderHistory, toolChatsIn } from "./tool-chats.js";
 import type { Connector, SnapshotHints, SnapshotInput } from "./types.js";
 import { parseFrontmatterHead, tokenizeTitle, type NoteFrontmatter } from "./vault-frontmatter.js";
 import { extractWikilinks, WikilinkResolver } from "./wikilinks.js";
@@ -35,6 +36,7 @@ function collectCandidateFiles(vault: VaultSpec, isOwnData: (dirRel: string) => 
   const includeMatcher: Ignore | null = vault.include.length > 0 ? ignore().add(vault.include) : null;
   const excludeMatcher: Ignore | null = vault.exclude.length > 0 ? ignore().add(vault.exclude) : null;
   const results: { relPath: string; mtimeMs: number }[] = [];
+  const isChat = toolChatsIn(vault.path);
   const walk = (dirRel: string): void => {
     if (isOwnData(dirRel)) return;
     let entries;
@@ -46,7 +48,7 @@ function collectCandidateFiles(vault: VaultSpec, isOwnData: (dirRel: string) => 
     for (const entry of entries) {
       const rel = dirRel ? `${dirRel}/${entry.name}` : entry.name;
       // Never follow symlinks: they could point outside the configured vault.
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink() || isChat(rel)) continue;
       if (entry.isDirectory()) {
         if (SKIPPED_DIRS.has(entry.name.toLowerCase())) continue;
         if (excludeMatcher?.ignores(`${rel}/`)) continue;
@@ -153,7 +155,9 @@ function selectNotes(vault: VaultSpec, input: SnapshotInput): { selected: Select
   for (const file of files) {
     let front: NoteFrontmatter;
     try {
-      front = parseFrontmatterHead(readHead(path.join(vault.path, file.relPath)));
+      const head = readHead(path.join(vault.path, file.relPath));
+      if (isAiderHistory(head)) continue;
+      front = parseFrontmatterHead(head);
     } catch {
       front = { title: null, tags: [], pinned: false };
     }
@@ -233,8 +237,9 @@ function createVaultConnector(vault: VaultSpec, homedir?: string): Connector {
       if (outsideVault(vault, input.config.root) !== null && !settingsAllowed(input.config, homedir)) {
         throw new UserError("Notes from outside this project need your OK. Run `ctxfile allow` in this project.");
       }
-      const stat = statSync(vault.path); // throws → connector status "error"
-      if (!stat.isDirectory()) throw new Error(`vault path is not a directory: ${vault.path}`);
+      if (!statSync(vault.path, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new UserError("This folder of notes isn't there. Check its path in this project's settings.");
+      }
       const { selected, allRelPaths } = selectNotes(vault, input);
       // Stubs resolve against the POST-FILTER candidate set and are attached
       // after selection completes, so already-selected notes are never

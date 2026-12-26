@@ -5,7 +5,9 @@ import type { Connector } from "../types.js";
 import type { Turn } from "./digest.js";
 import {
   createTranscriptConnector,
+  currentBranch,
   readFirstLine,
+  sessionIdOr,
   textFromContent,
   type TranscriptFile,
 } from "./transcript.js";
@@ -28,7 +30,7 @@ export interface OpenClawConnectorOptions {
   maxTokensPerSession?: number;
 }
 
-function defaultStateDir(env: NodeJS.ProcessEnv): string {
+export function defaultStateDir(env: NodeJS.ProcessEnv): string {
   const explicit = env["OPENCLAW_STATE_DIR"]?.trim();
   if (explicit) return explicit;
   const home = env["OPENCLAW_HOME"]?.trim() || os.homedir();
@@ -37,7 +39,7 @@ function defaultStateDir(env: NodeJS.ProcessEnv): string {
 
 interface OpenClawHeader {
   type?: string;
-  id?: string;
+  id?: unknown;
   cwd?: string;
   timestamp?: string;
 }
@@ -63,25 +65,15 @@ function headerFor(filePath: string): OpenClawHeader | null {
   }
 }
 
-/** What belongs to the conversation as it is now, without the ways it left; everything where entries don't say what they follow. */
-function currentBranch(entries: OpenClawEntry[]): OpenClawEntry[] {
+/** The conversation as it is now; everything where entries don't say what they follow. */
+function conversation(entries: OpenClawEntry[]): OpenClawEntry[] {
   if (entries.every(({ parentId }) => parentId === undefined)) return entries;
-  const byId = new Map<string, OpenClawEntry>();
-  const before = (entry: OpenClawEntry) => (entry.type === "leaf" ? entry.targetId : entry.parentId);
-  let next: string | null | undefined;
-  for (const entry of entries) {
-    if (typeof entry.id !== "string") continue;
-    byId.set(entry.id, entry);
-    next = entry.type === "leaf" ? before(entry) : entry.id;
-  }
-  const branch = new Set<OpenClawEntry>();
-  while (typeof next === "string") {
-    const entry = byId.get(next);
-    if (!entry || branch.has(entry)) break;
-    branch.add(entry);
-    next = before(entry);
-  }
-  return entries.filter((entry) => branch.has(entry));
+  const end = entries.filter(({ id }) => typeof id === "string").at(-1);
+  return currentBranch(entries, {
+    id: (entry) => entry.id,
+    before: (entry) => (entry.type === "leaf" ? entry.targetId : entry.parentId),
+    last: end?.type === "leaf" ? end.targetId : end?.id,
+  });
 }
 
 export function createOpenClawConnector(options: OpenClawConnectorOptions = {}): Connector {
@@ -116,7 +108,7 @@ export function createOpenClawConnector(options: OpenClawConnectorOptions = {}):
             try {
               files.push({
                 filePath,
-                sessionId: header?.id ?? path.basename(entry.name, ".jsonl"),
+                sessionId: sessionIdOr(header?.id, path.basename(entry.name, ".jsonl")),
                 mtimeMs: statSync(filePath).mtimeMs,
               });
             } catch {
@@ -139,7 +131,7 @@ export function createOpenClawConnector(options: OpenClawConnectorOptions = {}):
           }
         }
         const turns: Turn[] = [];
-        for (const entry of currentBranch(entries)) {
+        for (const entry of conversation(entries)) {
           // Skip extension state, compaction summaries,
           // and branch bookkeeping: only real messages become turns.
           if (entry.type !== "message") continue;

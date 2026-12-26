@@ -1,7 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { SessionDigest } from "../../engine/types.js";
-import { isWithin, realPath } from "../../paths.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
 
@@ -49,7 +48,7 @@ export function parseAiderHistory(raw: string): AiderSession[] {
     flushAssistant();
   };
 
-  for (const line of raw.split("\n")) {
+  for (const line of raw.split(/\r?\n/)) {
     const header = SESSION_HEADER.exec(line);
     if (header) {
       flushBoth();
@@ -88,11 +87,10 @@ export function createAiderConnector(options: AiderConnectorOptions = {}): Conne
   const maxSessions = options.maxSessions ?? 3;
   const maxTokensPerSession = options.maxTokensPerSession ?? 2_000;
 
-  /** null when there is none, or when it is a link out of the project. */
+  /** null when there is none, and for a link: it can lead out of the project, or to a file that is never read. */
   const historyPath = (root: string): string | null => {
     const file = options.historyFile ?? path.join(root, ".aider.chat.history.md");
-    if (!existsSync(file)) return null;
-    return options.historyFile !== undefined || isWithin(realPath(file), realPath(root)) ? file : null;
+    return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
   };
 
   return {

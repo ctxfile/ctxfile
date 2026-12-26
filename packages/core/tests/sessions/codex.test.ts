@@ -4,13 +4,19 @@ import path from "node:path";
 import { loadConfig, TokenBudget } from "../../src/index.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCodexConnector, parseCodexTurns } from "../../src/connectors/sessions/codex.js";
+import { mergeIngestedSessions } from "../../src/ingest.js";
+import { IngestStore } from "../../src/storage/ingest-store.js";
 
-function meta(cwd: string): string {
+function meta(cwd: string, id: unknown = "u-1", more: object = {}): string {
   return JSON.stringify({
     timestamp: "2026-07-10T09-00-00",
     type: "session_meta",
-    payload: { session_id: "u-1", id: "u-1", timestamp: "2026-07-10T09-00-00", cwd, source: "cli" },
+    payload: { session_id: id, id, timestamp: "2026-07-10T09-00-00", cwd, source: "cli", ...more },
   });
+}
+
+function event(type: string, fields: object): string {
+  return JSON.stringify({ timestamp: "t", type: "event_msg", payload: { type, ...fields } });
 }
 
 function responseMessage(role: string, text: string, kind = "output_text"): string {
@@ -103,6 +109,52 @@ describe("parseCodexTurns", () => {
     expect(turns).toHaveLength(1);
     expect(turns[0]?.text).toBe("do the thing");
   });
+
+  it("drops the project's instructions and the note about a stopped turn, which the user didn't write", () => {
+    const raw = [
+      responseMessage("user", "# AGENTS.md instructions for /proj\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>", "input_text"),
+      responseMessage("user", "hello", "input_text"),
+      responseMessage("user", "<turn_aborted>The user interrupted the previous turn.</turn_aborted>", "input_text"),
+    ].join("\n");
+    expect(parseCodexTurns(raw).map((t) => t.text)).toEqual(["hello"]);
+  });
+
+  describe("after the user went back", () => {
+    const asked = (text: string) => [responseMessage("user", text, "input_text"), event("user_message", { message: text })];
+    const answered = (text: string) => [event("agent_message", { message: text }), responseMessage("assistant", text)];
+    const texts = (...lines: (string | string[])[]) => parseCodexTurns(lines.flat().join("\n")).map((t) => t.text);
+
+    it("leaves out the turns that were taken back", () => {
+      expect(
+        texts(asked("start"), answered("ok"), asked("the velvet plan"), answered("velvet it is"), event("thread_rolled_back", { num_turns: 1 }), asked("the plain plan"), answered("plain it is"))
+      ).toEqual(["start", "ok", "the plain plan", "plain it is"]);
+    });
+
+    it("counts only what the user sent, with text or without", () => {
+      const picture = [responseMessage("user", "", "input_text"), event("user_message", { message: "", images: ["x"] })];
+      const stopped = responseMessage("user", "<some_note>stopped</some_note>", "input_text");
+      expect(texts(asked("start"), asked("the velvet plan"), stopped, event("thread_rolled_back", { num_turns: 1 }))).toEqual(["start"]);
+      expect(texts(asked("start"), answered("ok"), picture, answered("a cat"), event("thread_rolled_back", { num_turns: 1 }))).toEqual(["start", "ok"]);
+    });
+
+    it("works in every form a chat is stored in", () => {
+      const back = event("thread_rolled_back", { num_turns: 1 });
+      const [first, second] = ["start", "the velvet plan"].map((message) => event("user_message", { message }));
+      expect(texts(first!, event("agent_message", { message: "ok" }), second!, back)).toEqual(["start", "ok"]);
+      const items = ["start", "the velvet plan"].map((text) => responseMessage("user", text, "input_text"));
+      expect(texts(items, back)).toEqual(["start"]);
+      expect(texts([second!, items[1]!], back, asked("the plain plan"))).toEqual(["the plain plan"]);
+    });
+
+    it("keeps nothing from before when it went back further than the part that is read", () => {
+      expect(texts(answered("velvet it is"), asked("more velvet"), event("thread_rolled_back", { num_turns: 2 }), asked("the plain plan"))).toEqual(["the plain plan"]);
+      expect(texts(answered("ok"), asked("the velvet plan"), event("thread_rolled_back", { num_turns: 1 }))).toEqual(["ok"]);
+    });
+
+    it("changes nothing for a number that makes no sense", () => {
+      for (const num_turns of [0, -1, "1", null]) expect(texts(asked("start"), event("thread_rolled_back", { num_turns }))).toEqual(["start"]);
+    });
+  });
 });
 
 describe("codex session connector", () => {
@@ -145,12 +197,12 @@ describe("codex session connector", () => {
   it("scopes by session_meta cwd and orders by recency", async () => {
     writeRollout(
       "rollout-2026-07-10T09-00-00-aaa.jsonl",
-      [meta(projectRoot), responseMessage("user", "first session", "input_text")],
+      [meta(projectRoot, "aaa"), responseMessage("user", "first session", "input_text")],
       1_000
     );
     writeRollout(
       "rollout-2026-07-10T10-00-00-bbb.jsonl",
-      [meta(path.join(projectRoot, "sub")), responseMessage("user", "subdir session", "input_text")],
+      [meta(path.join(projectRoot, "sub"), "bbb"), responseMessage("user", "subdir session", "input_text")],
       2_000
     );
     writeRollout(
@@ -160,11 +212,43 @@ describe("codex session connector", () => {
     );
 
     const result = await snapshot();
-    expect(result.sessions?.map((s) => s.sessionId)).toEqual([
-      "2026-07-10T10-00-00-bbb",
-      "2026-07-10T09-00-00-aaa",
-    ]);
+    expect(result.sessions?.map((s) => s.sessionId)).toEqual(["bbb", "aaa"]);
     expect(result.sessions?.every((s) => s.source === "codex")).toBe(true);
+  });
+
+  it("goes by Codex's own id, so a chat the agent also saved itself appears once", async () => {
+    writeRollout("rollout-2026-07-10T09-00-00-aaa.jsonl", [meta(projectRoot, "aaa"), responseMessage("user", "hello", "input_text")], 1_000);
+    const { sessions } = await snapshot();
+    const store = new IngestStore(path.join(codexHome, "ingest.db"));
+    try {
+      store.ingest(projectRoot, { ctxfile_ingest_schema: "1", source: { harness: "codex" }, session: { session_id: "aaa", summary: "Said hello.", key_decisions: [], files_touched: [], open_items: [] } }, Date.now(), "ingest_context");
+      expect(store.list(projectRoot)).toHaveLength(1);
+      expect(mergeIngestedSessions(sessions, store.list(projectRoot))?.map((s) => s.sessionId)).toEqual(["aaa"]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("falls back to the file's name when the id is missing or no text", async () => {
+    for (const [i, id] of [null, 42, " "].entries()) {
+      writeRollout(`rollout-2026-07-10T09-00-0${i}-x.jsonl`, [meta(projectRoot, id), responseMessage("user", "hello", "input_text")], i + 1);
+    }
+    expect((await snapshot()).sessions?.map((s) => s.sessionId)).toEqual(["2026-07-10T09-00-02-x", "2026-07-10T09-00-01-x", "2026-07-10T09-00-00-x"]);
+  });
+
+  it("reads a header of any usual length, and gives up on one without an end", async () => {
+    const question = responseMessage("user", "the recent question", "input_text");
+    writeRollout("rollout-2026-07-10T12-00-00-long.jsonl", [meta(projectRoot, "long", { base_instructions: { text: "é".repeat(60_000) } }), question], 1_000);
+    writeRollout("rollout-2026-07-10T12-00-00-endless.jsonl", [meta(projectRoot, "endless", { base_instructions: { text: "x".repeat(5 * 1024 * 1024) } }), question], 2_000);
+    const { sessions } = await snapshot();
+    expect(sessions?.map((s) => s.sessionId)).toEqual(["long"]);
+    expect(sessions?.[0]?.digest).toContain("the recent question");
+  });
+
+  it("looks past chats without a word to find the newest ones", async () => {
+    writeRollout("rollout-2026-07-10T09-00-00-aaa.jsonl", [meta(projectRoot, "aaa"), responseMessage("user", "hello", "input_text")], 1_000);
+    for (const id of ["b", "c", "d"]) writeRollout(`rollout-2026-07-10T10-00-00-${id}.jsonl`, [meta(projectRoot, id), "null"], 2_000);
+    expect((await snapshot()).sessions?.map((s) => s.sessionId)).toEqual(["aaa"]);
   });
 
   it("digests only the tail of oversized rollouts", async () => {

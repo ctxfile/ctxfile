@@ -3,8 +3,28 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 import { loadConfig, TokenBudget } from "../../src/index.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGeminiConnector } from "../../src/connectors/sessions/gemini.js";
+
+/** How much was read from files, as the connector asks for it. */
+const read = vi.hoisted(() => ({ bytes: 0 }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readFileSync: (...args: Parameters<typeof fs.readFileSync>) => {
+      const content = fs.readFileSync(...args);
+      read.bytes += Buffer.byteLength(content);
+      return content;
+    },
+    readSync: (fd: number, buffer: Buffer, offset: number, length: number, position: number) => {
+      const bytes = fs.readSync(fd, buffer, offset, length, position);
+      read.bytes += bytes;
+      return bytes;
+    },
+  };
+});
 
 describe("gemini session connector", () => {
   let projectRoot: string;
@@ -136,6 +156,44 @@ describe("gemini session connector", () => {
 
     const result = await snapshot();
     expect(result.sessions).toEqual([]);
+  });
+
+  describe("chats of other projects", () => {
+    const long = "their plan ".repeat(100_000);
+    const theirs = { sessionId: "theirs", projectHash: "theirs", directories: ["/an/unrelated/root"] };
+
+    it.each([
+      ["a chat with a line for each message", "s.jsonl", () => [JSON.stringify(theirs), message("user", long)].join("\n")],
+      ["an older chat in one object", "s.json", () => JSON.stringify({ ...theirs, messages: [{ type: "user", content: long }] })],
+      ["the same, written on many lines", "s.json", () => JSON.stringify({ ...theirs, messages: [{ type: "user", content: long }] }, null, 2)],
+    ])("are only looked at to see that they are not about this one: %s", async (_what, name, content) => {
+      writeFileSync(path.join(chatsDir("theirs"), name), content());
+      read.bytes = 0;
+      expect((await snapshot()).sessions).toEqual([]);
+      expect(read.bytes).toBeGreaterThan(0);
+      expect(read.bytes).toBeLessThan(10_000);
+    });
+  });
+
+  it("knows an older chat of this project by what stands before its messages", async () => {
+    const messages = [{ type: "user", content: 'the "messages": key' }];
+    const own = { sessionId: "own", projectHash: createHash("sha256").update(projectRoot).digest("hex") };
+    writeFileSync(path.join(chatsDir("one-line"), "a.json"), JSON.stringify({ ...own, messages }));
+    writeFileSync(path.join(chatsDir("many-lines"), "b.json"), JSON.stringify({ sessionId: "b", directories: [projectRoot], messages }, null, 2));
+    writeFileSync(path.join(chatsDir("no-messages"), "c.json"), JSON.stringify({ ...own, sessionId: "c" }));
+    const { sessions } = await snapshot();
+    expect(sessions?.map((s) => s.sessionId).sort()).toEqual(["b", "own"]);
+    expect(sessions?.[0]?.digest).toBe('user: the "messages": key');
+  });
+
+  it("copes with details of another kind than expected", async () => {
+    const dir = chatsDir("proj");
+    const chat = (name: string, meta: object) => writeFileSync(path.join(dir, name), [JSON.stringify(meta), message("user", "hello")].join("\n"));
+    chat("number.jsonl", { sessionId: 42, directories: [projectRoot] });
+    chat("empty.jsonl", { sessionId: "", directories: [42, null, projectRoot] });
+    chat("text.jsonl", { sessionId: "text", directories: projectRoot });
+    writeFileSync(path.join(dir, "null.jsonl"), "null\n");
+    expect((await snapshot()).sessions?.map((s) => s.sessionId).sort()).toEqual(["empty", "number"]);
   });
 
   it("caps at maxSessions by file recency", async () => {

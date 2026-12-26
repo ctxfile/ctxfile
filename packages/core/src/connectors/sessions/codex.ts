@@ -1,10 +1,9 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SessionDigest } from "../../engine/types.js";
 import type { Connector } from "../types.js";
 import { buildDigest, type Turn } from "./digest.js";
-import { readBytes, readFirstLine } from "./transcript.js";
+import { newestSessions, readBytes, readFirstLine, sessionIdOr } from "./transcript.js";
 
 /**
  * Codex CLI (OpenAI) writes date-partitioned rollout transcripts to
@@ -14,6 +13,8 @@ import { readBytes, readFirstLine } from "./transcript.js";
  * scope) and a bounded tail (to digest) — never the whole file. Three format
  * generations coexist; the parser prefers modern `response_item` messages and
  * falls back to `event_msg` user/agent messages, deduplicating by source.
+ * When the user goes back, a `thread_rolled_back` event says how many of their
+ * turns are taken out again; the lines themselves stay in the file.
  */
 
 export interface CodexConnectorOptions {
@@ -25,7 +26,7 @@ export interface CodexConnectorOptions {
   maxTailBytes?: number;
 }
 
-function defaultCodexHome(env: NodeJS.ProcessEnv): string {
+export function defaultCodexHome(env: NodeJS.ProcessEnv): string {
   const fromEnv = env["CODEX_HOME"]?.trim();
   return fromEnv ? fromEnv : path.join(os.homedir(), ".codex");
 }
@@ -42,15 +43,15 @@ function readTailLines(filePath: string, maxBytes: number): string {
   return text;
 }
 
-function sessionCwd(firstLine: string | null): string | null {
+function sessionMeta(firstLine: string | null): { cwd: string; id: unknown } | null {
   if (firstLine === null) return null;
   try {
     const parsed = JSON.parse(firstLine) as {
       type?: string;
-      payload?: { cwd?: string };
+      payload?: { cwd?: unknown; id?: unknown };
     };
     if (parsed.type === "session_meta" && typeof parsed.payload?.cwd === "string") {
-      return parsed.payload.cwd;
+      return { cwd: parsed.payload.cwd, id: parsed.payload.id };
     }
   } catch {
     /* unparseable header */
@@ -73,16 +74,43 @@ function textFromCodexContent(content: unknown): string {
 
 const USER_PREFIX = "## My request for Codex:";
 
+/** Texts Codex sends in the user's name: how they begin and end. */
+const INJECTED = [
+  ["<environment_context>", ""],
+  ["<user_instructions>", ""],
+  ["# AGENTS.md instructions", "</INSTRUCTIONS>"],
+  ["<skill>", "</skill>"],
+  ["<turn_aborted>", "</turn_aborted>"],
+] as const;
+
 function cleanUserText(text: string): string | null {
   const trimmed = text.trim();
   // Injected environment/instruction wrappers are context plumbing, not conversation.
-  if (trimmed.startsWith("<environment_context>") || trimmed.startsWith("<user_instructions>")) return null;
+  if (INJECTED.some(([start, end]) => trimmed.startsWith(start) && trimmed.endsWith(end))) return null;
   return trimmed.startsWith(USER_PREFIX) ? trimmed.slice(USER_PREFIX.length).trim() : trimmed;
 }
 
+interface Message extends Turn {
+  /** response_item (persisted in every modern mode) or event_msg (legacy history modes). */
+  from: "item" | "event";
+}
+
+/** Takes the user's last turns out, with all that followed them. */
+function rollBack(messages: Message[], turns: unknown): void {
+  if (typeof turns !== "number" || !Number.isInteger(turns) || turns < 1) return;
+  const asked = messages.flatMap(({ role, from }, index) => (role === "user" ? [{ from, index }] : []));
+  // An event is there for each turn the user began, while an item can also be a note by Codex.
+  const events = asked.filter(({ from }) => from === "event");
+  const began = events.length > 0 ? events : asked;
+  // It can go back further than the part of the file that was read.
+  let cut = began.at(-turns)?.index ?? 0;
+  const before = messages[cut - 1];
+  if (messages[cut]?.from === "event" && before?.role === "user" && before.from === "item") cut -= 1;
+  messages.splice(cut);
+}
+
 export function parseCodexTurns(raw: string): Turn[] {
-  const primary: Turn[] = []; // response_item messages (persisted in every modern mode)
-  const fallback: Turn[] = []; // event_msg user/agent messages (legacy history modes)
+  const messages: Message[] = [];
 
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
@@ -101,9 +129,11 @@ export function parseCodexTurns(raw: string): Turn[] {
       const message = payload["message"];
       if (payloadType === "user_message" && typeof message === "string") {
         const text = cleanUserText(message);
-        if (text) fallback.push({ role: "user", text, timestamp });
-      } else if (payloadType === "agent_message" && typeof message === "string" && message.trim()) {
-        fallback.push({ role: "assistant", text: message.trim(), timestamp });
+        if (text !== null) messages.push({ role: "user", text, timestamp, from: "event" });
+      } else if (payloadType === "agent_message" && typeof message === "string") {
+        messages.push({ role: "assistant", text: message.trim(), timestamp, from: "event" });
+      } else if (payloadType === "thread_rolled_back") {
+        rollBack(messages, payload["num_turns"]);
       }
       continue;
     }
@@ -112,13 +142,15 @@ export function parseCodexTurns(raw: string): Turn[] {
     const role = payload["role"];
     if (role !== "user" && role !== "assistant") continue; // skip developer/system
     const text = textFromCodexContent(payload["content"]);
-    if (!text.trim()) continue;
     const cleaned = role === "user" ? cleanUserText(text) : text.trim();
-    if (!cleaned) continue;
-    primary.push({ role, text: cleaned, timestamp });
+    if (cleaned === null) continue;
+    messages.push({ role, text: cleaned, timestamp, from: "item" });
   }
 
-  return primary.length > 0 ? primary : fallback;
+  // One without text, like a picture, only counts when the user goes back.
+  const said = messages.filter(({ text }) => text);
+  const items = said.filter(({ from }) => from === "item");
+  return (items.length > 0 ? items : said).map(({ role, text, timestamp }) => ({ role, text, timestamp }));
 }
 
 function walkRollouts(sessionsDir: string): { filePath: string; mtimeMs: number }[] {
@@ -162,32 +194,20 @@ export function createCodexConnector(options: CodexConnectorOptions = {}): Conne
 
     async snapshot({ config }) {
       const root = config.root;
-      const candidates = walkRollouts(sessionsDir)
-        .sort((a, b) => b.mtimeMs - a.mtimeMs)
-        .filter((f) => {
-          const cwd = sessionCwd(readFirstLine(f.filePath));
-          return cwd !== null && (cwd === root || cwd.startsWith(`${root}${path.sep}`));
-        })
-        .slice(0, maxSessions);
-
-      const sessions: SessionDigest[] = [];
-      for (const file of candidates) {
-        let turns: Turn[];
-        try {
-          turns = parseCodexTurns(readTailLines(file.filePath, maxTailBytes));
-        } catch {
-          continue;
-        }
-        if (turns.length === 0) continue;
-        sessions.push({
+      const sessions = newestSessions(walkRollouts(sessionsDir), maxSessions, (file) => {
+        const meta = sessionMeta(readFirstLine(file.filePath));
+        if (!meta || (meta.cwd !== root && !meta.cwd.startsWith(`${root}${path.sep}`))) return null;
+        const turns = parseCodexTurns(readTailLines(file.filePath, maxTailBytes));
+        if (turns.length === 0) return null;
+        return {
           source: "codex",
-          sessionId: path.basename(file.filePath, ".jsonl").replace(/^rollout-/, ""),
+          sessionId: sessionIdOr(meta.id, path.basename(file.filePath, ".jsonl").replace(/^rollout-/, "")),
           startedAt: turns[0]?.timestamp ?? null,
           lastActiveAt: turns[turns.length - 1]?.timestamp ?? new Date(file.mtimeMs).toISOString(),
           turnCount: turns.length,
           digest: buildDigest(turns, maxTokensPerSession),
-        });
-      }
+        };
+      });
       return { sessions };
     },
   };

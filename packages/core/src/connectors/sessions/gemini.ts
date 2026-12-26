@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Connector } from "../types.js";
 import type { Turn } from "./digest.js";
-import { createTranscriptConnector, textFromContent, type TranscriptFile } from "./transcript.js";
+import { createTranscriptConnector, readBytes, readFirstLine, sessionIdOr, textFromContent, type TranscriptFile } from "./transcript.js";
 
 /**
  * Gemini CLI records every session automatically under
@@ -16,6 +16,7 @@ import { createTranscriptConnector, textFromContent, type TranscriptFile } from 
  * which a later one with the same id replaces the earlier, and the control
  * records `$set`, `$patch` and `$rewindTo`, which removes a message and all
  * after it) and the legacy monolithic .json with `messages: []`.
+ * Of a chat only the metadata is read until it is known to be this project's.
  */
 
 export interface GeminiConnectorOptions {
@@ -44,21 +45,28 @@ interface GeminiRecord extends GeminiMessage {
 }
 
 interface GeminiMeta {
-  sessionId?: string;
-  projectHash?: string;
-  directories?: string[];
+  sessionId?: unknown;
+  projectHash?: unknown;
+  directories?: unknown;
 }
 
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/** First JSON value in the file: the metadata line (.jsonl) or the whole object (.json). */
+const LEGACY_HEAD_BYTES = 4 * 1024;
+
+/** What a legacy .json says before its messages, as an object of its own. */
+function legacyHead(filePath: string): string {
+  const head = readBytes(filePath, 0, LEGACY_HEAD_BYTES);
+  const messages = head.search(/,?\s*"messages"\s*:/);
+  return messages === -1 ? head : `${head.slice(0, messages)}}`;
+}
+
+/** The metadata line (.jsonl), or what stands before the messages (.json). */
 function readMeta(filePath: string): GeminiMeta | null {
   try {
-    const raw = readFileSync(filePath, "utf8");
-    const firstLine = raw.slice(0, raw.indexOf("\n") === -1 ? raw.length : raw.indexOf("\n"));
-    const parsed: unknown = JSON.parse(filePath.endsWith(".json") ? raw : firstLine);
+    const parsed: unknown = JSON.parse(filePath.endsWith(".json") ? legacyHead(filePath) : (readFirstLine(filePath) ?? ""));
     if (parsed !== null && typeof parsed === "object") return parsed as GeminiMeta;
     return null;
   } catch {
@@ -67,7 +75,8 @@ function readMeta(filePath: string): GeminiMeta | null {
 }
 
 function matchesRoot(meta: GeminiMeta | null, dirName: string, root: string): boolean {
-  if (meta?.directories?.some((d) => path.resolve(d) === root)) return true;
+  const directories: unknown[] = Array.isArray(meta?.directories) ? meta.directories : [];
+  if (directories.some((d) => typeof d === "string" && path.resolve(d) === root)) return true;
   const rootHash = sha256Hex(root);
   if (meta?.projectHash === rootHash) return true;
   return dirName === rootHash;
@@ -155,7 +164,7 @@ export function createGeminiConnector(options: GeminiConnectorOptions = {}): Con
             try {
               files.push({
                 filePath,
-                sessionId: meta?.sessionId ?? path.basename(entry.name, path.extname(entry.name)),
+                sessionId: sessionIdOr(meta?.sessionId, path.basename(entry.name, path.extname(entry.name))),
                 mtimeMs: statSync(filePath).mtimeMs,
               });
             } catch {

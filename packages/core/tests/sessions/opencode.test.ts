@@ -3,8 +3,22 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { loadConfig, TokenBudget } from "../../src/index.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOpenCodeConnector } from "../../src/connectors/sessions/opencode.js";
+
+/** What another program does right after a file of its database was copied. */
+const meanwhile = vi.hoisted(() => ({ act: (_copied: string): void => undefined }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    copyFileSync: (from: string, to: string, mode?: number) => {
+      fs.copyFileSync(from, to, mode);
+      meanwhile.act(path.basename(from));
+    },
+  };
+});
 
 describe("opencode session connector", () => {
   let projectRoot: string;
@@ -16,6 +30,7 @@ describe("opencode session connector", () => {
   });
 
   afterEach(() => {
+    meanwhile.act = () => undefined;
     for (const dir of [projectRoot, dataDir]) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -94,6 +109,25 @@ describe("opencode session connector", () => {
     expect(connector.isEnabled(config)).toBe(false);
     seedDb([]);
     expect(connector.isEnabled(config)).toBe(true);
+  });
+
+  it("never brings back a chat that was removed when OpenCode closes in the middle of copying", async () => {
+    const chat = (id: string, text: string): Seed => ({
+      id,
+      directory: projectRoot,
+      timeCreated: 1_000,
+      messages: [{ id: `msg_${id}`, role: "user", created: 1_001, parts: [{ id: `prt_${id}`, type: "text", text }] }],
+    });
+    seedDb([chat("kept", "the plain plan"), chat("removed", "the velvet plan")]);
+    const live = new Database(path.join(dataDir, "opencode.db"));
+    try {
+      live.pragma("journal_mode = WAL");
+      live.exec("DELETE FROM session WHERE id = 'removed'");
+      meanwhile.act = () => live.close();
+      expect((await snapshot()).sessions?.map((s) => s.sessionId)).toEqual(["kept"]);
+    } finally {
+      live.close();
+    }
   });
 
   it("digests sessions scoped by directory or project worktree", async () => {

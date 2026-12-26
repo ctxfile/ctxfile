@@ -3,8 +3,22 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { loadConfig, TokenBudget } from "../../src/index.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHermesConnector } from "../../src/connectors/sessions/hermes.js";
+
+/** What another program does right after a file of its database was copied. */
+const meanwhile = vi.hoisted(() => ({ act: (_copied: string): void => undefined }));
+
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    copyFileSync: (from: string, to: string, mode?: number) => {
+      fs.copyFileSync(from, to, mode);
+      meanwhile.act(path.basename(from));
+    },
+  };
+});
 
 describe("hermes session connector", () => {
   let projectRoot: string;
@@ -16,6 +30,7 @@ describe("hermes session connector", () => {
   });
 
   afterEach(() => {
+    meanwhile.act = () => undefined;
     for (const dir of [projectRoot, hermesHome]) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -72,6 +87,40 @@ describe("hermes session connector", () => {
       budget: new TokenBudget(50_000),
     });
   }
+
+  describe("while Hermes is running", () => {
+    let live: Database.Database;
+    beforeEach(() => {
+      seedDb([{ id: "s", cwd: projectRoot, startedAt: 1, messages: [{ role: "user", content: "the velvet plan", timestamp: 1 }] }]);
+      live = new Database(path.join(hermesHome, "state.db"));
+      live.pragma("journal_mode = WAL");
+      live.pragma("wal_autocheckpoint = 0");
+    });
+    afterEach(() => live.close());
+
+    it("reads what is not in the main file yet", async () => {
+      live.exec("UPDATE messages SET content = 'the plain plan'");
+      expect((await snapshot()).sessions?.map((s) => s.digest)).toEqual(["user: the plain plan"]);
+    });
+
+    it("never brings back a chat that was archived when Hermes closes in the middle of copying", async () => {
+      live.exec("UPDATE sessions SET archived = 1");
+      meanwhile.act = () => live.close();
+      expect((await snapshot()).sessions).toEqual([]);
+    });
+
+    it("reads nothing rather than a mix of old and new when Hermes never pauses", async () => {
+      const copied: string[] = [];
+      meanwhile.act = (file) => {
+        copied.push(file);
+        live.exec(`UPDATE sessions SET started_at = ${copied.length + 1}`);
+        live.pragma("wal_checkpoint(TRUNCATE)");
+      };
+      expect((await snapshot()).sessions).toEqual([]);
+      expect(copied.length).toBeGreaterThan(2);
+      expect(copied.length).toBeLessThan(20);
+    });
+  });
 
   it("is enabled only when state.db exists", () => {
     const connector = createHermesConnector({ hermesHome });

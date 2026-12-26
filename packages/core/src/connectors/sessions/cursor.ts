@@ -1,11 +1,15 @@
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import type { SessionDigest } from "../../engine/types.js";
-import { hasNamesake } from "../../paths.js";
+import { hasNamesake, loosely, realPath } from "../../paths.js";
+import { UserError } from "../../user-error.js";
 import type { Connector } from "../types.js";
+import { copyDatabase } from "./database-copy.js";
 import { buildDigest, type Turn } from "./digest.js";
+import { modifiedAt, newestSessions } from "./transcript.js";
 
 export interface CursorConnectorOptions {
   /** ~/.cursor override (newer agent transcripts). */
@@ -31,7 +35,7 @@ export function encodeCursorProjectPath(root: string): string {
     .replace(/[/\\]/g, "-");
 }
 
-function defaultCursorUserDir(): string {
+export function defaultCursorUserDir(): string {
   switch (process.platform) {
     case "darwin":
       return path.join(os.homedir(), "Library", "Application Support", "Cursor", "User");
@@ -79,50 +83,102 @@ function parseTranscript(filePath: string): Turn[] {
   return turns;
 }
 
+interface OpenedFolder {
+  folder: string;
+  /** False for a folder on another computer. */
+  here: boolean;
+  since: number;
+}
+
+/** The folders that were opened in the Cursor app. It keeps a record of each, also when the folder is gone. */
+function openedFolders(cursorUserDir: string): OpenedFolder[] {
+  const storage = path.join(cursorUserDir, "workspaceStorage");
+  if (!existsSync(storage)) return [];
+  return readdirSync(storage).flatMap((name) => {
+    try {
+      const file = path.join(storage, name, "workspace.json");
+      const { folder } = JSON.parse(readFileSync(file, "utf8")) as { folder?: unknown };
+      if (typeof folder !== "string") return [];
+      const url = new URL(folder);
+      const here = url.protocol === "file:";
+      const { birthtimeMs, mtimeMs } = statSync(file);
+      return [{ folder: here ? fileURLToPath(url) : decodeURIComponent(url.pathname), here, since: Math.min(birthtimeMs || mtimeMs, mtimeMs) }];
+    } catch {
+      return []; // no folder, or a damaged record
+    }
+  });
+}
+
+const UNKNOWN_FOLDER =
+  "Cursor's chats are left out: Cursor doesn't say which folder they are about, and they may be from another project. Open this folder in the Cursor app, and ctxfile reads the chats from then on.";
+
+/**
+ * From when on the chats under this folder's name are its own. The chats don't
+ * say where they ran, and x/my-app and x/my/app share a name, also when one of
+ * them was removed. So Cursor's records must know this folder, and no other
+ * that could have the name.
+ */
+function ownChatsSince(cursorUserDir: string, root: string): number {
+  const named = openedFolders(cursorUserDir).filter(({ folder }) => loosely(folder) === loosely(root));
+  const own = named.filter(({ folder, here }) => here && realPath(folder) === realPath(root));
+  if (own.length < named.length || hasNamesake(root)) {
+    throw new UserError("Cursor's chats are left out: Cursor keeps them under a name that another folder has too, so they may be about that one.");
+  }
+  if (own.length === 0) throw new UserError(UNKNOWN_FOLDER);
+  return Math.min(...own.map(({ since }) => since));
+}
+
+interface Transcript {
+  filePath: string;
+  id: string;
+  mtimeMs: number;
+}
+
+function listTranscripts(transcriptsDir: string): Transcript[] {
+  const files: Transcript[] = [];
+  for (const entry of readdirSync(transcriptsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(transcriptsDir, entry.name);
+    try {
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith(".jsonl")) continue;
+        const filePath = path.join(dir, name);
+        const mtimeMs = modifiedAt(filePath);
+        if (mtimeMs !== null) files.push({ filePath, id: entry.name, mtimeMs });
+      }
+    } catch {
+      // unreadable: skip
+    }
+  }
+  return files;
+}
+
 function transcriptSessions(
-  cursorHomeDir: string,
+  { cursorHomeDir, cursorUserDir }: { cursorHomeDir: string; cursorUserDir: string },
   root: string,
   maxSessions: number,
   maxTokens: number
 ): SessionDigest[] {
   const transcriptsDir = path.join(cursorHomeDir, "projects", encodeCursorProjectPath(root), "agent-transcripts");
   if (!existsSync(transcriptsDir)) return [];
-  // The transcripts don't say where they ran, so a shared folder name can't be told apart.
-  if (hasNamesake(root)) {
-    console.error("ctxfile: Cursor's chats are left out: another folder on this computer gets the same name in Cursor");
-    return [];
-  }
+  const all = listTranscripts(transcriptsDir);
+  if (all.length === 0) return [];
+  const since = ownChatsSince(cursorUserDir, root);
+  const files = all.filter(({ mtimeMs }) => mtimeMs >= since);
+  if (files.length === 0) throw new UserError(UNKNOWN_FOLDER);
 
-  const files: { filePath: string; id: string; mtimeMs: number }[] = [];
-  for (const entry of readdirSync(transcriptsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(transcriptsDir, entry.name);
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".jsonl")) continue;
-      const filePath = path.join(dir, name);
-      try {
-        files.push({ filePath, id: entry.name, mtimeMs: statSync(filePath).mtimeMs });
-      } catch {
-        // unreadable transcript: skip
-      }
-    }
-  }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  const sessions: SessionDigest[] = [];
-  for (const file of files.slice(0, maxSessions)) {
+  return newestSessions(files, maxSessions, (file) => {
     const turns = parseTranscript(file.filePath);
-    if (turns.length === 0) continue;
-    sessions.push({
+    if (turns.length === 0) return null;
+    return {
       source: "cursor",
       sessionId: file.id,
       startedAt: null,
       lastActiveAt: new Date(file.mtimeMs).toISOString(),
       turnCount: turns.length,
       digest: buildDigest(turns, maxTokens),
-    });
-  }
-  return sessions;
+    };
+  });
 }
 
 interface ComposerHeader {
@@ -145,7 +201,7 @@ function composerSessions(cursorUserDir: string, maxSessions: number, maxTokens:
   const copyPath = path.join(tmpDir, "state.vscdb");
   let db: Database.Database | null = null;
   try {
-    copyFileSync(dbPath, copyPath);
+    copyDatabase(dbPath, copyPath);
     db = new Database(copyPath, { readonly: true });
 
     const rows = db.prepare("SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'").all() as {
@@ -219,7 +275,7 @@ export function createCursorConnector(options: CursorConnectorOptions = {}): Con
 
     async snapshot({ config }) {
       // Workspace-scoped transcripts are authoritative and project-specific.
-      const fromTranscripts = transcriptSessions(cursorHomeDir, config.root, maxSessions, maxTokensPerSession);
+      const fromTranscripts = transcriptSessions({ cursorHomeDir, cursorUserDir }, config.root, maxSessions, maxTokensPerSession);
       if (fromTranscripts.length > 0) return { sessions: fromTranscripts };
       // The global composer DB is NOT project-scoped: it holds every Cursor
       // chat across all projects. Only read it when explicitly opted in, so a

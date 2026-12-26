@@ -8,6 +8,7 @@ import { allowSettings, settingsRequest } from "../src/permissions.js";
 import type { SnapshotHints } from "../src/connectors/types.js";
 import { estimateTokens, TokenBudget } from "../src/engine/tokens.js";
 import type { VaultNote } from "../src/engine/types.js";
+import { UserError } from "../src/user-error.js";
 
 describe("vault connector", () => {
   let home: string;
@@ -128,7 +129,11 @@ describe("vault connector", () => {
   it("throws on a missing vault dir and returns ok+empty for an empty vault", async () => {
     const { config, connectors } = connectorsFor();
     rmSync(vault, { recursive: true, force: true });
-    await expect(connectors[0]!.snapshot({ config, budget: new TokenBudget(1000) })).rejects.toThrow();
+    const missing = () => connectors[0]!.snapshot({ config, budget: new TokenBudget(1000) });
+    await expect(missing()).rejects.toThrow(UserError);
+    writeFileSync(vault, "a file");
+    await expect(missing()).rejects.toThrow("This folder of notes isn't there. Check its path in this project's settings.");
+    rmSync(vault);
     vault = mkdtempSync(path.join(os.tmpdir(), "cb-vault-"));
     const notes = await snapshot();
     expect(notes).toEqual([]);

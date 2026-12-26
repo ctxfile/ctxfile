@@ -1,9 +1,10 @@
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { SessionDigest } from "../../engine/types.js";
 import type { Connector } from "../types.js";
+import { copyDatabase } from "./database-copy.js";
 import { buildDigest, type Turn } from "./digest.js";
 
 /**
@@ -11,7 +12,7 @@ import { buildDigest, type Turn } from "./digest.js";
  * global WAL-mode SQLite DB: `$HERMES_HOME/state.db` (default ~/.hermes).
  * Sessions carry `cwd` / `git_repo_root`, which is how we scope the global DB
  * to this project. The live DB is shared by gateway + CLI processes, so we
- * read a COPY (including -wal/-shm sidecars) and never touch the original.
+ * read a COPY (including the -wal sidecar) and never touch the original.
  */
 
 export interface HermesConnectorOptions {
@@ -21,7 +22,7 @@ export interface HermesConnectorOptions {
   maxTokensPerSession?: number;
 }
 
-function defaultHermesHome(env: NodeJS.ProcessEnv): string {
+export function defaultHermesHome(env: NodeJS.ProcessEnv): string {
   const fromEnv = env["HERMES_HOME"]?.trim();
   if (fromEnv) return fromEnv;
   if (process.platform === "win32") {
@@ -61,16 +62,13 @@ export function createHermesConnector(options: HermesConnectorOptions = {}): Con
     },
 
     async snapshot({ config }) {
-      // Copy DB + WAL/SHM sidecars: Hermes runs WAL mode with concurrent
+      // Copy DB + WAL sidecar: Hermes runs WAL mode with concurrent
       // writers, and the newest rows live in the -wal until checkpointed.
       const tmpDir = mkdtempSync(path.join(os.tmpdir(), "cb-hermes-"));
       const copyPath = path.join(tmpDir, "state.db");
       let db: Database.Database | null = null;
       try {
-        copyFileSync(dbPath, copyPath);
-        for (const suffix of ["-wal", "-shm"]) {
-          if (existsSync(dbPath + suffix)) copyFileSync(dbPath + suffix, copyPath + suffix);
-        }
+        copyDatabase(dbPath, copyPath);
         db = new Database(copyPath, { readonly: true });
 
         const root = config.root;

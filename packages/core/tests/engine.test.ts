@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import type { Connector, Summarizer } from "../src/connectors/types.js";
 import { buildContext, filterScope } from "../src/engine/build.js";
 import type { BuildEvent, ContextObject, VaultNote } from "../src/engine/types.js";
+import { UserError } from "../src/user-error.js";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "cb-engine-"));
 const config = loadConfig({ root: dir, env: {} });
@@ -45,7 +46,7 @@ describe("buildContext", () => {
     const byName = Object.fromEntries(ctx.meta.connectors.map((c) => [c.name, c]));
     expect(byName.ok?.status).toBe("ok");
     expect(byName.boom?.status).toBe("error");
-    expect(byName.boom?.error).toContain("connector exploded");
+    expect(byName.boom?.error).toBe("This couldn't be read.");
     expect(byName.off?.status).toBe("skipped");
     expect(ctx.meta.root).toBe(config.root);
     expect(ctx.meta.tokenBudget).toBe(config.tokenBudget);
@@ -171,7 +172,36 @@ describe("buildContext onEvent", () => {
     });
     expect(ctx.meta.connectors.map((c) => c.status).sort()).toEqual(["error", "skipped"]);
     const doneBoom = events.find((e) => e.type === "connector:done" && e.connector.name === "boom");
-    expect(doneBoom && doneBoom.type === "connector:done" ? doneBoom.connector.error : null).toBe("kaput");
+    expect(doneBoom && doneBoom.type === "connector:done" ? doneBoom.connector.error : null).toBe("This couldn't be read.");
+  });
+
+  describe("when a source or the summary fails", () => {
+    const failWith = async (error: unknown) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const events: BuildEvent[] = [];
+      try {
+        const boom = { isEnabled: () => true };
+        const connector: Connector = { ...boom, name: "source", snapshot: () => Promise.reject(error) };
+        const summarizer: Summarizer = { ...boom, name: "summary", summarize: () => Promise.reject(error) };
+        const ctx = await buildContext(makeConfig(), [connector], summarizer, "full", (event) => events.push(event));
+        return { shown: JSON.stringify([ctx, events]), errors: ctx.meta.connectors.map((c) => c.error), logged: logged.mock.calls.join("\n") };
+      } finally {
+        logged.mockRestore();
+      }
+    };
+
+    it("keeps paths and other details in the log", async () => {
+      const { shown, errors, logged } = await failWith(new Error("ENOENT: no such file, stat '/home/someone/lost.jsonl'"));
+      expect(errors).toEqual(["This couldn't be read.", "This couldn't be made."]);
+      expect(shown).not.toContain("someone");
+      expect(logged).toContain("source failed: ENOENT: no such file, stat '/home/someone/lost.jsonl'");
+      expect(logged).toContain("summary failed: ENOENT");
+    });
+
+    it("passes on what is written for the user", async () => {
+      const { errors } = await failWith(new UserError("This needs your OK."));
+      expect(errors).toEqual(["This needs your OK.", "This needs your OK."]);
+    });
   });
 });
 

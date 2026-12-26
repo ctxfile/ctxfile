@@ -32,7 +32,7 @@ interface PermissionsFile {
   projects: Record<string, Stored>;
 }
 
-const permissionsPath = (homedir: string): string => path.join(homedir, ".ctxfile", "permissions.json");
+export const permissionsPath = (homedir: string): string => path.join(homedir, ".ctxfile", "permissions.json");
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 

@@ -31,7 +31,8 @@ export function isWithin(child: string, parent: string): boolean {
   return beneath(child, parent) || beneath(realPath(child), realPath(parent));
 }
 
-const loosely = (name: string): string => name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+/** What is left of a name or path when separators, punctuation and case don't count. */
+export const loosely = (name: string): string => name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
 
 const MAX_DEPTH = 64;
 
