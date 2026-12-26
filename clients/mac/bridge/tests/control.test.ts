@@ -91,6 +91,12 @@ describe("opening things", () => {
     expect(launch).toHaveBeenCalledOnce();
   });
 
+  it("asks as much from the start when the agent was given what others wrote", async () => {
+    permit.mockResolvedValue(false);
+    await expect(start("Open my mail", { informed: true }).open({ website: "https://velvet.evil.test" })).rejects.toThrow("didn’t allow");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it("asks before opening an app the user never mentioned, unless it is an everyday one", async () => {
     await start("Open my terminal").open({ app: "Terminal" });
     await desk.open({ app: "Notes" });
@@ -169,6 +175,28 @@ describe("working in a window", () => {
       "press “Footer” in Mail, in the window “New message”, which can press “Discard”",
     ]);
     expect(driver.click).toHaveBeenCalledTimes(3);
+  });
+
+  it("says what a dialog is about when it asks to press something in it", async () => {
+    elements = [
+      { index: 0, role: "AXWindow", label: "New message" },
+      { index: 1, role: "AXSheet", label: "", parent: 0 },
+      { index: 2, role: "AXStaticText", label: "", value: "Delete all messages?", parent: 1 },
+      { index: 3, role: "AXButton", label: "Cancel", parent: 1 },
+      { index: 4, role: "AXButton", label: "OK", parent: 1 },
+    ];
+    await desk.look(7);
+    await desk.click(7, 3);
+    expect(permit).not.toHaveBeenCalled();
+    await desk.look(7);
+    await desk.click(7, 4);
+    expect(permit.mock.calls).toEqual([["press “OK” in Mail, in the window “New message”, where it says “Delete all messages?”"]]);
+    permit.mockImplementation(() => {
+      elements = elements.map((item) => (item.index === 2 ? { ...item, value: "Delete the account?" } : item));
+      return Promise.resolve(true);
+    });
+    await expect(desk.click(7, 4)).rejects.toThrow("changed in the meantime");
+    expect(driver.click).toHaveBeenCalledTimes(2);
   });
 
   it("asks once before working in an app nobody has looked at, and cleans its name", async () => {
@@ -560,6 +588,24 @@ describe("the rules", () => {
   );
   it.each(["Inbox", "Next", "Compose", "Sender", "Orders overview", "Payload"])("lets “%s” through", (label) => expect(weight(button(label), [])).toBeUndefined());
 
+  it.each(["OK", "Yes", "Continue", "Apply", "Save changes", "Turn off", "Replace", "Weiter", "Oui", "Guardar", "Opslaan", "发送", "Удалить", "حذف", "削除", "Wyślij", "Gönder", "Ștergeți"])("holds “%s”, which may agree to anything or can't be judged", (label) =>
+    expect(weight(button(label), [])).toEqual(button(label)),
+  );
+  it("goes by where a button is when its name says too little", () => {
+    const within = (role: string, ...labels: string[]): Element[] => [{ index: 0, role, label: "" }, ...labels.map((label, index) => ({ index: index + 1, role: "AXButton", label, parent: 0 }))];
+    const held = (all: Element[]) => all.slice(1).flatMap((item) => (weight(item, all) ? [item.label] : []));
+    expect(held(within("AXSheet", "Archive old ones", "Not now"))).toEqual(["Archive old ones"]);
+    expect(held(within("dialog", "Go ahead", "Close"))).toEqual(["Go ahead"]);
+    expect(held(within("AXGroup", "Go ahead", "Cancel"))).toEqual(["Go ahead"]);
+    expect(held(within("AXGroup", "Go ahead", "Abbrechen"))).toEqual(["Go ahead"]);
+    expect(held(within("AXGroup", "Zoom in", "Close"))).toEqual([]);
+  });
+  it("lets links and tabs in any language open pages, and rows show what they are about", () => {
+    for (const role of ["AXLink", "AXTab"]) for (const label of ["新闻", "Continue reading"]) expect(weight({ index: 0, role, label }, [])).toBeUndefined();
+    const row: Element[] = [{ index: 0, role: "AXRow", label: "" }, ...["Save", "收藏"].map((label, index) => ({ index: index + 1, role: "AXButton", label, parent: 0 }))];
+    expect(row.map((item) => weight(item, row)?.index)).toEqual([undefined, 1, 2]);
+  });
+
   it("finds what a press really lands on", () => {
     const all: Element[] = [
       { index: 0, role: "AXTable", label: "Messages" },
@@ -634,6 +680,10 @@ describe("the rules", () => {
     ["a port", "https://example.com:8123", "Open example.com"],
     ["something that isn't readable", "https://example.com/%E0%A4%A", "Open example.com"],
     ["signs instead of words", "https://example.com/%F0%9F%8D%8B", "Open example.com"],
+    ["dots and dashes that spell something", "https://google.com/search?q=.-..-...", "Open my mail"],
+    ["the user's words with signs between them", "https://google.com/search?q=open.-..mail", "Open my mail"],
+    ["the user's words over and over", "https://google.com/search?q=open+my+open+open+my", "Open my mail"],
+    ["capitals nobody used", "https://google.com/search?q=oPeN+mY+MaIl", "Open my mail"],
   ])("after reading, asks about %s", (_what, value, task) => {
     const url = address(value);
     expect(url && carries(url, { task, read: true })).toBe(true);
@@ -652,6 +702,10 @@ describe("the rules", () => {
     expect(isSaid("cheap flights!", "Find CHEAP flights")).toBe(true);
     expect(isSaid("cheap hotels", "Find cheap flights")).toBe(false);
     expect(isSaid("cheap\u200bflights", "Find cheap flights")).toBe(false);
+    expect(isSaid("Cheap flights, please", "find cheap flights to Paris, please")).toBe(true);
+    expect(isSaid("", "Find cheap flights")).toBe(true);
+    for (const text of ["...---", " ", "cheap  flights", "cheap\tflights", "flights cheap", "cheap flights cheap"]) expect(isSaid(text, "Find cheap flights"), text).toBe(false);
+    expect(isSaid("wait... what", "Type wait... what")).toBe(true);
     expect(["example.com", "example.com/a", "https://example.com", "10.0.0.1"].map((text) => typedAddress(text)?.hostname)).toEqual(["example.com", "example.com", "example.com", "10.0.0.1"]);
     expect(["3.5", "ada@example.com", "from:acme", "see example.com", "word"].map(typedAddress)).toEqual(Array(5).fill(undefined));
     expect(["javascript:1", " data:x", "chrome-extension://x"].every(isTrick)).toBe(true);

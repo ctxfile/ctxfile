@@ -445,6 +445,21 @@ describe("voice station", () => {
     expect(JSON.stringify(kit.entries)).not.toContain("private");
   });
 
+  it("tells a running conversation when the project or what agents may do changes in the app", () => {
+    begin();
+    kit.voice.events.ready();
+    const told = () => kit.voice.session.brief.mock.lastCall?.[0].instructions ?? "";
+    const calls = kit.voice.session.brief.mock.calls.length;
+    const settings = { provider: "scripted", key: "key" };
+    kit.station.configure(settings);
+    expect(kit.voice.session.brief).toHaveBeenCalledTimes(calls);
+    kit.harness.settings = { ...kit.harness.settings, edits: true, root: "/work/tideline" };
+    kit.station.configure(settings);
+    expect(kit.voice.session.brief).toHaveBeenCalledTimes(calls + 1);
+    expect(told()).toContain("tideline");
+    expect(kit.voice.opened).toHaveLength(1);
+  });
+
   it("starts the voice afresh when the person enters or leaves a private chat", async () => {
     begin();
     kit.voice.events.resumable("resume-1");
@@ -469,6 +484,10 @@ describe("voice station", () => {
     expect(kit.voice.opened).toHaveLength(3);
     expect(kit.harness.jobs.working).toHaveLength(1);
     expect(JSON.stringify(kit.station.view())).not.toMatch(/Hush|secret/);
+    const [hidden] = kit.harness.jobs.working;
+    expect(kit.station.view().agents.find(({ id }) => id === "claude")).toMatchObject({ job: undefined, with: [] });
+    kit.station.handle("mac", { type: "cancel", job: hidden?.id ?? "" });
+    expect(kit.harness.jobs.working).toHaveLength(1);
     kit.runs[0]?.finish({ text: "Between us" });
     await vi.advanceTimersByTimeAsync(100);
     expect(kit.voice.session.inform).not.toHaveBeenCalled();

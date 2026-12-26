@@ -3,7 +3,7 @@ import { accessSync, constants, mkdtempSync, readdirSync, rmSync, statSync, writ
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentModel } from "../shared/voice.js";
-import { guard } from "./guard.js";
+import { Family } from "./family.js";
 import { boundary } from "./protection.js";
 import { CONTROL_WAIT, modelID, type Models, type Output } from "./providers/contract.js";
 import { clientAgent, providers, type Agent } from "./providers/registry.js";
@@ -70,7 +70,7 @@ export function environment(client: Client) {
   };
 }
 
-// Each bridge invocation owns its children. Stop the entire group if the user cancels.
+// Each bridge invocation owns its children and everything they start, and ends all of it.
 export async function execute({
   client,
   args,
@@ -97,23 +97,15 @@ export async function execute({
           stdio: ["ignore", "pipe", "pipe"],
         })
       : spawn(binary, [...before, ...args], options);
-    const release = guard(child.pid);
+    const family = child.pid ? new Family(child.pid) : undefined;
     const output: Output = { code: null, stdout: "", stderr: "", stopped: false };
     let force: NodeJS.Timeout | undefined;
     let drain: NodeJS.Timeout | undefined;
-    const signal = (name: NodeJS.Signals) => {
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, name);
-      } catch {
-        child.kill(name);
-      }
-    };
     const stop = () => {
       if (output.stopped) return;
       output.stopped = true;
-      signal("SIGTERM");
-      force = setTimeout(() => signal("SIGKILL"), 1200);
+      family?.signal("SIGTERM");
+      force = setTimeout(() => family?.signal("SIGKILL"), 1200);
     };
     const timer = setTimeout(stop, timeout);
     const quiet = silence
@@ -130,7 +122,6 @@ export async function execute({
       clearTimeout(quiet);
       clearTimeout(force);
       clearTimeout(drain);
-      release();
       process.removeListener("SIGTERM", stop);
     };
     let partial = "";
@@ -157,11 +148,13 @@ export async function execute({
       }, output.stopped ? 300 : 2_000);
     });
     child.on("close", (code) => {
-      // Whatever the client started and left in its group ends with it.
-      if (output.stopped) signal("SIGKILL");
       clean();
       output.code = code;
-      resolve(output);
+      const done = () => resolve(output);
+      // A launcher is there to leave something open.
+      if (terminal && !output.stopped) family?.release();
+      else if (family) return void family.end(...(output.stopped ? (["SIGKILL"] as const) : [])).then(done, reject);
+      done();
     });
     child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE") stop();
@@ -385,7 +378,7 @@ export async function subscription({
       cwd: project?.root ?? cwd,
       ...invocation,
       signal,
-      limits: project && adapter.bounded ? boundary(project.root, home) : undefined,
+      limits: project && adapter.bounded ? boundary(project.root, home, adapter.executable) : undefined,
       extra: control ? { [TOKEN]: control.token, MCP_TOOL_TIMEOUT: String(CONTROL_WAIT) } : undefined,
       timeout: project || control ? 900_000 : 180_000,
       silence: adapter.announces ? startLimit : undefined,

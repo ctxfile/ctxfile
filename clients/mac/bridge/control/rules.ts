@@ -11,13 +11,29 @@ const words = [
   "enviar|eliminar|borrar|comprar|pagar|pedir|reservar|transferir|confirmar|aceptar|publicar|compartir|permitir",
   "excluir|apagar|aceitar|compartilhar|partilhar|autorizar|invia|elimina|cancella|acquista|paga|ordina|prenota|conferma|accetta|pubblica|condividi",
   "verzenden|versturen|verwijderen|kopen|betalen|bestellen|boeken|overmaken|bevestigen|accepteren|plaatsen|delen|toestaan",
+  "skicka|radera|ta bort|köp|betala|godkänn|slett|slet|kjøp|køb|betal|godkend|lähetä|poista|osta|maksa|hyväksy",
+  "gönder|sil|satın al|öde|onayla|kabul et|paylaş|usuń|kup|opublikuj|odeslat|smazat|koupit|kirim|hapus|beli|bayar|tuma|futa|nunua|lipa",
+].join("|");
+/** They agree to whatever is asked around them. */
+const vague = [
+  "ok|okay|yes|continue|proceed|apply|save|don['’]t save|done|finish|replace|overwrite|merge|run|enable|disable|activate|deactivate|turn (?:on|off)|revoke",
+  "ja|weiter|fortfahren|anwenden|sichern|speichern|nicht sichern|nicht speichern|fertig|ersetzen|aktivieren|deaktivieren",
+  "oui|continuer|appliquer|enregistrer|ne pas enregistrer|terminer|remplacer|activer|désactiver",
+  "sí|si|continuar|aplicar|guardar|no guardar|listo|finalizar|reemplazar|activar|desactivar|sim|salvar|não salvar|concluir|substituir|ativar|desativar",
+  "sì|continua|applica|salva|non salvare|fine|sostituisci|attiva|disattiva|doorgaan|toepassen|opslaan|bewaar|niet bewaren|gereed|vervangen|inschakelen|uitschakelen",
+  "evet|tamam|devam|kaydet|tak|zapisz|dalej|spara|fortsätt|lagre|gem|fortsett|fortsæt",
 ].join("|");
 const whole = (list: string) => new RegExp("(?<![\\p{L}\\p{N}])(?:" + list + ")(?![\\p{L}\\p{N}])", "iu");
 const weighty = whole(words);
+const unclear = whole(vague);
+/** Letters of a language that isn't in the lists above, so nobody here can tell what the word does. */
+const foreign = /(?![a-zàáâãäçèéêëìíîïñòóôõöùúûüßæœ])\p{L}/iu;
 const secret = /passw|passcode|passphrase|kennwort|contraseña|mot de passe|senha|wachtwoord|\bpin\b|one.?time|verification code|security code|\bcv[cv]\b|card number|\biban\b|social security|\bssn\b/i;
 
 const kind = ({ role }: Element) => role.replace(/^AX/, "").toLowerCase();
 const pressable = new Set(["button", "link", "menuitem", "menubutton", "menubaritem", "popupbutton", "checkbox", "radiobutton", "switch", "toggle", "tab", "disclosuretriangle", "incrementor", "slider"]);
+/** They do something, where links, tabs and menus mostly show something. */
+const doing = new Set(["button", "menuitem", "checkbox", "radiobutton", "switch", "toggle"]);
 /** They take the focus, or show something. */
 const quiet = new Set(["textfield", "textarea", "searchfield", "securetextfield", "combobox", "statictext", "heading"]);
 const rows = new Set(["row", "cell", "gridcell", "listitem", "treeitem", "option"]);
@@ -42,15 +58,44 @@ function target(element: Element, all: Element[]): Element {
   return element;
 }
 
+const dialogs = new Set(["sheet", "dialog", "alert", "alertdialog"]);
+const cancels = /^(?:cancel|abbrechen|annuler|cancelar|annulla|annuleren)$/i;
+const leaves = /^(?:cancel|close|back|dismiss|later|not now|abbrechen|schließen|zurück|später|annuler|fermer|retour|plus tard|cancelar|cerrar|volver|ahora no|fechar|voltar|agora não|annulla|chiudi|indietro|non ora|annuleren|sluiten|terug|niet nu)$/i;
+/** The dialog something is in. One that isn't marked as such still has a way to cancel next to everything else. */
+function dialog(element: Element, all: Element[]): Element | undefined {
+  const above = new Set<number>();
+  for (let index = element.parent; index !== undefined && !above.has(index); ) {
+    above.add(index);
+    const item = all.find((other) => other.index === index);
+    if (item && dialogs.has(kind(item))) return item;
+    index = item?.parent;
+  }
+  if (element.parent === undefined || !all.some((item) => item !== element && item.parent === element.parent && pressable.has(kind(item)) && cancels.test(item.label.trim()))) return;
+  return all.find(({ index }) => index === element.parent);
+}
+
+/** What is written around a button that doesn't say by itself what it agrees to. */
+export function written(element: Element, all: Element[]): string {
+  const pressed = target(element, all);
+  const place = dialog(pressed, all);
+  if (!place && ![pressed, ...inside(pressed, all)].some(({ label }) => unclear.test(label))) return "";
+  const near = place ? inside(place, all) : all.filter(({ parent }) => parent !== undefined && parent === pressed.parent);
+  return near.flatMap((item) => (shown.has(kind(item)) && target(item, all) === item ? [item.label.trim() || (item.value ?? "").trim()] : [])).filter(Boolean).join(" ");
+}
+
 /** The element that makes pressing this one need the user's yes, if there is one. One without a name might do anything. */
 export function weight(element: Element, all: Element[]): Element | undefined {
   const pressed = target(element, all);
   const role = kind(pressed);
   const held = inside(pressed, all);
   // A press on something that holds others lands on one of them.
-  const heavy = [pressed, ...(rows.has(role) ? held.filter((item) => !shown.has(kind(item))) : held)].find(({ label }) => weighty.test(label));
+  const heavy = [pressed, ...(rows.has(role) ? held.filter((item) => !shown.has(kind(item))) : held)].find(
+    // A row may hold buttons that go with it, but a press on it opens what it is about.
+    (item) => weighty.test(item.label) || ((doing.has(role) || (doing.has(kind(item)) && !rows.has(role))) && (unclear.test(item.label) || foreign.test(item.label.normalize("NFC")))),
+  );
   if (heavy || quiet.has(role) || rows.has(role)) return heavy;
-  if (pressable.has(role) || role === "image") return isNamed([pressed, ...held]) ? undefined : pressed;
+  const decides = role === "button" && !!dialog(pressed, all) && ![pressed, ...held].some(({ label }) => leaves.test(label.trim()));
+  if (pressable.has(role) || role === "image") return isNamed([pressed, ...held]) && !decides ? undefined : pressed;
   return held.find((item) => pressable.has(kind(item)) && !isNamed([item, ...inside(item, all)]));
 }
 

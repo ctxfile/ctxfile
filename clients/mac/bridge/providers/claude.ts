@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { secretFiles, secretFolders } from "../protection.js";
+import { secretFiles, secretFolders, signIns } from "../protection.js";
 import { describeTool, modelArgs, type ProviderAdapter } from "./contract.js";
 
 const account = z.object({
@@ -89,6 +89,7 @@ export const claude: ProviderAdapter = {
       ...["Read", "Edit"].flatMap((tool) => [
         ...secretFiles.map((name) => tool + "(**/" + name + ")"),
         ...secretFolders.map((folder) => tool + "(~/" + folder + "/**)"),
+        ...Object.values(signIns).map((file) => tool + "(~/" + file + ")"),
       ]),
       "--permission-mode",
       edit ? "acceptEdits" : "dontAsk",

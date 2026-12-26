@@ -146,6 +146,8 @@ export class Station {
       if (this.session) this.sleep();
       this.notice = undefined;
     }
+    // The app sends the project and what agents may do along with this.
+    this.brief();
     this.changed();
   }
 
@@ -202,7 +204,7 @@ export class Station {
       case "text":
         return this.typed(id, frame.text);
       case "cancel":
-        this.harness.jobs.stop((job) => job.id === frame.job);
+        this.harness.jobs.stop((job) => job.id === frame.job && this.harness.visible.includes(job));
         return;
       case "finish": {
         const job = this.harness.visible.find(({ id }) => id === frame.job);
@@ -775,8 +777,8 @@ export class Station {
         return {
           id,
           availability: harness.availability[id],
-          job: job?.id,
-          with: job?.agents.filter((other) => other !== id) ?? [],
+          job: shown?.id,
+          with: shown?.agents.filter((other) => other !== id) ?? [],
           ...(step ? { step } : {}),
           ...(to ? { to } : {}),
           details: harness.about(id),

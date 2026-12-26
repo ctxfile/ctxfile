@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { linkedFolders, places, real, secretFiles, secretFolders } from "../protection.js";
+import { linkedFolders, places, real, secretFiles, secretFolders, signIns } from "../protection.js";
 import { chat, CONTROL_WAIT, modelArgs, type ProviderAdapter } from "./contract.js";
 
 const event = z.object({
@@ -40,7 +40,7 @@ function limits(root: string, edit: boolean) {
   // all of these folders before every turn.
   const around = process.platform === "darwin" ? [...new Set([real(homedir()), real(dirname(root))])].filter((folder) => folder !== "/") : [];
   const beside = denied(around.flatMap((folder) => secretFiles.map((name) => literally(folder) + "/**/" + name)));
-  const files = ['":root"="read"', ...beside, '":workspace_roots"={' + inside.join(",") + "}", ...denied([...secretFolders.map((folder) => "~/" + folder), ...linkedFolders(), ...places(root)])];
+  const files = ['":root"="read"', ...beside, '":workspace_roots"={' + inside.join(",") + "}", ...denied([...[...secretFolders, ...Object.values(signIns)].map((path) => "~/" + path), ...linkedFolders(), ...places(root)])];
   return [
     'default_permissions="ctxfile"',
     'permissions.ctxfile.extends=":' + (edit ? "workspace" : "read-only") + '"',

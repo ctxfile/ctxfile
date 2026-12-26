@@ -316,6 +316,7 @@ export const tools: Tool[] = [
       const stopped = harness.jobs.stop((job) => !input.agents.length || job.agents.some((id) => input.agents.includes(id)));
       return { message: stopped.length ? "Stopped " + list([...new Set(stopped.flatMap((job) => job.agents))]) + "." : "Nothing was running." };
     },
+    { needsUser: always },
   ),
   tool("list_projects", "List the projects the user has used with ctxfile.", {}, async (harness) => {
     const names = (await harness.projects()).map((item) => item.name);

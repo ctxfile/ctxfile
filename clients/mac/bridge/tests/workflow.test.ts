@@ -61,6 +61,7 @@ it("excludes global memory when following a project source", async () => {
 it("binds approval to the reviewed branch and creates a draft without any git writes", async () => {
   const commands: string[][] = [];
   let sha = "a".repeat(40);
+  let arrived = sha;
   const run: Runner = async ({ command, args, input }) => {
     commands.push([command, ...args]);
     if (command === "git") {
@@ -80,8 +81,9 @@ it("binds approval to the reviewed branch and creates a draft without any git wr
         head: "feature",
         base: "main",
       });
-      return "https://github.com/example/tools/pull/2";
+      return "https://github.com/example/tools/pull/2 " + arrived;
     }
+    if (args.includes("repos/example/tools/pulls/2")) return "closed";
     throw new Error("unexpected call");
   };
   const approved = await reviewBranch(root, run);
@@ -89,9 +91,14 @@ it("binds approval to the reviewed branch and creates a draft without any git wr
   expect(approved.head).toBe("feature");
   const submission = { root, approved, title: "Title", body: "Reviewed changes" };
   expect(await draftPull(submission, run)).toBe("https://github.com/example/tools/pull/2");
+  expect(commands.some((args) => args.includes("PATCH"))).toBe(false);
+  // Someone pushed to the branch in the moment before GitHub made the draft.
+  arrived = "c".repeat(40);
+  await expect(draftPull(submission, run)).rejects.toThrow("Remote changed");
+  expect(commands.at(-1)).toEqual(expect.arrayContaining(["PATCH", "repos/example/tools/pulls/2", "state=closed"]));
   sha = "b".repeat(40);
-  await expect(draftPull(submission, run)).rejects.toThrow();
-  expect(commands.filter((args) => args.includes("POST"))).toHaveLength(1);
+  await expect(draftPull(submission, run)).rejects.toThrow("Review required");
+  expect(commands.filter((args) => args.includes("POST"))).toHaveLength(2);
   expect(commands.some((args) => args.includes("push"))).toBe(false);
 });
 

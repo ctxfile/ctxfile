@@ -78,7 +78,7 @@ export interface Channel {
   close: () => Promise<void>;
 }
 
-const LIMIT = { screens: 8, failures: 10, window: 60_000, handshake: 5_000, payload: 256 * 1024 };
+const LIMIT = { screens: 8, waiting: 8, failures: 10, window: 60_000, handshake: 5_000, payload: 256 * 1024 };
 
 /** Lets phones join a station. Both sides prove they hold the pairing key, and everything after that is encrypted with it. */
 export async function openChannel(
@@ -97,6 +97,9 @@ export async function openChannel(
   });
   server.on("error", () => console.error("Phone channel error"));
   const failures = new Map<string, { count: number; until: number }>();
+  /** Connections that haven't shown the key yet, by address and oldest first. */
+  const waiting = new Map<string, Set<() => void>>();
+  const paired = new Set<WebSocket>();
   let count = 0;
 
   const blocked = (address: string) => {
@@ -112,12 +115,27 @@ export async function openChannel(
   server.on("connection", (socket: WebSocket, request) => {
     const address = request.socket.remoteAddress ?? "unknown";
     socket.on("error", () => socket.terminate());
-    if (blocked(address) || server.clients.size > LIMIT.screens) return socket.close(4429, "busy");
+    if (blocked(address)) return socket.close(4429, "busy");
 
     const stationNonce = randomBytes(24).toString("base64url");
     let phone: { id: string; link: SecureLink; beat: () => void } | undefined;
     let alive = true;
-    const patience = setTimeout(() => socket.close(4408, "handshake"), LIMIT.handshake);
+    const line = waiting.get(address) ?? new Set();
+    waiting.set(address, line);
+    const settled = () => {
+      clearTimeout(patience);
+      line.delete(expire);
+      if (!line.size && waiting.get(address) === line) waiting.delete(address);
+    };
+    const expire = () => {
+      settled();
+      failed(address);
+      socket.close(4408, "handshake");
+    };
+    const patience = setTimeout(expire, LIMIT.handshake);
+    line.add(expire);
+    // Whoever has waited longest makes room, so nobody can keep a phone out by saying nothing.
+    if (line.size > LIMIT.waiting) line.values().next().value?.();
     const beat = setInterval(() => {
       if (!alive) return socket.terminate();
       alive = false;
@@ -127,13 +145,16 @@ export async function openChannel(
     }, options.beat ?? 10_000);
     socket.on("pong", () => (alive = true));
     socket.on("close", () => {
-      clearTimeout(patience);
+      settled();
       clearInterval(beat);
+      paired.delete(socket);
       if (phone) station.detach(phone.id);
     });
 
     const greet = (text: string) => {
+      settled();
       const frame = hello.safeParse(parse(text));
+      if (!frame.success) failed(address);
       if (!frame.success || frame.data.version !== PROTOCOL) return socket.close(4400, "version");
       const { name, nonce: screenNonce } = frame.data;
       const greeting = { key: options.key, stationNonce, screenNonce };
@@ -141,7 +162,8 @@ export async function openChannel(
         failed(address);
         return socket.close(4401, "pairing");
       }
-      clearTimeout(patience);
+      if (paired.size >= LIMIT.screens) return socket.close(4429, "busy");
+      paired.add(socket);
       const link = new SecureLink(greeting, "station");
       const id = "phone-" + ++count;
       const send = (value: StationFrame) => {

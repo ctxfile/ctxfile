@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -149,6 +150,38 @@ describe("phone channel", () => {
     for (let index = 0; index < 10; index++) {
       const guess = connect(channel.port, { key: newKey() });
       await vi.waitFor(() => expect(guess.closed).toBe(4401));
+    }
+    const right = connect(channel.port);
+    await vi.waitFor(() => expect(right.closed).toBe(4429));
+  });
+
+  it("keeps room for paired phones, however many connect and say nothing", async () => {
+    const silent = Array.from({ length: 9 }, () => new WebSocket("ws://127.0.0.1:" + channel.port + "/channel"));
+    await Promise.all(silent.map((socket) => once(socket, "message")));
+    const phone = connect(channel.port);
+    await vi.waitFor(() => expect(phone.find("welcome")).toBeDefined());
+    // Those that waited longest make room.
+    await vi.waitFor(() => expect(silent[0]?.readyState).toBe(WebSocket.CLOSED));
+    expect(silent[8]?.readyState).toBe(WebSocket.OPEN);
+    for (const socket of silent) socket.terminate();
+  });
+
+  it("serves eight phones at once and tells the ninth", async () => {
+    const phones = Array.from({ length: 8 }, () => connect(channel.port));
+    await vi.waitFor(() => expect(phones.every((phone) => phone.find("welcome"))).toBe(true));
+    const late = connect(channel.port);
+    await vi.waitFor(() => expect(late.closed).toBe(4429));
+    expect(kit.station.view().screens).toHaveLength(8);
+    phones[0]?.socket.close();
+    await vi.waitFor(() => expect(kit.station.view().screens).toHaveLength(7));
+    const next = connect(channel.port);
+    await vi.waitFor(() => expect(next.find("welcome")).toBeDefined());
+  });
+
+  it("stops listening to an address that keeps sending something else", async () => {
+    for (let index = 0; index < 10; index++) {
+      const junk = connect(channel.port, { raw: "not json" });
+      await vi.waitFor(() => expect(junk.closed).toBe(4400));
     }
     const right = connect(channel.port);
     await vi.waitFor(() => expect(right.closed).toBe(4429));

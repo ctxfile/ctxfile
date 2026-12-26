@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexHistory } from "../providers/session-history.js";
 import { perform, type DesktopServices } from "../service.js";
 
 let home: string, services: DesktopServices;
@@ -86,6 +87,21 @@ it("reads an older Codex thread when pagination is unsupported without resuming"
   program("codex", legacy);
   expect(await perform(send, services)).toEqual({ sessionID, text: "Seed" });
   expect((await perform(read, services)).cursor).toBe("second");
+});
+
+it("waits until the program it read from has really ended, even one that won't listen", async () => {
+  const pid = join(home, "pid");
+  program("codex", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);require('node:fs').writeFileSync(" + JSON.stringify(pid) + ",String(process.pid));" + codex.replace("ROOT", home));
+  const client = { agent: "chatgpt", binary: join(home, ".local/bin/codex"), home } as const;
+  expect(await codexHistory({ client, cwd: home, sessionID })).toHaveLength(2);
+  const id = Number(readFileSync(pid, "utf8"));
+  let left = true;
+  try {
+    process.kill(id, "SIGKILL");
+  } catch {
+    left = false;
+  }
+  expect(left).toBe(false);
 });
 
 it("rejects an unrelated ID, unsafe directory, unsupported provider and a missing login", async () => {

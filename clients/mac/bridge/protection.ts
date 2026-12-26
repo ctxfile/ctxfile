@@ -28,6 +28,8 @@ export const secretFiles = [
 ];
 /** The same for folders in the user's home. */
 export const secretFolders = [".ssh", ".aws", ".gnupg", ".kube", ".config/gh", ".ctxfile"];
+/** What clients sign in with, in the user's home. No agent has a reason to open one, not even its own. */
+export const signIns: Record<string, string> = { claude: ".claude/.credentials.json", codex: ".codex/auth.json", grok: ".grok/auth.json" };
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const expression = (pattern: string) => pattern.split("*").map(literal).join("[^/]*");
@@ -134,8 +136,9 @@ export function overlap(one: string, other: string): boolean {
 /**
  * Limits for macOS to put around a client. It then refuses the protected files itself, no matter
  * how a client reads its own rules. A client that already limits itself this way can't be put in here.
+ * It covers the whole client, so the one named here can still sign in.
  */
-export function boundary(root: string, home: string): string {
+export function boundary(root: string, home: string, client?: string): string {
   const quoted = (path: string) => '"' + path.replace(/["\\]/g, "\\$&") + '"';
   const capitals = (pattern: string) => expression(pattern).replace(/[a-z]/g, (letter) => "[" + letter + letter.toUpperCase() + "]");
   const names = secretFiles.map((pattern) => '(regex #"/' + capitals(pattern) + '$")').join(" ");
@@ -143,7 +146,8 @@ export function boundary(root: string, home: string): string {
   const beside = dirname(real(root));
   const around = `(subpath ${quoted(within(real(home), beside) ? real(root) : beside)})`;
   const elsewhere = `(require-all (subpath ${quoted(real(home))}) (require-not (regex #"^${literal(real(home))}/([.][^/]+|Library)/")))`;
-  const closed = [...secretFolders.map((folder) => join(real(home), folder)), ...linkedFolders(home), ...places(root)];
+  const others = Object.entries(signIns).flatMap(([name, file]) => (name === client ? [] : [join(real(home), file)]));
+  const closed = [...secretFolders.map((folder) => join(real(home), folder)), ...others, ...linkedFolders(home), ...places(root)];
   const folders = closed.map((path) => "(subpath " + quoted(path) + ")").join(" ");
   return [
     "(version 1)",

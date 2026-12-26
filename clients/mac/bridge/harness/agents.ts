@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { agentNames, type Access, type AgentID, type AgentModel, type Trouble } from "../../shared/voice.js";
 import { subscription } from "../clients.js";
@@ -45,13 +45,21 @@ const role = (agent: AgentID) => "You are " + agentNames[agent] + ", one of seve
 
 const skipped = /^\.|^(node_modules|dist|build|out|target|vendor|Pods|DerivedData)$/;
 
+/** A folder nobody may open doesn't keep the agent from the rest, unless it is the project itself. */
+function listed(path: string, whole: boolean): Dirent[] {
+  try {
+    return readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch (error) {
+    if (whole) throw error;
+    return [];
+  }
+}
 /** File names only. Some agents have no way to list a folder, and it saves the others a step. */
 export function outline(root: string, limit = 300): string[] {
   const found: string[] = [];
   const folders = [""];
   for (let folder = folders.shift(); folder !== undefined && found.length < limit; folder = folders.shift()) {
-    const entries = readdirSync(join(root, folder), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
+    for (const entry of listed(join(root, folder), folder === "")) {
       if (skipped.test(entry.name)) continue;
       const path = folder ? folder + "/" + entry.name : entry.name;
       if (entry.isDirectory()) folders.push(path);
@@ -105,20 +113,28 @@ function errand({ agent, task, context }: AgentRun): string {
 }
 
 /** The program that clicks and types, if this computer has one and macOS lets it. */
-function hands(home: string | undefined) {
+export function hands(home: string | undefined) {
   const command = CuaDriver.find(home);
   if (!command) return;
   return async () => {
     const driver = await CuaDriver.open(command, home);
-    if (await driver.allowed()) return driver;
+    try {
+      if (await driver.allowed()) return driver;
+    } catch (error) {
+      driver.close();
+      throw error;
+    }
     driver.close();
     throw new Refused("Reading windows, clicking and typing isn’t possible until the user allows Cua Driver under Accessibility in System Settings. Only they can do that. Opening apps and websites works.");
   };
 }
 
+/** Whether there is more to it than the name of the project, so words that aren't the user's. */
+const informed = (context: string) => !/^(?:Project: [^\n]*)?$/.test(context.trim());
+
 async function control(run: AgentRun, home: string | undefined): Promise<AgentResult> {
   const { agent, model, signal, task, step, permit = async () => false } = run;
-  const door = await serve(new Desk({ task, step, permit, driver: hands(home) }));
+  const door = await serve(new Desk({ task, step, permit, informed: informed(run.context), driver: hands(home) }));
   // Nothing on the computer may move after a stop, however long the agent takes to end.
   signal.addEventListener("abort", door.close, { once: true });
   try {

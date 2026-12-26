@@ -4,7 +4,7 @@ import { clean } from "../protection.js";
 import type { Direction, Driver, Element, Key, View, Window } from "./driver.js";
 import { address, carries, isSaid, isTrick, typedAddress } from "./addresses.js";
 import { opensFreely, reachOf, type Reach } from "./apps.js";
-import { isField, isLookup, isSecretField, meaning, weight } from "./rules.js";
+import { isField, isLookup, isSecretField, meaning, weight, written } from "./rules.js";
 
 /** A refusal the agent can read. */
 export class Refused extends Error {}
@@ -18,6 +18,8 @@ export interface DeskOptions {
   permit: (what: string) => Promise<boolean>;
   step: (text: string) => void;
   launch?: (args: string[]) => Promise<void>;
+  /** Set when the agent was also given what others wrote, such as earlier replies. */
+  informed?: boolean;
 }
 
 const run = promisify(execFile);
@@ -83,10 +85,12 @@ export class Desk {
   /** Apps the user said yes to. */
   private readonly trusted = new Set<string>();
   private closed = false;
-  /** Whether it has read anything on screen, which may have come from anyone. */
-  private hasRead = false;
+  /** Whether it has read anything that may have come from anyone, on screen or before. */
+  private hasRead: boolean;
 
-  constructor(private readonly options: DeskOptions) {}
+  constructor(private readonly options: DeskOptions) {
+    this.hasRead = !!options.informed;
+  }
 
   close() {
     this.closed = true;
@@ -228,7 +232,7 @@ export class Desk {
   }
   /** Asks, then makes sure that all the user heard about still is as it was. An answer can take minutes. */
   private async confirm(what: string, spot: Spot): Promise<Spot> {
-    const about = (place: Spot) => JSON.stringify([meaning(place.element, place.view.elements), this.contents(place)]);
+    const about = (place: Spot) => JSON.stringify([meaning(place.element, place.view.elements), written(place.element, place.view.elements), this.contents(place)]);
     // Reading the window again can change which fields are followed, so what was heard is noted first.
     const heard = about(spot);
     await this.ask(what);
@@ -243,7 +247,9 @@ export class Desk {
     const { app } = spot.window;
     const reason = weight(spot.element, spot.view.elements);
     const why = reason && reason !== spot.element ? ", which can press " + named(reason) : "";
-    if (reason) spot = await this.confirm("press " + name + inside(spot.window) + why + along(this.contents(spot)), spot);
+    const around = written(spot.element, spot.view.elements);
+    const where = around && ", where it says " + whole(around);
+    if (reason) spot = await this.confirm("press " + name + inside(spot.window) + where + why + along(this.contents(spot)), spot);
     this.options.step("Pressing " + name + " in " + app);
     await (await this.hands()).click(spot.window, spot.view, spot.element);
     this.focus.delete(id);

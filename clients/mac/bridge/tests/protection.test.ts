@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { antigravity } from "../providers/antigravity.js";
 import { claude } from "../providers/claude.js";
@@ -88,6 +88,13 @@ describe("files agents may never open", () => {
     expect(first).toEqual(expect.arrayContaining(["Read(**/.env*)", "Edit(**/.env*)", "Edit(**/*.pem)", "Read(~/.ssh/**)"]));
     expect(second?.join("\n")).toContain('"**/.env*"="deny"');
     expect(second?.join("\n")).toContain('"~/.ssh"="deny"');
+    // Not even what the clients sign in with, their own included.
+    for (const file of [".codex/auth.json", ".grok/auth.json", ".claude/.credentials.json"]) {
+      expect(first).toEqual(expect.arrayContaining(["Read(~/" + file + ")", "Edit(~/" + file + ")"]));
+      expect(second?.join("\n")).toContain(JSON.stringify("~/" + file) + '="deny"');
+      expect(third).toEqual(expect.arrayContaining(["Read(~/" + file + ")", "Grep(~/" + file + ")"]));
+      expect(fourth?.join("\n")).toContain("read_file(" + join(homedir(), file) + ")");
+    }
     // It may read outside the project, where other projects have such files too.
     if (process.platform === "darwin") for (const folder of [realpathSync(homedir()), home]) expect(second?.join("\n")).toContain(JSON.stringify(folder + "/**/.env*") + '="deny"');
     expect(second).toContain('permissions.ctxfile.extends=":workspace"');
@@ -137,6 +144,18 @@ describe("files agents may never open", () => {
       for (const file of others) expect(read(project, file), file).toBe("");
       for (const file of [...own, join(group, "other/plain.txt")]) expect(read(project, file), file).toBe("CANARY\n");
     }
+  });
+
+  it.runIf(process.platform === "darwin")("closes what other clients sign in with, and leaves a client its own", () => {
+    const files = [".codex/auth.json", ".grok/auth.json", ".claude/.credentials.json"].map((file) => join(home, file));
+    for (const file of files) {
+      mkdirSync(dirname(file), { recursive: true });
+      put(file, "CANARY\n");
+    }
+    const open = (own?: string) => files.filter((file) => spawnSync("/usr/bin/sandbox-exec", ["-p", boundary(root, home, own), "/bin/cat", file], { encoding: "utf8" }).stdout);
+    expect(open()).toEqual([]);
+    expect(open("claude")).toEqual([join(home, ".claude/.credentials.json")]);
+    expect(open("muse")).toEqual([]);
   });
 
   it("means the folder itself when its name looks like a pattern", () => {

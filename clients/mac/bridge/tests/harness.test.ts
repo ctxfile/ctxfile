@@ -324,6 +324,8 @@ it("changes nothing on the word of an agent or a saved thread", async () => {
   expect(await attempt("save_note", { thread: "Plan", text: "x" })).toContain("hasn’t asked");
   expect(runs).toHaveLength(0);
   expect(await attempt("ask_agents", { ...edit, access: "read" })).toBe("Claude is on it.");
+  expect(await attempt("stop_agents", { agents: [] })).toContain("hasn’t asked");
+  expect(runs[0]?.run.signal.aborted).toBe(false);
 });
 
 it("stops the agent process and ignores whatever it returns afterwards", async () => {

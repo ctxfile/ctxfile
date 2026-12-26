@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { secretFiles, secretFolders } from "../protection.js";
+import { secretFiles, secretFolders, signIns } from "../protection.js";
 import { modelArgs, type ProviderAdapter } from "./contract.js";
 
 /** "grok-4.7-build-fast" is Grok 4.7 Build Fast. */
@@ -49,6 +49,7 @@ export const grok: ProviderAdapter = {
       ...["Read", "Grep", "Edit"].flatMap((tool) => [
         ...secretFiles.flatMap((name) => ["--deny", tool + "(**/" + name + ")"]),
         ...secretFolders.flatMap((folder) => ["--deny", tool + "(~/" + folder + "/**)"]),
+        ...Object.values(signIns).flatMap((file) => ["--deny", tool + "(~/" + file + ")"]),
       ]),
       "--permission-mode",
       edit ? "acceptEdits" : "dontAsk",

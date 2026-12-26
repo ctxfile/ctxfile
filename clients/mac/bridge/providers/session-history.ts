@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { environment, type Client } from "../clients.js";
+import { Family } from "../family.js";
 
 export type HistoryQuery = { client: Client; cwd: string; sessionID: string; cursor?: string };
 export type Entry = { role: "user" | "assistant"; text: string };
@@ -55,8 +56,9 @@ export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQu
   const child = spawn(
     client.binary,
     ["app-server", "--listen", "stdio://", "--disable", "hooks", "--disable", "plugins", "--disable", "apps"],
-    { cwd, env: environment(client), stdio: ["pipe", "pipe", "ignore"] },
+    { cwd, env: environment(client), stdio: ["pipe", "pipe", "ignore"], detached: true },
   );
+  const family = child.pid ? new Family(child.pid) : undefined;
   const lines = createInterface({ input: child.stdout });
   const timer = setTimeout(() => child.kill("SIGKILL"), 12000);
   let size = 0;
@@ -119,7 +121,7 @@ export async function codexHistory({ client, cwd, sessionID, cursor }: HistoryQu
     clearTimeout(timer);
     lines.close();
     child.stdin.end();
-    child.kill();
+    await family?.end();
   }
 }
 

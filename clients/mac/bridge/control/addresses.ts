@@ -1,9 +1,26 @@
-const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const word = /[\p{L}\p{N}]+/gu;
+/** One space, or one mark with a space around it at most. */
+const plainly = /^(?: | ?[.,:;!?'"’“”()@/&+_=-] ?)?$/;
+const sameWord = (word: string, said: string) => {
+  const small = said.toLowerCase();
+  return word === said || word === small || word === small.charAt(0).toUpperCase() + small.slice(1);
+};
 
-/** Whether a text holds nothing but words the user said. Anything else may be something an agent read on screen. */
+/**
+ * Whether a text is nothing but words the user said, in the order they said them. Anything else may be
+ * something an agent read on screen, and odd marks, capitals or repeated words can spell that out too.
+ */
 export function isSaid(text: string, task: string): boolean {
-  const said = new Set(words(task));
-  return /^[\p{L}\p{N}\s.,:;!?'"’“”()@/&+_=-]*$/u.test(text) && words(text).every((word) => said.has(word));
+  if (!text) return true;
+  const said = task.match(word) ?? [];
+  const used = text.match(word) ?? [];
+  let next = 0;
+  const inOrder = used.every((item) => {
+    const at = said.findIndex((other, index) => index >= next && sameWord(item, other));
+    next = at + 1;
+    return at >= 0;
+  });
+  return used.length > 0 && inOrder && text.split(word).every((gap) => plainly.test(gap) || task.includes(gap));
 }
 
 function decoded(value: string) {

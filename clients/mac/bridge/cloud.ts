@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import {
+  deriveBlobId,
   HttpRelayStore,
   IngestStore,
   loadVaultConfig,
@@ -8,6 +9,7 @@ import {
   readBehaviorState,
   SyncClient,
   unlockVault,
+  type RelayStore,
   type SyncEntry,
 } from "ctxfile";
 import { z } from "zod";
@@ -34,27 +36,31 @@ export interface CloudResult {
   applied?: number;
 }
 
-// The desktop scope deliberately excludes full provider transcripts and private threads.
+// The desktop scope deliberately excludes full provider transcripts and what is in private threads.
+// The mark itself goes along, or the user's other computers would go on sharing a thread that became private.
 function publicEntries(entries: SyncEntry[], store: IngestStore, path: string) {
   const parsed = entries.map((entry) => ({ entry, value: parseSyncPayload(entry.payload) }));
-  const hidden = new Set<string>();
-  for (const { value } of parsed) {
-    if (value?.kind === "thread" && value.private) hidden.add(value.title.toLowerCase());
-  }
+  const marks = new Map<string, boolean>();
+  for (const { value } of parsed) if (value?.kind === "thread") marks.set(value.title.toLowerCase(), !!value.private);
+  const known = new Set(store.listThreads(path).map(({ title }) => title.toLowerCase()));
   return parsed.flatMap(({ entry, value }) => {
     if (!value) return [];
     if (value.kind === "memory") return [entry];
     if (value.kind === "session" && value.transcript) return [];
-    const thread =
-      value.kind === "session"
-        ? value.thread_title
-        : value.kind === "thread"
-          ? value.title
-          : z.object({ thread: z.string() }).safeParse(value).data?.thread;
-    if (typeof thread !== "string" || hidden.has(thread.toLowerCase()) || store.threadIsPrivate(path, thread))
-      return [];
+    if (value.kind === "thread") return value.private && !known.has(value.title.toLowerCase()) ? [] : [entry];
+    const thread = value.kind === "session" ? value.thread_title : z.object({ thread: z.string() }).safeParse(value).data?.thread;
+    if (typeof thread !== "string" || (marks.get(thread.toLowerCase()) ?? store.threadIsPrivate(path, thread))) return [];
     return [entry];
   });
+}
+
+/** Sends the mark of a private thread only where the thread was known before it became private. */
+function discreet(relay: RelayStore, marks: ReadonlySet<string>): RelayStore {
+  return {
+    list: () => relay.list(),
+    get: (id) => relay.get(id),
+    put: async (id, ...rest) => (marks.has(id) && !(await relay.get(id)) ? false : relay.put(id, ...rest)),
+  };
 }
 
 export async function cloud(request: CloudRequest, cache: string): Promise<CloudResult> {
@@ -97,13 +103,21 @@ export async function cloud(request: CloudRequest, cache: string): Promise<Cloud
   const store = new IngestStore(join(cache, "ingest.db"));
   try {
     const source = store.syncSource(path);
+    const marks = new Set<string>();
     const client = new SyncClient(
       {
         ...source,
-        snapshot: async () => publicEntries(await source.snapshot(), store, path),
+        async snapshot() {
+          const entries = publicEntries(await source.snapshot(), store, path);
+          for (const { naturalId, payload } of entries) {
+            const value = parseSyncPayload(payload);
+            if (value?.kind === "thread" && value.private) marks.add(await deriveBlobId(key, naturalId));
+          }
+          return entries;
+        },
         apply: (entries) => source.apply(publicEntries(entries, store, path)),
       },
-      new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }),
+      discreet(new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }), marks),
       key,
     );
     return await client.sync();

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { linkedFolders, secretFolders, secretsIn } from "../protection.js";
+import { linkedFolders, secretFolders, signIns, secretsIn } from "../protection.js";
 import { chat, describeTool, modelArgs, type Invocation, type ProviderAdapter } from "./contract.js";
 
 const result = z.object({
@@ -37,7 +37,7 @@ function turn(options: { prompt: string; model?: string; access: "none" | "read"
     const { files, skipped, unseen } = secretsIn(options.root);
     // On the Mac the system's own limits cover the rest. Elsewhere only these rules do.
     const closed = [...secretFolders.map((folder) => join(homedir(), folder)), ...linkedFolders(), ...(process.platform === "darwin" ? [] : [...skipped, ...unseen])];
-    deny.push(...[...files, ...closed.map((folder) => folder + "/")].map((path) => "read_file(" + path + ")"));
+    deny.push(...[...files, ...Object.values(signIns).map((file) => join(homedir(), file)), ...closed.map((folder) => folder + "/")].map((path) => "read_file(" + path + ")"));
   }
   return {
     args: [
