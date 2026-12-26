@@ -88,6 +88,15 @@ final class FakeNames: NameListening {
 
 @MainActor final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
 
+/// macOS asking about the microphone. Everyone who asks waits for the same answer.
+@MainActor final class Question {
+    var answer: Bool?
+    func asked() async -> Bool {
+        while answer == nil { await Task.yield() }
+        return answer == true
+    }
+}
+
 @MainActor struct Kit {
     let model: VoiceModel
     let sound = FakeSound()
@@ -190,14 +199,17 @@ func job(_ id: String, _ status: String) -> [String: Any] {
     }
     /// Replaces what is in the field with this placeholder, the way typing does. Whether there was one.
     func type(_ text: String, into placeholder: String) async -> Bool {
-        guard let field = fields(in: host).first(where: { $0.placeholderString == placeholder }), window.makeFirstResponder(field),
-            let editor = field.currentEditor() as? NSTextView
-        else { return false }
+        guard let field = field(placeholder), window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else { return false }
         editor.selectAll(nil)
         editor.insertText(text, replacementRange: editor.selectedRange())
         await settle()
         wait()
         return true
+    }
+    /// What the field with this placeholder holds.
+    func text(in placeholder: String) -> String? { field(placeholder)?.stringValue }
+    private func field(_ placeholder: String) -> NSTextField? {
+        fields(in: host).first { ($0.placeholderString ?? $0.placeholderAttributedString?.string) == placeholder }
     }
     private func fields(in view: NSView) -> [NSTextField] { [view as? NSTextField].compactMap(\.self) + view.subviews.flatMap(fields) }
     /// Whether there was something to press with this name.

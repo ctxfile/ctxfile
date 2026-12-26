@@ -67,3 +67,49 @@ private let tooLong = String(repeating: "m", count: 129)
     #expect(kit.model.rename("Nova") && kit.model.problem == nil)
     #expect(kit.connection.sent.last == #"{"name":"Nova","type":"name"}"#)
 }
+
+@Test @MainActor func aMessageThatIsTooLongStartsNothing() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    let sent = kit.connection.sent.count
+    #expect(await !kit.model.say(String(repeating: "a", count: 6_001)))
+    // Two units each, the way the station counts.
+    #expect(await !kit.model.say(String(repeating: "🎙", count: 3_001)))
+    #expect(kit.model.problem == "That message is too long. Shorten it to 6,000 characters." && kit.connection.sent.count == sent)
+    #expect(await kit.model.say(" " + String(repeating: "a", count: 6_000) + "\n") && kit.model.problem == nil)
+    #expect(kit.connection.sent.last?.contains(#""type":"text""#) == true)
+    // The same in a conversation that is going on.
+    kit.model.receive(try state("listening", floor: "mac"))
+    #expect(await !kit.model.say(String(repeating: "a", count: 6_001)) && kit.model.problem != nil)
+    #expect(await kit.model.say("Short") && kit.model.problem == nil)
+}
+
+@Test @MainActor func aMessageIsSentOnceWhileMacOSAsksAboutTheMicrophone() async throws {
+    let question = Question()
+    let kit = try Kit(keys: ["grok": "k"], allowed: question.asked)
+    try kit.open()
+    let first = Task { await kit.model.say("Hello") }, second = Task { await kit.model.say("Hello") }
+    await settle()
+    question.answer = true
+    #expect(await [first.value, second.value] == [true, false])
+    #expect(kit.connection.sent.filter { $0.contains("Hello") }.count == 1)
+    // That was only about the one that was on its way.
+    #expect(await kit.model.say("Hello"))
+}
+
+@Test @MainActor func aTypedMessageStaysUntilItIsSent() async throws {
+    let denied = try Kit(keys: ["grok": "k"], microphone: false)
+    try denied.open()
+    let room = Shown(VoiceView(model: WorkspaceModel(voice: denied.model)), width: 1100, height: 720)
+    #expect(await room.type("Hello there", into: "Or type it"))
+    #expect(await room.press("Send"))
+    #expect(denied.model.problem == WorkspaceFailure.microphone.message && room.text(in: "Or type it") == "Hello there")
+    #expect(!denied.connection.sent.contains { $0.contains("Hello there") })
+
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    let open = Shown(VoiceView(model: WorkspaceModel(voice: kit.model)), width: 1100, height: 720)
+    #expect(await open.type("Hello there", into: "Or type it"))
+    #expect(await open.press("Send"))
+    #expect(kit.connection.sent.last == #"{"text":"Hello there","type":"text"}"# && open.text(in: "Or type it") == "")
+}

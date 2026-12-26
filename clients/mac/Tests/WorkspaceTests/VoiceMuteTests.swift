@@ -69,17 +69,14 @@ import Testing
 }
 
 @Test @MainActor func theLastWordOnAlwaysListeningCounts() async throws {
-    let question = AsyncStream.makeStream(of: Bool.self)
-    let kit = try Kit(keys: ["grok": "k"], allowed: {
-        for await answer in question.stream { return answer }
-        return false
-    })
+    let question = Question()
+    let kit = try Kit(keys: ["grok": "k"], allowed: question.asked)
     try kit.open()
     // macOS is still asking about the microphone when they change their mind.
     let on = Task { await kit.model.attend(true) }
     await settle()
     #expect(await kit.model.attend(false))
-    question.continuation.yield(true)
+    question.answer = true
     #expect(await !on.value)
     #expect(!kit.model.settings.wake && kit.sound.uses.isEmpty)
 }

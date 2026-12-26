@@ -176,9 +176,8 @@ struct VoiceView: View {
 
     private func send() {
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        draft = ""
-        Task { await voice.say(text) }
+        // What they changed in the meantime is theirs, too.
+        Task { if await voice.say(text), draft == text { draft = "" } }
     }
 
     // MARK: Work

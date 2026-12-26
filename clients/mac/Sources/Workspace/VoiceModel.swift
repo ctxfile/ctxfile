@@ -109,6 +109,8 @@ struct VoiceKeys: Sendable {
     @ObservationIgnored private var answering: Date?
     /// Counts the choices about listening for the name, because macOS may still be asking about an earlier one.
     @ObservationIgnored private var choices = 0
+    /// A typed message waits for macOS to ask about the microphone.
+    @ObservationIgnored private var sending = false
     @ObservationIgnored private let sound: any VoiceSound
     @ObservationIgnored private let launch: () throws -> any VoiceConnection
     @ObservationIgnored private let allowed: () async -> Bool
@@ -506,14 +508,24 @@ struct VoiceKeys: Sendable {
     func prefer(_ choice: Preferred?, for kind: WorkKind) { connection?.send(VoiceCommand.prefer(kind, choice)) }
 
     /// Typed words start a conversation on their own, so the microphone question has to come first here too.
-    func say(_ text: String) async {
+    /// Returns whether they are on their way. Until then they belong in the field they were typed into.
+    @discardableResult func say(_ text: String) async -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        if state?.isHere != true || !live {
-            await begin(speaking: false)
-            guard problem == nil, !needsKey, provider != nil else { return }
+        guard !words.isEmpty, !sending else { return false }
+        guard words.utf16.count <= VoiceCommand.longestText else {
+            problem = "That message is too long. Shorten it to 6,000 characters."
+            return false
         }
-        connection?.send(VoiceCommand.text(words))
+        problem = nil
+        if state?.isHere != true || !live {
+            sending = true
+            defer { sending = false }
+            await begin(speaking: false)
+            guard problem == nil, !needsKey, provider != nil else { return false }
+        }
+        guard let connection else { return false }
+        connection.send(VoiceCommand.text(words))
+        return true
     }
 
     // MARK: Settings
