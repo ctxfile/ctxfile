@@ -78,10 +78,18 @@ export const grok: VoiceProvider = {
       send({ type: "response.create" });
     };
     const finish = () => {
+      clearTimeout(waiting);
       if (ended) return;
       ended = true;
       events.closed(failure);
     };
+    /** The line is fine but no conversation comes of it. The service may keep it open, and nothing would ever happen. */
+    const giveUp = (reason: VoiceFailure) => {
+      failure = reason;
+      finish();
+      socket.terminate();
+    };
+    let waiting: NodeJS.Timeout | undefined;
 
     const format = { type: "audio/pcm", rate: SAMPLE_RATE };
     const configure = ({ instructions, terms }: Pick<VoiceOptions, "instructions" | "terms">) => {
@@ -104,7 +112,10 @@ export const grok: VoiceProvider = {
         },
       });
     };
-    socket.on("open", () => configure(options));
+    socket.on("open", () => {
+      waiting = setTimeout(() => giveUp("offline"), options.patience ?? 15_000);
+      configure(options);
+    });
     socket.on("unexpected-response", (request, response) => {
       failure = rejection(response.statusCode);
       request.destroy();
@@ -133,6 +144,7 @@ export const grok: VoiceProvider = {
         case "session.updated":
           if (!opened) {
             opened = true;
+            clearTimeout(waiting);
             events.ready();
           }
           return;
@@ -162,8 +174,10 @@ export const grok: VoiceProvider = {
         case "response.done":
           return events.responding(false);
         case "error":
-          // Most errors are recoverable and the session stays open. Never log the payload.
+          // Never log the payload.
           console.error("Voice service reported " + (message.error?.code ?? message.error?.type ?? "an error"));
+          // Most errors are recoverable and the session stays open. Before it is set up, only the setup can be meant.
+          if (!opened) giveUp("voice");
       }
     });
 
@@ -182,6 +196,7 @@ export const grok: VoiceProvider = {
       },
       close() {
         ended = true;
+        clearTimeout(waiting);
         if (socket.readyState === WebSocket.CONNECTING) socket.terminate();
         else socket.close();
       },

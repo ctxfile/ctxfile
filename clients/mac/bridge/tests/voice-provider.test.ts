@@ -156,6 +156,34 @@ describe("Grok voice", () => {
     expect(quiet.ready).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["refuses", "refused", "voice"],
+    ["never answers", "ignored", "offline"],
+  ] as const)("gives up when the service %s the first settings and keeps the line open", async (_what, setup, reason) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const strict = await realtimeServer({ setup });
+    const events = listener();
+    grok.open({ ...options, endpoint: strict.url, patience: 80 }, events);
+    await vi.waitFor(() => expect(events.closed).toHaveBeenCalledExactlyOnceWith(reason));
+    await vi.waitFor(() => expect(strict.connected()).toBe(0));
+    expect(events.ready).not.toHaveBeenCalled();
+    log.mockRestore();
+    await strict.close();
+  });
+
+  it("stays open after a later error, and long after it was set up", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const events = listener();
+    const session = grok.open({ ...options, endpoint: server.url, patience: 40 }, events);
+    await vi.waitFor(() => expect(events.ready).toHaveBeenCalledOnce());
+    server.send({ type: "error", error: { code: "invalid_event" } });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(events.closed).not.toHaveBeenCalled();
+    session.close();
+    log.mockRestore();
+  });
+
   it("only sends a key over TLS or to this computer", () => {
     expect(() => realtimeURL("ws://api.example.com/v1", "m")).toThrow();
     expect(() => realtimeURL("https://api.example.com/v1", "m")).toThrow();

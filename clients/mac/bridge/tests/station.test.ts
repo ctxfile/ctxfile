@@ -415,6 +415,23 @@ describe("voice station", () => {
     expect(kit.voice.session.text).toHaveBeenCalledExactlyOnceWith("Hello");
   });
 
+  it("starts afresh by itself when only the earlier conversation is refused, and says so when the rest is too", async () => {
+    begin();
+    kit.voice.events.resumable("conversation-9");
+    kit.station.handle("phone", { type: "stop" });
+    kit.station.handle("phone", { type: "text", text: "Hello again" });
+    expect(kit.voice.opened[1]?.options.resume).toBe("conversation-9");
+    kit.voice.events.closed("voice");
+    expect(kit.station.view()).toMatchObject({ phase: "connecting", notice: undefined });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(kit.voice.opened).toHaveLength(3);
+    expect(kit.voice.opened[2]?.options.resume).toBeUndefined();
+    kit.voice.events.closed("voice");
+    expect(kit.station.view()).toMatchObject({ phase: "idle", notice: "The voice service couldn’t start. Check the model and the voice in voice settings." });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(kit.voice.opened).toHaveLength(3);
+  });
+
   it("starts over when the service won't take an earlier conversation up again", () => {
     begin();
     kit.voice.events.resumable("conversation-9");
@@ -897,6 +914,26 @@ describe("voice station", () => {
       // A voice that stays silent doesn't go on asking, and paying, forever.
       for (let count = 0; count < 8; count++) silent();
       expect(kit.voice.session.cue).toHaveBeenCalledTimes(4);
+    });
+
+    it("puts a request to the user again in a conversation that knows nothing of it", async () => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      call();
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Tidy my mail"}');
+      void kit.runs[0]?.run.permit?.("press “Send” in Mail");
+      await vi.advanceTimersByTimeAsync(10);
+      speak("Claude wants to press Send. All right?");
+      await vi.advanceTimersByTimeAsync(3_000);
+      kit.voice.events.hearing(true);
+      kit.voice.events.heard("Hm, let me think", true);
+      kit.voice.events.hearing(false);
+      expect(kit.voice.session.cue).toHaveBeenCalledTimes(1);
+      kit.station.configure({ provider: "scripted", key: "another" });
+      kit.station.handle("mac", { type: "start" });
+      // The service names the new conversation before it is ready.
+      kit.voice.events.resumable("conversation-2");
+      kit.voice.events.ready();
+      expect(kit.voice.session.cue).toHaveBeenCalledTimes(2);
     });
 
     it("doesn't ask again once the user answered on screen", async () => {

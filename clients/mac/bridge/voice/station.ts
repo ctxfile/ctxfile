@@ -41,7 +41,7 @@ const notices: Record<VoiceFailure, string> = {
   credential: "The voice key wasn’t accepted. Check it in voice settings.",
   limit: "The voice service is busy or out of credit.",
   offline: "Couldn’t reach the voice service. Check your connection.",
-  voice: "The voice service couldn’t start. Check the model name in voice settings.",
+  voice: "The voice service couldn’t start. Check the model and the voice in voice settings.",
 };
 const BYTES_PER_MS = 48;
 const RETRIES = 4;
@@ -420,7 +420,7 @@ export class Station {
     this.responding = this.hearing = this.answered = this.awaiting = false;
     this.putting = undefined;
     this.calls = 0;
-    const { knowledge } = this;
+    const { knowledge, resume } = this;
     this.briefed = knowledge.instructions;
     try {
       this.session = provider.open(
@@ -431,14 +431,14 @@ export class Station {
           endpoint: settings.endpoint,
           ...knowledge,
           tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-          resume: this.resume,
+          resume,
         },
         {
           ready: live(() => {
             this.retries = 0;
             this.lastActive = Date.now();
             this.watchIdle();
-            const { early, drafts, harness, resume } = this;
+            const { early, drafts, harness } = this;
             const { request } = harness;
             this.phase = "listening";
             this.early = [];
@@ -498,7 +498,7 @@ export class Station {
             this.settle();
           }),
           call: live((call) => void this.run(call, generation)),
-          closed: live((reason) => this.dropped(reason)),
+          closed: live((reason) => this.dropped(reason, !!resume)),
         },
       );
     } catch {
@@ -572,14 +572,16 @@ export class Station {
     this.told();
   }
 
-  private dropped(reason: VoiceFailure = "offline") {
+  /** "resumed": it was asked to continue an earlier conversation. */
+  private dropped(reason: VoiceFailure = "offline", resumed = false) {
     // Even half a sentence of it is worth nothing to the user.
     this.tellAgain();
     this.hangUp(reason);
     this.silence();
-    // It may be the earlier conversation that the service won't take up again.
+    // It may only be the earlier conversation that the service won't take up again, so it gets one try without.
+    const afresh = reason === "voice" && resumed && this.phase === "connecting";
     if (reason === "voice") this.resume = undefined;
-    const lasting = reason === "credential" || reason === "limit" || reason === "voice";
+    const lasting = reason === "credential" || reason === "limit" || (reason === "voice" && !afresh);
     if (!this.floor || lasting || this.retries >= RETRIES) {
       this.notice = notices[reason];
       return this.sleep();
