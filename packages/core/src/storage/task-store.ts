@@ -53,6 +53,11 @@ function redact(text: string): string {
   return redactContent(text).text;
 }
 
+/** What an agent hears about a task that isn't there for it. */
+export function noTask(taskId: string): string {
+  return `no task ${taskId} in this project; call list_tasks for valid ids`;
+}
+
 export function redactPostInput(input: PostTaskInput): PostTaskInput {
   return {
     ...input,
@@ -304,7 +309,7 @@ export class TaskStore {
       const row = this.readRow(root, clean.task_id);
       const task = row ? this.parse(row) : null;
       if (!task || task.deleted) {
-        return { ok: false as const, code: "not_found" as const, error: `no task ${clean.task_id} in this project; call list_tasks for valid ids` };
+        return { ok: false as const, code: "not_found" as const, error: noTask(clean.task_id) };
       }
       if (clean.action === "claim" && this.isFrozen(root, task.thread)) {
         return { ok: false as const, code: "forbidden" as const, error: `thread "${task.thread}" is frozen for tasks by the user` };

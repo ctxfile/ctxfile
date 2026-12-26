@@ -19,6 +19,7 @@ import {
   resolveThread,
   saveSessionSchema,
   type IngestInput,
+  type ThreadSummary,
 } from "./ingest.js";
 import {
   describeDirectives,
@@ -32,7 +33,8 @@ import {
 import { localTools, playbookPrompts, type LocalToolsDeps } from "./local-tools.js";
 import { createRuntime, type Runtime, type RuntimeOptions } from "./runtime.js";
 import { presentTask, trustedApproverKeys } from "./approval-keys.js";
-import { readTasksSwitch } from "./storage/task-store.js";
+import type { IngestResult, IngestStore } from "./storage/ingest-store.js";
+import { noTask, readTasksSwitch } from "./storage/task-store.js";
 import {
   handleListTasks,
   handlePostTask,
@@ -125,12 +127,30 @@ export function createServerForRuntime(
     return (task) => presentTask(task, trusted);
   };
 
+  /** Private threads stay on this computer, so over HTTP they aren't there. */
+  const hiddenHere = (store: IngestStore): ((title: string) => boolean) => {
+    if (surface === "stdio") return () => false;
+    const titles = store.privateTitles(config.root);
+    return (title) => titles.has(title.toLowerCase());
+  };
+  const threadsHere = (store: IngestStore): ThreadSummary[] => {
+    const isHidden = hiddenHere(store);
+    return store.listThreads(config.root).filter(({ title }) => !isHidden(title));
+  };
+  const tasksHere = (store: IngestStore, now: number): TaskRecord[] => {
+    const isHidden = hiddenHere(store);
+    return store.tasks.list(config.root, now).filter(({ thread }) => !isHidden(thread)).map(present());
+  };
+  /** Where a save went, without the name of a private thread that the caller didn't say. */
+  const savedHere = (store: IngestStore, result: IngestResult, named: string | undefined): IngestResult =>
+    named || !result.threadTitle || !hiddenHere(store)(result.threadTitle) ? result : { ...result, threadTitle: null };
+
   /** The one-line inbox hint other tools append, or null when nothing waits. */
   const inboxLine = (): string | null => {
     if (ingest === null || !allowed("read:tasks")) return null;
     if (readTasksSwitch(config.cacheDir).off) return null;
     const now = Date.now();
-    return renderInboxLine(ingest.tasks.list(config.root, now).map(present()), clientHarness(), now);
+    return renderInboxLine(tasksHere(ingest, now), clientHarness(), now);
   };
 
   const registerContextResource = (name: string, uri: string, title: string, scope: ContextScope): void => {
@@ -294,7 +314,7 @@ export function createServerForRuntime(
       writeTimestamps.push(now);
       const harness = declaredHarness ?? inferHarnessFromClientName(server.server.getClientVersion()?.name);
       const input: IngestInput = { ctxfile_ingest_schema: INGEST_SCHEMA_VERSION, source: { harness }, session };
-      const result = ingest.ingest(config.root, input, now, "save_session");
+      const result = savedHere(ingest, ingest.ingest(config.root, input, now, "save_session"), session.thread);
       const lines: string[] = [];
       if (session.trigger === "auto") {
         // B4: the visibility line, ready for the agent to echo verbatim.
@@ -364,11 +384,14 @@ export function createServerForRuntime(
     async ({ thread }) => {
       if (!allowed("read:context")) return fail("this connection's token lacks the read:context scope");
       if (ingest === null) return fail("continue_thread is unavailable: the local store is disabled in this run.");
-      const threads = ingest.listThreads(config.root);
+      const threads = threadsHere(ingest);
       const resolution = resolveThread(thread?.trim() || undefined, threads);
       if (resolution.kind === "none") {
         if (threads.length === 0) {
           return fail("No threads exist for this project yet. Save one first with save_session (include a thread name).");
+        }
+        if (!thread?.trim()) {
+          return fail("Every thread here is private, so none is picked without its name. Ask the user which one they mean; list_threads shows the names.");
         }
         return fail(
           `No thread matches "${thread ?? ""}". Active threads:\n${threads
@@ -452,7 +475,7 @@ export function createServerForRuntime(
     async () => {
       if (!allowed("read:context")) return fail("this connection's token lacks the read:context scope");
       if (ingest === null) return fail("list_threads is unavailable: the local store is disabled in this run.");
-      const threads = ingest.listThreads(config.root);
+      const threads = threadsHere(ingest);
       const structured = {
         threads: threads.map((t) => ({
           title: t.title,
@@ -517,7 +540,7 @@ export function createServerForRuntime(
       const parsed = ingestInputSchema.safeParse(args);
       if (!parsed.success) return fail(formatIngestErrors(parsed.error));
       writeTimestamps.push(now);
-      const result = ingest.ingest(config.root, parsed.data, now, "ingest_context");
+      const result = savedHere(ingest, ingest.ingest(config.root, parsed.data, now, "ingest_context"), parsed.data.session.thread);
       return {
         content: [
           {
@@ -602,10 +625,14 @@ export function createServerForRuntime(
   const postTimestamps: number[] = [];
   const taskBackend: TaskBackend | null = ingest
     ? {
-        list: async (now) => ingest.tasks.list(config.root, now).map(present()),
+        list: async (now) => tasksHere(ingest, now),
         post: async (input, actor, now) =>
           ingest.tasks.post(config.root, input, actor, { now, defaultTtlDays: config.tasks.defaultTtlDays }),
-        agentAction: async (input, agentCtx) => ingest.tasks.agentAction(config.root, input, agentCtx, present()),
+        agentAction: async (input, agentCtx) => {
+          const task = ingest.tasks.get(config.root, input.task_id);
+          if (task && hiddenHere(ingest)(task.thread)) return { ok: false, code: "not_found", error: noTask(input.task_id) };
+          return ingest.tasks.agentAction(config.root, input, agentCtx, present());
+        },
       }
     : null;
   const taskContext = (): TaskToolContext => ({

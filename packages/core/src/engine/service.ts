@@ -49,7 +49,17 @@ export function createSnapshotService(
     vaults: config.vaults,
     // So what the user just allowed shows at once.
     allowed: settingsAllowed(config, deps.homedir),
+    // And what they just made private no longer does.
+    private: privateSessionIds(),
   });
+
+  function privateSessionIds(): string[] {
+    try {
+      return ingest?.privateSessionIds(config.root) ?? [];
+    } catch {
+      return []; // a broken ingest store must never fail a snapshot
+    }
+  }
 
   /** Thread-relevance hints (spec §5): titles+tags of the 5 most-recently-
       active non-private threads. Tags are empty until a write path ships;
@@ -101,7 +111,10 @@ export function createSnapshotService(
   function withIngested(ctx: ContextObject): ContextObject {
     if (!ingest) return ctx;
     try {
-      const sessions = mergeIngestedSessions(ctx.sessions, ingest.list(config.root));
+      // A private thread is in no snapshot, however its chats are read.
+      const hidden = new Set(privateSessionIds());
+      const chats = ctx.sessions?.filter(({ sessionId }) => !hidden.has(sessionId));
+      const sessions = mergeIngestedSessions(chats, ingest.listPublic(config.root));
       return sessions === undefined ? ctx : { ...ctx, sessions };
     } catch {
       // A broken ingest store must never fail a snapshot.

@@ -183,7 +183,7 @@ function playbookTools(config: ResolvedConfig, deps: LocalToolsDeps): LocalTool[
       failed: "The playbook could not be made. Try again.",
       async run({ thread, limit = 3 }, signal) {
         const providers = readyProviders(config, deps, "playbooks");
-        let sessions = ingest?.list(config.root).slice(0, limit) ?? [];
+        let sessions = ingest?.listPublic(config.root, limit) ?? [];
         let from = "";
         if (thread) {
           const match = resolveThread(thread, ingest?.listThreads(config.root) ?? []);

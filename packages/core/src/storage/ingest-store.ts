@@ -720,6 +720,26 @@ export class IngestStore {
     return rows.map(rowToSession);
   }
 
+  /** Newest-first records for whoever didn't name a private thread. */
+  listPublic(root: string, limit = 50): IngestedSession[] {
+    const rows = this.db
+      .prepare(
+        `${SESSION_SELECT} WHERE s.root = ? AND s.deleted = 0 AND COALESCE(t.private, 0) = 0 ORDER BY s.updated_at DESC, s.id DESC LIMIT ?`
+      )
+      .all(root, limit) as Row[];
+    return rows.map(rowToSession);
+  }
+
+  /** The sessions in private threads, so that nobody shows them by another way. */
+  privateSessionIds(root: string): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT DISTINCT s.session_id FROM ingest_sessions s JOIN threads t ON t.id = s.thread_id WHERE s.root = ? AND t.private = 1 ORDER BY s.session_id"
+      )
+      .all(root) as { session_id: string }[];
+    return rows.map((row) => row.session_id);
+  }
+
   /** All threads for this project, most recently active first. */
   listThreads(root: string): ThreadSummary[] {
     const rows = this.db
@@ -876,7 +896,7 @@ export class IngestStore {
   }
 
   /** Lowercased, as in the vault's ids. */
-  private privateTitles(root: string): Set<string> {
+  privateTitles(root: string): Set<string> {
     const rows = this.db.prepare("SELECT title FROM threads WHERE root = ? AND private = 1").all(root) as { title: string }[];
     return new Set(rows.map(({ title }) => title.toLowerCase()));
   }
