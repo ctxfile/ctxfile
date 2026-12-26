@@ -153,6 +153,21 @@ describe("what is on the map", () => {
     expect(map.hidden).toBe(0);
   });
 
+  it("leaves out the tasks of a private thread however its name is written", () => {
+    const actor = { kind: "agent", harness: "grok", door: "post_task", client: null, token: null } as const;
+    const post = (thread: string, title: string) =>
+      store((open) => expect(open.tasks.post(shop, { thread, title, instructions: "Go", assignee: "any", capabilities: ["read:thread"], input_artifacts: [] }, actor).ok).toBe(true));
+    post("Überraschung", "Buy a cake");
+    post("Plan", "Write it down");
+    store((open) => open.setThreadPrivate(shop, open.listThreads(shop).find(({ title }) => title === "Überraschung")?.id ?? 0, true));
+    const db = new DatabaseSync(join(cache, "ingest.db"));
+    db.exec("UPDATE tasks SET thread_title='überraschung' WHERE thread_title='Überraschung'");
+    db.close();
+    const text = JSON.stringify(memoryMap(cache));
+    expect(text).toContain("Write it down");
+    expect(text).not.toContain("Buy a cake");
+  });
+
   it("keeps what belonged to a folder that is gone, without offering to open it", () => {
     save(site, "Launch", "a");
     rmSync(site, { recursive: true });

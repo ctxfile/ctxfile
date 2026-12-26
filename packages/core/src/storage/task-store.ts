@@ -196,7 +196,7 @@ export class TaskStore {
   /** Whether new tasks are blocked on this thread (`ctxfile tasks freeze`). */
   isFrozen(root: string, threadTitle: string): boolean {
     const row = this.db
-      .prepare("SELECT tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND lower(title) = lower(?) AND deleted = 0")
+      .prepare("SELECT tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND folded(title) = folded(?) AND deleted = 0")
       .get(root, threadTitle) as { tasks_frozen_at: number; tasks_unfrozen_at: number } | undefined;
     return row !== undefined && row.tasks_frozen_at > row.tasks_unfrozen_at;
   }
@@ -277,7 +277,7 @@ export class TaskStore {
         `SELECT k.root, k.task_id, k.doc, k.synced_version, k.updated_at FROM tasks k
          WHERE k.deleted = 0 AND NOT EXISTS (
            SELECT 1 FROM threads t
-           WHERE t.root = k.root AND lower(t.title) = lower(k.thread_title) AND (t.private = 1 OR t.deleted = 1))
+           WHERE t.root = k.root AND folded(t.title) = folded(k.thread_title) AND (t.private = 1 OR t.deleted = 1))
          ORDER BY k.updated_at DESC`
       )
       .all() as TaskRow[];
@@ -339,7 +339,7 @@ export class TaskStore {
   freezeThread(root: string, threadTitle: string, frozen: boolean, ctx: HumanContext): number | null {
     return this.db.transaction(() => {
       const thread = this.db
-        .prepare("SELECT id, title FROM threads WHERE root = ? AND lower(title) = lower(?) AND deleted = 0")
+        .prepare("SELECT id, title FROM threads WHERE root = ? AND folded(title) = folded(?) AND deleted = 0")
         .get(root, threadTitle) as { id: number; title: string } | undefined;
       if (!thread) return null;
       // Move the matching clock past both clocks, so this decision is the
@@ -419,7 +419,7 @@ export class TaskStore {
       latest decision is lost. Returns 1 when local state changed. */
   applyFreezePayload(root: string, payload: TaskFreezeSyncPayload): number {
     let row = this.db
-      .prepare("SELECT id, tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND lower(title) = lower(?)")
+      .prepare("SELECT id, tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND folded(title) = folded(?)")
       .get(root, payload.thread) as { id: number; tasks_frozen_at: number; tasks_unfrozen_at: number } | undefined;
     if (!row) {
       const created = this.ensureThread(root, payload.thread, Math.max(payload.frozen_at, payload.unfrozen_at));
@@ -463,7 +463,7 @@ export class TaskStore {
     // existing thread's clock here: that would re-push the thread on the next
     // sync for no change at all.
     const threadExists = this.db
-      .prepare("SELECT 1 FROM threads WHERE root = ? AND lower(title) = lower(?)")
+      .prepare("SELECT 1 FROM threads WHERE root = ? AND folded(title) = folded(?)")
       .get(root, task.thread);
     if (!threadExists) this.ensureThread(root, task.thread, task.created_at);
     this.write(root, task);

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ingestInputSchema, type IngestInput } from "../src/ingest.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SyncClient, type RelayStore, type SyncBlobMeta } from "../src/sync/client.js";
@@ -345,6 +345,51 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
         rmSync(dir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+describe("titles in any script", () => {
+  let dir: string;
+  let store: IngestStore;
+  const root = "/p";
+  const file = () => path.join(dir, "ingest.db");
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "cb-titles-"));
+    store = new IngestStore(file());
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("are one thread when only the case of a letter differs, whatever the letter", () => {
+    const { id } = store.ensureThread(root, "Überraschung", 1_000);
+    expect(store.ingest(root, input("a", "More.", "claude", "überraschung"), 2_000, "save_session").threadId).toBe(id);
+    store.setThreadPrivate(root, id, true, 3_000);
+    expect(["Überraschung", "ÜBERRASCHUNG", "überraschung"].map((title) => store.threadIsPrivate(root, title))).toEqual([true, true, true]);
+    expect(store.listThreads(root)).toHaveLength(1);
+    expect(store.tasks.freezeThread(root, "ÜBERRASCHUNG", true, { now: 4_000, via: "cli" })).toBe(0);
+    expect(store.tasks.isFrozen(root, "überraschung")).toBe(true);
+  });
+
+  it("stay private when an older build has already made two threads of them", () => {
+    store.setThreadPrivate(root, store.ensureThread(root, "Überraschung", 1_000).id, true, 2_000);
+    const db = new Database(file());
+    db.prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)").run(root, "überraschung", 5_000, 5_000);
+    db.close();
+    expect(store.threadIsPrivate(root, "überraschung")).toBe(true);
+    // Both have the same place in the vault, and the last one is what is kept there.
+    const last = store.exportSyncEntries(root).filter(({ naturalId }) => naturalId === "thread:überraschung").at(-1);
+    expect(JSON.parse(new TextDecoder().decode(last?.payload))).toMatchObject({ private: true });
+    expect(store.ensureThread(root, "überraschung", 6_000).title).toBe("Überraschung");
+  });
+
+  it("can still be used by a build that knows nothing about this", () => {
+    store.ensureThread(root, "Überraschung", 1_000);
+    const db = new Database(file());
+    db.prepare("INSERT INTO threads (root, title, created_at, last_active) VALUES (?, ?, ?, ?)").run(root, "Plan", 2_000, 2_000);
+    expect(db.prepare("SELECT title FROM threads WHERE root = ? AND lower(title) = lower(?)").get(root, "PLAN")).toEqual({ title: "Plan" });
+    db.close();
   });
 });
 

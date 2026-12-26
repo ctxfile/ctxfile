@@ -148,6 +148,18 @@ it("keeps out of the vault what this Mac calls private, whatever the vault says"
   expect(seen("laptop").threads).toEqual({ Plan: true });
 });
 
+it("keeps a private thread private however its name is written", async () => {
+  save("studio", "Überraschung", "first", 1_000);
+  await sync("studio");
+  await sync("laptop");
+  mark("studio", "Überraschung", true);
+  save("studio", "überraschung", "gift", 2_000);
+  await sync("studio");
+  expect(await kept()).not.toContain("gift");
+  await sync("laptop");
+  expect(seen("laptop").threads).toEqual({ Überraschung: true });
+});
+
 it("leaves out what is in a private thread it has never heard of", async () => {
   save("studio", "Surprise party", "gift", 1_000);
   mark("studio", "Surprise party", true);

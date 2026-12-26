@@ -83,6 +83,8 @@ function author(harness: string, session = ""): { id: string; name: string; agen
 function read(file: string) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    // Titles in any script, compared as in ctxfile itself.
+    db.function("folded", { deterministic: true }, (text) => (typeof text === "string" ? text.toLowerCase() : null));
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => row.name));
     const rows = <T>(table: string, shape: z.ZodType<T>, sql: string): T[] => {
       // Older versions of ctxfile have fewer tables. A row that can't be understood is left out rather than breaking the map.
@@ -104,7 +106,7 @@ function read(file: string) {
         task,
         `SELECT k.root, k.task_id, k.thread_title, k.state, k.updated_at, k.doc FROM tasks k
          WHERE k.deleted=0 AND k.state IN ('proposed','pending','claimed','awaiting_approval')
-         AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.root=k.root AND lower(t.title)=lower(k.thread_title) AND (t.private=1 OR t.deleted=1))
+         AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.root=k.root AND folded(t.title)=folded(k.thread_title) AND (t.private=1 OR t.deleted=1))
          ORDER BY k.updated_at DESC`,
       ),
       approvers: rows("trusted_approver_keys", z.object({ key_id: z.string() }), "SELECT key_id FROM trusted_approver_keys").map((row) => row.key_id),

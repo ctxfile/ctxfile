@@ -211,6 +211,8 @@ const THREAD_SELECT = `
 
 const textEncoder = new TextEncoder();
 
+const BY_TITLE = "WHERE root = ? AND folded(title) = folded(?) ORDER BY deleted, private DESC, id";
+
 export class IngestStore {
   private readonly db: Database.Database;
   /** Imported memory, same database file (one connection, one WAL). */
@@ -225,6 +227,10 @@ export class IngestStore {
     // Several MCP processes (one per harness) can share this file; a writer
     // waits briefly for another's transaction instead of failing at once.
     this.db.pragma("busy_timeout = 5000");
+    // SQLite's own lower() knows only A to Z. Titles are compared the way their
+    // place in the vault is made, or "Über" and "über" would be two threads here
+    // and one there. The index keeps lower(), which older builds can use too.
+    this.db.function("folded", { deterministic: true }, (text: unknown) => (typeof text === "string" ? text.toLowerCase() : null));
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS ingest_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -467,12 +473,12 @@ export class IngestStore {
       Re-using a tombstoned (deleted) title resurrects that row — clearing
       `deleted` — rather than bumping its clock while it stays deleted (which
       would attach a session to an invisible thread and re-push a tombstone with
-      a newer clock). A unique (root, lower(title)) index makes one row per
-      title the only possibility, so resurrection is the correct move. */
+      a newer clock). Where an older build made two threads of one title, the
+      private one is used. */
   ensureThread(root: string, title: string, now = Date.now()): { id: number; title: string; created: boolean } {
     const cleanTitle = redact(title.trim());
     const existing = this.db
-      .prepare("SELECT id, title, deleted FROM threads WHERE root = ? AND lower(title) = lower(?)")
+      .prepare(`SELECT id, title, deleted FROM threads ${BY_TITLE}`)
       .get(root, cleanTitle) as { id: number; title: string; deleted: number } | undefined;
     if (existing) {
       this.db
@@ -688,7 +694,7 @@ export class IngestStore {
     const rows = this.db
       .prepare(
         `${SESSION_SELECT}
-         WHERE s.root = ? AND s.deleted = 0 AND s.capture_trigger = 'auto' AND t.title IS NOT NULL AND lower(t.title) = lower(?)
+         WHERE s.root = ? AND s.deleted = 0 AND s.capture_trigger = 'auto' AND t.title IS NOT NULL AND folded(t.title) = folded(?)
          ORDER BY s.updated_at DESC, s.id DESC LIMIT 1`
       )
       .all(root, threadTitle) as Row[];
@@ -714,10 +720,10 @@ export class IngestStore {
   /** Whether the (case-insensitive) titled thread is private; false when the
       thread does not exist yet. */
   threadIsPrivate(root: string, title: string): boolean {
-    const row = this.db
-      .prepare("SELECT private FROM threads WHERE root = ? AND lower(title) = lower(?) AND deleted = 0")
-      .get(root, title) as { private: number } | undefined;
-    return row?.private === 1;
+    const found = this.db
+      .prepare("SELECT 1 FROM threads WHERE root = ? AND folded(title) = folded(?) AND deleted = 0 AND private = 1")
+      .get(root, title);
+    return found !== undefined;
   }
 
   /** Deletes one record by numeric id (as shown by `ctxfile ingest list`).
@@ -774,7 +780,8 @@ export class IngestStore {
         payload: textEncoder.encode(JSON.stringify(payload)),
       });
     }
-    const threadRows = this.db.prepare("SELECT * FROM threads WHERE root = ?").all(root) as {
+    // Of two threads with one place in the vault, the last one counts.
+    const threadRows = this.db.prepare("SELECT * FROM threads WHERE root = ? ORDER BY private, id").all(root) as {
       title: string;
       status: string;
       tags: string;
@@ -883,7 +890,7 @@ export class IngestStore {
       about the mark would make it public again everywhere. */
   private applyThreadPayload(root: string, payload: ThreadSyncPayload): number {
     const existing = this.db
-      .prepare("SELECT id, last_active, private, private_at FROM threads WHERE root = ? AND lower(title) = lower(?)")
+      .prepare(`SELECT id, last_active, private, private_at FROM threads ${BY_TITLE}`)
       .get(root, payload.title) as { id: number; last_active: number; private: number; private_at: number } | undefined;
     const isPrivate = payload.private ? 1 : 0;
     const at = markedAt(payload);
