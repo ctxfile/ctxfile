@@ -58,6 +58,11 @@ export default function Changelog() {
                   files, and <code>--yes</code> removes them.
                 </li>
                 <li>
+                  A thread marked private stays on its computer: snapshots, exports and your other devices get
+                  nothing new from it, and nothing can be saved into it through a relay. Removing a session now
+                  also erases its text, on every device that syncs.
+                </li>
+                <li>
                   If you run a relay, update it. A handoff grant that may save could overwrite and read sessions
                   outside its thread, and an import from another organization could replace yours. If you gave out
                   a <code>read+ingest</code> grant, look at what it saved with{" "}
