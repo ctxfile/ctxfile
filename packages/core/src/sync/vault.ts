@@ -44,10 +44,15 @@ export interface VaultMeta {
   mode: "standard" | "strict";
   salt_b64: string;
   kdf: { ops_limit: number; mem_limit: number };
-  wrapped_passphrase_b64: string;
-  /** Present on device-token reads; used by 'ctxfile vault recover'. */
+  /** The wraps are for full device tokens only; a relay leaves them out for others. */
+  wrapped_passphrase_b64?: string;
+  /** Used by 'ctxfile vault recover'. */
   wrapped_recovery_b64?: string;
 }
+
+const LIMITED_TOKEN =
+  "this token was made for limited use, and only a token with full access can open the vault; " +
+  "the relay's operator makes one with 'ctxfile-relay tokens create' without --scopes";
 
 /** Minimum vault passphrase length. Raised past a throwaway value because the
     KDF salt and parameters are stored as vault metadata: a weak passphrase is
@@ -205,9 +210,7 @@ export async function recoverVault(options: RecoverVaultOptions): Promise<{ conf
   assertPassphraseStrength(options.newPassphrase);
   const fetchImpl = options.fetchImpl ?? fetch;
   const meta = await fetchVaultMeta(fetchImpl, options.relayUrl, options.token);
-  if (!meta.wrapped_recovery_b64) {
-    throw new Error("relay did not return a recovery wrap for this token (a device token is required to recover)");
-  }
+  if (!meta.wrapped_recovery_b64) throw new Error(LIMITED_TOKEN);
   const salt = await fromBase64(meta.salt_b64);
   const kdf: KdfParams | undefined = meta.kdf ? { opsLimit: meta.kdf.ops_limit, memLimit: meta.kdf.mem_limit } : undefined;
   const recoveryWrap = await fromBase64(meta.wrapped_recovery_b64);
@@ -256,6 +259,7 @@ export async function fetchVaultMeta(fetchImpl: typeof fetch, relayUrl: string, 
 }
 
 async function unlockWithMeta(meta: VaultMeta, passphrase: string): Promise<Uint8Array> {
+  if (!meta.wrapped_passphrase_b64) throw new Error(LIMITED_TOKEN);
   const salt = await fromBase64(meta.salt_b64);
   const wrapped = await fromBase64(meta.wrapped_passphrase_b64);
   const kdf: KdfParams | undefined = meta.kdf ? { opsLimit: meta.kdf.ops_limit, memLimit: meta.kdf.mem_limit } : undefined;

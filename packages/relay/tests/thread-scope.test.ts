@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -9,9 +9,11 @@ import {
   encryptBlob,
   ingestInputSchema,
   IngestStore,
+  joinVault,
   MEMORY_SCHEMA_VERSION,
   memoryInputSchema,
   openVaultSync,
+  recoverVault,
   type SessionSyncPayload,
   type SyncPayload,
   type VaultConfig,
@@ -396,6 +398,52 @@ describe("what the owner keeps to themselves", () => {
     const guest = await readBy(await recipient("Website"));
     expect(guest.vault).toEqual({ mode: "standard" });
     expect(guest.prompt).not.toContain("scope-vault");
+  });
+
+  it.each([["read", ["read:context", "read:tasks"]], ["write", ["write:sessions", "write:tasks"]]])(
+    "a token that may only %s can neither give a thread away nor end what the owner gave",
+    async (_what, scopes) => {
+      const post = (token: string, route: string, body: unknown = {}) =>
+        fetch(`${relay.publicUrl}${route}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+      await recipient("Acquisition");
+      const given = ctx.db.listTokens(vault.vaultId).find((t) => t.kind === "grant")!;
+      const limited = ctx.db.createToken(vault.vaultId, "logger", scopes);
+      const requests: [string, unknown][] = [
+        ["/v1/grants", { thread: "Acquisition" }],
+        ["/v1/federation/grants", { thread: "Acquisition", audience_org: "org-partner" }],
+        [`/v1/grants/${given.id}/revoke`, {}],
+      ];
+      for (const [route, body] of requests) {
+        const refused = await post(limited, route, body);
+        expect(refused.status, route).toBe(403);
+        expect(await refused.json(), route).toEqual({ error: expect.stringContaining("full device token") });
+      }
+      expect(ctx.db.listTokens(vault.vaultId).filter((t) => t.kind === "grant").map((t) => [t.id, t.revoked_at])).toEqual([[given.id, null]]);
+      expect(ctx.db.listFederationGrants(vault.vaultId)).toEqual([]);
+      for (const [route, body] of requests) expect((await post(vault.token, route, body)).status, route).toBe(200);
+      expect(ctx.db.listTokens(vault.vaultId).find((t) => t.id === given.id)?.revoked_at).not.toBeNull();
+    }
+  );
+
+  it("only a full device token gets the wrapped keys of the vault, which a passphrase could be tried on", async () => {
+    const metaFor = async (token: string) =>
+      (await (await fetch(`${relay.publicUrl}/v1/vaults/me`, { headers: { authorization: `Bearer ${token}` } })).json()) as Record<string, unknown>;
+    const { wrapped_passphrase_b64, wrapped_recovery_b64, ...rest } = await metaFor(vault.token);
+    expect([wrapped_passphrase_b64, wrapped_recovery_b64]).toEqual([row().wrapped_passphrase_b64, row().wrapped_recovery_b64]);
+    expect(rest).toMatchObject({ vault_id: vault.vaultId, name: "scope-vault", mode: "standard" });
+    for (const scopes of [["read:tasks"], ["read:context"], ["write:sessions"]]) {
+      expect(await metaFor(ctx.db.createToken(vault.vaultId, "board", scopes))).toEqual(rest);
+    }
+  });
+
+  it("a limited token cannot join the vault as a device, and is told why", async () => {
+    const token = ctx.db.createToken(vault.vaultId, "board", ["read:context"]);
+    const configPath = path.join(dirs[1] as string, "second.json");
+    const plain = /only a token with full access can open the vault/i;
+    await expect(joinVault({ relayUrl: relay.publicUrl, token, passphrase: PASSPHRASE, configPath })).rejects.toThrow(plain);
+    expect(existsSync(configPath)).toBe(false);
+    await expect(openVaultSync({ ...vault, token }, PASSPHRASE, desk, root)).rejects.toThrow(plain);
+    await expect(recoverVault({ relayUrl: relay.publicUrl, token, recoveryCode: "x", newPassphrase: PASSPHRASE, configPath })).rejects.toThrow(plain);
   });
 
   it("a token that may only write cannot list grants or read the audit log, which name threads", async () => {

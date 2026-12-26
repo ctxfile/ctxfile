@@ -1,4 +1,4 @@
-import { createPublicKey, randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { approvalKeyId, type SyncBlobMeta, type TaskRecord } from "ctxfile";
@@ -300,6 +300,9 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     // Past the gate, only device tokens remain, so scope checks are by scope.
     const canRead = auth.scopes.includes("read:context");
     const canWrite = auth.scopes.includes("write:sessions");
+    const isFullDevice = canRead && canWrite;
+    const refuseLimited = (what: string): void =>
+      json(res, 403, { error: `${what} a full device token (read:context and write:sessions)` });
 
     if (pathname === "/v1/vaults/me" && method === "GET") {
       json(res, 200, {
@@ -308,10 +311,12 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         mode: vault.mode,
         salt_b64: vault.salt_b64,
         kdf: vault.kdf_ops !== null && vault.kdf_mem !== null ? { ops_limit: vault.kdf_ops, mem_limit: vault.kdf_mem } : undefined,
-        wrapped_passphrase_b64: vault.wrapped_passphrase_b64,
-        // The recovery wrap is served (device-only) so 'ctxfile vault recover'
-        // can reset a lost passphrase with the printed recovery code.
-        wrapped_recovery_b64: vault.wrapped_recovery_b64,
+        // The wraps are for devices only: whoever has them can try passphrases on
+        // them for as long as they like. The recovery wrap lets 'ctxfile vault
+        // recover' reset a lost passphrase with the printed recovery code.
+        ...(isFullDevice
+          ? { wrapped_passphrase_b64: vault.wrapped_passphrase_b64, wrapped_recovery_b64: vault.wrapped_recovery_b64 }
+          : {}),
       });
       return;
     }
@@ -320,10 +325,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
       // Rewrap replaces the passphrase/recovery wraps, so a caller that gets it
       // wrong (or is malicious) can lock every device out. Require a full device
       // token (read:context AND write:sessions), not a write-only ingest token.
-      if (!canRead || !canWrite) {
-        json(res, 403, { error: "rewrap requires a full device token (read:context and write:sessions)" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("rewrap requires");
       const body = (await readBody(req)) as { wrapped_passphrase_b64?: string; wrapped_recovery_b64?: string };
       if (!body.wrapped_passphrase_b64 || !body.wrapped_recovery_b64) {
         json(res, 400, { error: "rewrap requires wrapped_passphrase_b64 and wrapped_recovery_b64" });
@@ -336,10 +338,8 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/vaults/enroll-key" && method === "POST") {
-      if (grant || !canWrite) {
-        json(res, 403, { error: "key enrollment requires a device token with write:sessions" });
-        return;
-      }
+      // The relay encrypts under this key, so a wrong one would lose what is saved here.
+      if (!isFullDevice) return refuseLimited("key enrollment requires");
       if (vault.mode !== "standard") {
         json(res, 400, { error: "strict vaults never enroll a key; that is the point of strict" });
         return;
@@ -354,18 +354,27 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 400, { error: "data key must be 32 bytes" });
         return;
       }
-      // Wrapped immediately; the raw key's lifetime ends with this request.
-      db.setWrappedDataKey(vault.id, ctx.keyring.wrap(new Uint8Array(dataKey)));
-      db.audit({ vaultId: vault.id, actor: token.name, action: "vault.enroll_key", detail: { keyring: ctx.keyring.name } });
+      // As it is now: another request may have enrolled one while this body came in.
+      const enrolled = db.getVault(vault.id)?.wrapped_data_key_b64 ?? null;
+      const readable = enrolled !== null && ctx.keyring.keyIdOf(enrolled) !== null;
+      if (readable) {
+        if (!timingSafeEqual(ctx.keyring.unwrap(enrolled), dataKey)) {
+          json(res, 409, { error: "this vault already has another key on the relay; it stays as it is" });
+          return;
+        }
+      } else {
+        // Wrapped immediately; the raw key's lifetime ends with this request.
+        db.setWrappedDataKey(vault.id, ctx.keyring.wrap(new Uint8Array(dataKey)));
+        clearViewCache(vault.id);
+        const detail = { keyring: ctx.keyring.name, ...(enrolled !== null ? { replaced: "unreadable" } : {}) };
+        db.audit({ vaultId: vault.id, actor: token.name, action: "vault.enroll_key", detail });
+      }
       json(res, 200, { ok: true, keyring: ctx.keyring.name });
       return;
     }
 
     if (pathname === "/v1/vaults/me" && method === "DELETE") {
-      if (!canRead || !canWrite) {
-        json(res, 403, { error: "deleting a vault requires a full device token (read:context and write:sessions)" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("deleting a vault requires");
       // A second, explicit factor against a stray request: the caller must
       // name the vault it means to destroy.
       if (req.headers["x-ctxfile-confirm-delete"] !== vault.id) {
@@ -379,10 +388,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/vaults/approver-keys" && method === "POST") {
-      if (!canRead || !canWrite) {
-        json(res, 403, { error: "enrolling an approval key requires a full device token (read:context and write:sessions)" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("enrolling an approval key requires");
       const body = (await readBody(req)) as { key_id?: string; public_key_b64?: string };
       if (typeof body.key_id !== "string" || typeof body.public_key_b64 !== "string") {
         json(res, 400, { error: "approver key requires key_id and public_key_b64 (Ed25519 SPKI DER, base64)" });
@@ -491,10 +497,8 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/grants" && method === "POST") {
-      if (grant || !canWrite) {
-        json(res, 403, { error: "grant issuance requires a device token with write:sessions" });
-        return;
-      }
+      // A grant can read and write, so only a token that may do both can make one.
+      if (!isFullDevice) return refuseLimited("grant issuance requires");
       const issued = issueHandoffGrant(db, vault, token.name, (await readBody(req)) as GrantRequest);
       json(res, 200, {
         grant_token: issued.token,
@@ -528,10 +532,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
     const revokeMatch = pathname.match(/^\/v1\/grants\/([0-9a-f-]{36})\/revoke$/);
     if (revokeMatch && method === "POST") {
-      if (!canWrite) {
-        json(res, 403, { error: "grant revoke requires write:sessions" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("grant revoke requires");
       // Scoped to the caller's vault: a device token can only revoke its own
       // vault's grants, never another vault's by id.
       const revoked = db.revokeToken(revokeMatch[1] as string, vault.id);
@@ -541,10 +542,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/federation/grants" && method === "POST") {
-      if (grant || !canWrite) {
-        json(res, 403, { error: "federation grants require a device token with write:sessions" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("federation grants require");
       const body = (await readBody(req)) as GrantRequest & { audience_org?: unknown };
       const issued = issueFederationGrant(ctx, vault, token.name, { ...body, audienceOrg: body.audience_org, issuerUrl: ctx.publicUrl });
       json(res, 200, { grant_b64: issued.grantB64 });
@@ -552,10 +550,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/push/targets" && method === "POST") {
-      if (!canRead || !canWrite) {
-        json(res, 403, { error: "push targets need a full device token (read:context and write:sessions)" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("push targets need");
       const body = (await readBody(req)) as Partial<AddTargetInput>;
       const result = ctx.push.addTarget(
         vault,
@@ -607,10 +602,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
     const targetMatch = pathname.match(/^\/v1\/push\/targets\/([0-9a-f-]{36})(\/test)?$/);
     if (targetMatch) {
-      if (!canRead || !canWrite) {
-        json(res, 403, { error: "push targets need a full device token (read:context and write:sessions)" });
-        return;
-      }
+      if (!isFullDevice) return refuseLimited("push targets need");
       const targetId = targetMatch[1] as string;
       if (method === "DELETE" && !targetMatch[2]) {
         json(res, 200, { removed: ctx.push.removeTarget(vault.id, targetId, token.name) });
