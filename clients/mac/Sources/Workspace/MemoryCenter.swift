@@ -26,8 +26,9 @@ struct SyncSetup: View {
             )
             .font(.callout).foregroundStyle(.secondary)
             HStack {
-                Button(model.automatic ? "Cancel" : model.saving ? "Keep local history only" : "Use session only") {
-                    if model.automatic { model.showingSetup = false } else { model.setAutomatic(false) }
+                if model.automatic || model.paused { Button("Cancel") { model.showingSetup = false } }
+                if !model.automatic {
+                    Button(model.saving ? "Keep local history only" : "Use session only") { model.stopSharing() }
                 }
                 Spacer()
                 Button("Enable automatic memory") {

@@ -193,7 +193,8 @@ struct Connection: Codable {
             restoreVault()
             let preference = preferences.string(forKey: "syncPreference")
             automatic = saving && preference == "automatic"
-            paused = preference == "paused"
+            // Without saved threads there is nothing a pause could keep waiting.
+            paused = saving && preference == "paused"
             if automatic, !recent.isEmpty { active = recent.removeFirst() }
             registrations = preferences.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
             showingSetup = preference == nil || (!saving && preference == "automatic")
@@ -265,9 +266,9 @@ struct Connection: Codable {
     func eraseHistory() {
         do {
             try history.erase()
-            setAutomatic(false)
-            disconnectVault()
             saving = false
+            stopSharing()
+            disconnectVault()
             recent = []
             left = [:]
             active = Conversation(temporary: draft.isEmpty ? nil : active.temporary)

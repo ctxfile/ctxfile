@@ -127,3 +127,58 @@ private func texts(_ threads: [Conversation]) -> [String] { threads.flatMap(\.me
     model.eraseHistory()
     #expect(model.threads.isEmpty && !model.saving && model.draft == "Not sent yet")
 }
+
+@Test @MainActor func erasingAutomaticHistoryEndsSharingInsteadOfPausingIt() throws {
+    let desk = Desk()
+    let model = desk.model()
+    model.active = thread("Plan")
+    model.setAutomatic(true)
+    #expect(model.automatic && desk.preferences.string(forKey: "syncPreference") == "automatic")
+    model.eraseHistory()
+    // Paused, linked desktop chats would stay off for good.
+    #expect(!model.automatic && !model.paused)
+    #expect(desk.preferences.string(forKey: "syncPreference") == "off")
+    let again = desk.model()
+    again.load()
+    #expect(!again.paused && !again.showingSetup)
+}
+
+@Test @MainActor func aPauseLeftBehindByAnErasedHistoryIsOver() {
+    let desk = Desk()
+    desk.preferences.set("paused", forKey: "syncPreference")
+    let model = desk.model()
+    model.load()
+    #expect(!model.paused && !model.automatic)
+}
+
+@Test @MainActor func aPauseKeepsWhatWaitsAndSurvivesARestart() throws {
+    let desk = Desk()
+    var model: WorkspaceModel? = desk.model()
+    model?.setAutomatic(true)
+    model?.active.messages = [try #require(model?.capture(Message(author: nil, text: "Plan")))]
+    model?.setAutomatic(false)
+    model?.persist()
+    #expect(model?.paused == true)
+    model = nil
+    let again = desk.model()
+    again.load()
+    #expect(again.paused && !again.automatic && again.recent.first?.pending.map(\.text) == ["Plan"])
+}
+
+@Test @MainActor func keepingHistoryLocalForgetsWhatWaitedToBeShared() throws {
+    let desk = Desk()
+    let model = desk.model()
+    model.setAutomatic(true)
+    model.active.messages = [model.capture(Message(author: nil, text: "Plan"))]
+    model.open()
+    model.active.messages = [model.capture(Message(author: nil, text: "Next"))]
+    model.setAutomatic(false)
+    model.stopSharing()
+    #expect(!model.paused && !model.automatic && model.saving)
+    #expect(desk.preferences.string(forKey: "syncPreference") == "off")
+    // Turning sharing on again shares new turns only, as the setup promises.
+    model.setAutomatic(true)
+    #expect(model.threads.count == 2 && model.threads.allSatisfy(\.pending.isEmpty))
+    let saved = try History.decode(Data(contentsOf: desk.file), key: #require(desk.stored["threads"]))
+    #expect(saved.count == 2 && saved.allSatisfy(\.pending.isEmpty))
+}

@@ -91,8 +91,22 @@ extension WorkspaceModel {
                 return
             }
         }
+        share(value, pausing: !value && (paused || automatic))
+    }
+
+    /// Ends sharing for good. Unlike after a pause nothing waits any more, and linked desktop chats go on.
+    func stopSharing() {
+        for index in active.messages.indices { active.messages[index].queued = nil }
+        for thread in recent.indices {
+            for index in recent[thread].messages.indices { recent[thread].messages[index].queued = nil }
+        }
+        share(false, pausing: false)
+        persist()
+    }
+
+    private func share(_ value: Bool, pausing: Bool) {
         shareReplies = false
-        paused = !value && (paused || automatic)
+        paused = pausing
         automatic = value
         preferences.set(value ? "automatic" : paused ? "paused" : "off", forKey: "syncPreference")
         showingSetup = false
