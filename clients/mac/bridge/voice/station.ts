@@ -15,7 +15,7 @@ import {
 } from "../../shared/voice.js";
 import { visible, type Place } from "../harness/context.js";
 import { describe, partnerOf, statusOf, stepOf } from "../harness/discussion.js";
-import type { Harness, HarnessEvents } from "../harness/harness.js";
+import { sameFolder, type Harness, type HarnessEvents } from "../harness/harness.js";
 import { outcome, type Job } from "../harness/jobs.js";
 import { ToolProblem, tools } from "../harness/tools.js";
 import { restCommand } from "./commands.js";
@@ -33,6 +33,14 @@ export interface VoiceSettings {
   model?: string;
   voice?: string;
   endpoint?: string;
+}
+
+/** The chat that is open in the app. */
+export interface OpenChat {
+  root?: string;
+  /** What was said there. */
+  reference: string;
+  place: Place;
 }
 
 type Command = Exclude<ScreenFrame, { type: "hello" }>;
@@ -72,6 +80,11 @@ export class Station {
   private setup?: Setup;
   private cues: Cue[] = [];
   private early: Buffer[] = [];
+  private chat?: OpenChat;
+  /** The project that chat was last compared with. */
+  private aligned?: { root?: string };
+  /** Which settings from the app can't be used. It stands for as long as that is so. */
+  refused?: string;
   /** What was typed before the service was ready. */
   private drafts: string[] = [];
   /** The instructions the running conversation has. */
@@ -153,6 +166,26 @@ export class Station {
     // The app sends the project and what agents may do along with this.
     this.brief();
     this.changed();
+  }
+
+  /** Follows the person to the chat they opened in the app. */
+  open(chat: OpenChat) {
+    this.chat = chat;
+    this.aligned = undefined;
+    this.align();
+  }
+  /**
+   * Work in a project that was chosen by voice doesn't belong to the open chat about another one: agents get nothing
+   * from there, and what they answer isn't written, or shared, there. A private chat is never left like this.
+   */
+  private align() {
+    const { chat, harness } = this;
+    const { root } = harness.settings;
+    if (!chat || (this.aligned && this.aligned.root === root)) return;
+    this.aligned = { root };
+    const away = !chat.place.private && !!chat.root && chat.root !== root && !sameFolder(chat.root, root);
+    harness.context.reference = away ? "" : chat.reference;
+    this.enter(away ? { private: false } : chat.place);
   }
 
   /** Follows the person to another thread. The voice forgets the conversation when that crosses into or out of a private chat. */
@@ -762,6 +795,7 @@ export class Station {
 
   /** Transcripts arrive many times a second, so screens get at most about 16 updates in that time. */
   changed() {
+    this.align();
     this.timers.broadcast ??= setTimeout(() => {
       this.timers.broadcast = undefined;
       const state = this.view();
@@ -811,7 +845,7 @@ export class Station {
       floor: this.floor,
       screens: [...this.screens.values()].map(({ id, kind, name }) => ({ id, kind, name })),
       preferences: harness.preferences,
-      notice: this.notice,
+      notice: this.notice ?? this.refused,
     };
   }
 }

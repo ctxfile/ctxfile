@@ -11,6 +11,7 @@ import { channelKey, openChannel, type Channel } from "./channel.js";
 import { finishedJob, serveLocal, type LocalFrame } from "./local.js";
 import { voiceProviders } from "./provider.js";
 import { Station, type VoiceSettings } from "./station.js";
+import { follow } from "./workspace.js";
 
 const folder = join(homedir(), ".ctxfile");
 const keyFile = join(folder, "voice-channel.key");
@@ -61,10 +62,7 @@ async function local() {
   let channel: Channel | undefined;
   let wanted = false;
   let port = DEFAULT_PORT;
-  let root: string | undefined;
-  let models: string | undefined;
   let work = Promise.resolve();
-  let recovered = false;
   const station = build((frame) => app.send(frame));
 
   // Opening and closing are queued so a quick off and on cannot leave two servers behind.
@@ -90,36 +88,12 @@ async function local() {
     input: process.stdin,
     output: process.stdout,
     renew: () => phones(true),
-    configure(value) {
-      const { harness } = station;
-      harness.context.reference = value.reference;
-      station.enter({ thread: value.thread, private: value.private });
-      // A project chosen by voice stays until the person picks a different one in the app.
-      const moved = value.root !== root;
-      root = value.root;
-      harness.settings = {
-        edits: value.edits,
-        control: value.control,
-        memory: value.memory,
-        models: value.models,
-        folders: value.folders,
-        discover: true,
-        root: moved ? value.root : harness.settings.root,
-      };
-      const picked = JSON.stringify(value.models);
-      if (picked !== models) harness.recheck();
-      models = picked;
-      const { provider, key, model, voice, endpoint } = value;
-      station.configure({ provider, key, model, voice, endpoint });
-      station.attend(value.attentive, value.hears);
-      if (!recovered) harness.recover();
-      recovered = true;
-      port = value.port ?? DEFAULT_PORT;
-      if (value.phone !== wanted) {
-        wanted = value.phone;
-        phones();
-      }
-    },
+    configure: follow(station, (on, at = DEFAULT_PORT) => {
+      port = at;
+      if (on === wanted) return;
+      wanted = on;
+      phones();
+    }),
   });
   process.on("SIGTERM", () => void leave(station, channel));
   await app.ended;

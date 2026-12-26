@@ -67,7 +67,7 @@ export interface HarnessEvents {
 }
 
 const simple = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-function sameFolder(folder: string, root: string | undefined): boolean {
+export function sameFolder(folder: string, root: string | undefined): boolean {
   try {
     return projectRoot(folder) === root;
   } catch {
