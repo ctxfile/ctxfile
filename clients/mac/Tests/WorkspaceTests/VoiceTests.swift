@@ -881,7 +881,6 @@ func theSoundHardwareAcceptsOurSetup(listening: Bool) throws {
     await kit.model.attend(true)
     #expect(kit.model.waiting && kit.sound.events == [.start(.waiting)])
     #expect(kit.names.matcher == NameMatcher(name: "Jarvis"))
-    #expect(kit.connection.configurations.last?.contains(#""attentive":true"#) == true)
     // Everything stays on this Mac until the name is called.
     kit.sound.hear(Data([1, 2]))
     #expect(!kit.connection.sent.contains { $0.contains("audio") })
@@ -903,6 +902,27 @@ func theSoundHardwareAcceptsOurSetup(listening: Bool) throws {
     try keyless.open()
     await keyless.model.attend(true)
     #expect(!keyless.model.attentive)
+}
+
+/// The app promises that nothing is sent or billed until it hears the name. Finished work counts too: a station that
+/// may speak up by itself opens a paid conversation for it.
+@Test @MainActor func theStationMaySpeakUpOnlyInAConversation() async throws {
+    let kit = try Kit(keys: ["grok": "k"])
+    try kit.open()
+    await kit.model.attend(true)
+    kit.model.receive(try state(jobs: [job("1", "working")]))
+    kit.model.receive(try state(jobs: [job("1", "done")]))
+    #expect(kit.model.waiting && kit.connection.configurations.allSatisfy { $0.contains(#""attentive":false"#) })
+    kit.names.say(.called(at: 0))
+    await settle()
+    for phase in ["connecting", "listening"] { kit.model.receive(try state(phase, floor: "mac")) }
+    // Now it is told, and pauses soon when nobody talks, because the name brings the conversation back.
+    #expect(kit.connection.configurations.last?.contains(#""attentive":true"#) == true)
+    let sent = kit.connection.configurations.count
+    kit.model.receive(try state("speaking", floor: "mac"))
+    #expect(kit.connection.configurations.count == sent)
+    kit.model.receive(try state())
+    #expect(kit.model.waiting && kit.connection.configurations.last?.contains(#""attentive":false"#) == true)
 }
 
 @Test @MainActor func callingTheNameLosesNothingSaidInTheSameBreath() async throws {
