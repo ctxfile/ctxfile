@@ -35,12 +35,12 @@ describe("the dashboard's local features", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function start(settings: object = {}, providers?: Provider[]): Promise<void> {
+  async function start(settings: object = {}, providers?: Provider[], env: NodeJS.ProcessEnv = {}): Promise<void> {
     writeFileSync(path.join(root, ".ctxfile.json"), JSON.stringify(settings));
-    config = loadConfig({ root, env: {}, homedir: home });
+    config = loadConfig({ root, env, homedir: home });
     stores = openEncryptedStores(config.cacheDir, getKey);
     const service = createSnapshotService(config, { cache: null, connectors: [], summarizer: null });
-    server = createUiServer({ config, service, token, homedir: home, stores, env: {}, ...(providers ? { providers: () => providers } : {}) });
+    server = createUiServer({ config, service, token, homedir: home, stores, env, ...(providers ? { providers: () => providers } : {}) });
     port = await listenOnAvailablePort(server, 0);
   }
   const api = (route: string, init: RequestInit = {}) =>
@@ -112,6 +112,40 @@ describe("the dashboard's local features", () => {
     const { config: shown } = (await json(await api("state"))) as { config: { ollama: { remote: boolean }; consult: { providers: { remote: boolean }[] } } };
     expect(shown.ollama.remote).toBe(false);
     expect(shown.consult.providers.map(({ remote }) => remote)).toEqual([false, true, true]);
+  });
+
+  /** How everything that can call out stands: Notion, the summary, each model, the ping. */
+  const standing = async () => {
+    const { config: shown } = (await json(await api("state"))) as {
+      config: { notion: { status: string }; ollama: { status: string }; consult: { providers: { status: string }[] }; telemetry: { status: string } };
+    };
+    return [shown.notion.status, shown.ollama.status, shown.consult.providers.map(({ status }) => status), shown.telemetry.status];
+  };
+
+  it("tells what is really used apart from what is only set, or waits for the user's OK", async () => {
+    const settings = {
+      notion: { pageIds: ["page-1"] },
+      ollama: { summarize: true, baseUrl: "http://models.example" },
+      consult: { providers: [{ type: "anthropic" }, { type: "openrouter", model: "x" }, { type: "ollama", model: "m", baseUrl: "http://localhost:11434" }] },
+      telemetry: { enabled: true },
+    };
+    await start(settings, undefined, { NOTION_TOKEN: "ntn_test", ANTHROPIC_API_KEY: "sk-test" });
+    expect(await standing()).toEqual(["needs_ok", "needs_ok", ["needs_ok", "missing", "needs_ok"], "needs_ok"]);
+    await post("permissions/settings", { hash: settingsRequest(config)!.hash });
+    expect(await standing()).toEqual(["ready", "ready", ["ready", "missing", "ready"], "ready"]);
+  });
+
+  it("doesn't call Notion on while the token or the pages are missing", async () => {
+    await start({}, undefined, { NOTION_TOKEN: "ntn_test" });
+    expect(await standing()).toEqual(["missing", "off", [], "off"]);
+    await new Promise((resolve) => server?.close(resolve));
+    stores.close();
+    await start({ notion: { pageIds: ["page-1"] }, ollama: { summarize: true } });
+    expect(await standing()).toEqual(["missing", "ready", [], "off"]);
+    await new Promise((resolve) => server?.close(resolve));
+    stores.close();
+    await start();
+    expect(await standing()).toEqual(["off", "off", [], "off"]);
   });
 
   it("lists and forgets encrypted memories, and reads no key while there are none", async () => {

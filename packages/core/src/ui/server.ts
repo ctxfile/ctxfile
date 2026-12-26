@@ -10,7 +10,6 @@ import type { SnapshotService } from "../engine/service.js";
 import { extractJsonPayload, memoryImportPrompt, memoryInputSchema, withMemoryDefaults } from "../memory.js";
 import type { IngestStore } from "../storage/ingest-store.js";
 import type { MemoryListScope, MemoryListStatus, MemoryStore } from "../storage/memory-store.js";
-import { isThisComputer, providerTarget } from "../permissions.js";
 import { remainingTasksStop, switchTasks, tasksOff } from "../switches.js";
 import {
   isOpenState,
@@ -24,6 +23,7 @@ import {
 } from "../tasks.js";
 import { UserError } from "../user-error.js";
 import { VERSION } from "../version.js";
+import { configView } from "./config-view.js";
 import { openEventStream, readJsonBody, sendJson } from "./http.js";
 import { handleLocalApi, localState, type LocalApiDeps } from "./local-api.js";
 import { memoryMap } from "./memory-map.js";
@@ -133,18 +133,7 @@ function buildState(deps: UiServerDeps): unknown {
     version: VERSION,
     root: config.root,
     ...localState(deps),
-    config: {
-      tokenBudget: config.tokenBudget,
-      maxFileTokens: config.maxFileTokens,
-      cacheMaxAgeMs: config.cacheMaxAgeMs,
-      include: config.include,
-      exclude: config.exclude,
-      notion: { configured: config.notion.token !== null, pageCount: config.notion.pageIds.length },
-      ollama: { summarize: config.ollama.summarize, model: config.ollama.model, baseUrl: config.ollama.baseUrl, remote: !isThisComputer(config.ollama.baseUrl) },
-      consult: { providers: config.consult.providers.map((p) => ({ type: p.type, model: p.model ?? null, remote: !isThisComputer(providerTarget(p, config).url) })) },
-      voice: { configured: config.voice.whisperPath !== null && config.voice.modelPath !== null },
-      telemetry: { enabled: config.telemetry.enabled },
-    },
+    config: configView(config, deps),
     latest: latest
       ? {
           generatedAt: latest.meta.generatedAt,

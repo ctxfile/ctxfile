@@ -3938,9 +3938,7 @@ mark {
 .setting-detail {
   font-size: var(--fs-xs);
   color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .feature-grid {

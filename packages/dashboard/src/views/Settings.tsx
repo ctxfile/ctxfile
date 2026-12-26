@@ -30,18 +30,17 @@ const STATUS: Record<CapabilityStatus, { pill: PillStatus; label: string }> = {
 export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }: SettingsProps) {
   const { config, capabilities, permissions } = state;
   const { notion, ollama, consult, telemetry } = config;
-  const models = consult.providers.filter(({ remote }) => remote);
-  /** What the project's settings name is used only once the user said yes. */
-  const allowed = permissions.settings?.allowed ?? true;
+  const models = consult.providers.filter(({ remote, status }) => remote && status === "ready");
+  const pages = `${notion.pageCount} page${notion.pageCount === 1 ? "" : "s"}`;
+  const summarizer = `${ollama.model ?? "default model"} @ ${ollama.baseUrl}`;
 
-  const remoteOptIns: { label: string; detail: string; icon: IconName }[] = !allowed
-    ? []
-    : [
-        ...(notion.configured ? [{ label: "Notion", detail: `${notion.pageCount} page${notion.pageCount === 1 ? "" : "s"}`, icon: "notion" as const }] : []),
-        ...(ollama.summarize && ollama.remote ? [{ label: "Ollama summarize", detail: `${ollama.model ?? "default model"} @ ${ollama.baseUrl}`, icon: "cpu" as const }] : []),
-        ...(models.length > 0 ? [{ label: "Consult providers", detail: models.map(({ type }) => type).join(", "), icon: "consult" as const }] : []),
-        ...(telemetry.enabled ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as const }] : []),
-      ];
+  /** What really calls out as things stand, not what is only set. */
+  const remoteOptIns: { label: string; detail: string; icon: IconName }[] = [
+    ...(notion.status === "ready" ? [{ label: "Notion", detail: pages, icon: "notion" as const }] : []),
+    ...(ollama.status === "ready" && ollama.remote ? [{ label: "Ollama summarize", detail: summarizer, icon: "cpu" as const }] : []),
+    ...(models.length > 0 ? [{ label: "Consult providers", detail: models.map(({ type }) => type).join(", "), icon: "consult" as const }] : []),
+    ...(telemetry.status === "ready" ? [{ label: "Telemetry", detail: "anonymous, opt-in", icon: "globe" as const }] : []),
+  ];
 
   return (
     <div className="view">
@@ -122,15 +121,18 @@ export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }:
             <SettingRow
               icon="notion"
               name="Notion"
-              on={config.notion.configured}
-              detail={config.notion.configured ? `${config.notion.pageCount} pages` : "not configured"}
+              status={notion.status}
+              detail={
+                notion.status === "off"
+                  ? "not configured"
+                  : notion.status !== "missing"
+                    ? pages
+                    : notion.configured
+                      ? "Name the pages to read under notion.pageIds in .ctxfile.json."
+                      : "Set NOTION_TOKEN in the environment ctxfile starts in."
+              }
             />
-            <SettingRow
-              icon="cpu"
-              name="Ollama summarize"
-              on={config.ollama.summarize}
-              detail={config.ollama.summarize ? `${config.ollama.model ?? "default model"} @ ${config.ollama.baseUrl}` : "off"}
-            />
+            <SettingRow icon="cpu" name="Ollama summarize" status={ollama.status} detail={ollama.status === "off" ? "off" : summarizer} />
           </div>
         </section>
 
@@ -181,11 +183,11 @@ export function Settings({ state, onNavigate, onSettingsAllowed, onServerGone }:
             <SettingRow
               icon="globe"
               name="Telemetry"
-              on={config.telemetry.enabled}
-              detail={config.telemetry.enabled ? "enabled (opt-in)" : "off (default)"}
+              status={telemetry.status}
+              detail={telemetry.status === "off" ? "off (default)" : "a weekly usage ping, without any content (opt-in)"}
             />
-            <SettingRow icon="shield" name="Redaction" on detail="everything ingested passes redactContent()" />
-            <SettingRow icon="eye-off" name="Denied paths" on detail=".env*, keys, credentials (never read)" />
+            <SettingRow icon="shield" name="Redaction" status="ready" detail="everything ingested passes redactContent()" />
+            <SettingRow icon="eye-off" name="Denied paths" status="ready" detail=".env*, keys, credentials (never read)" />
           </div>
         </section>
       </div>
@@ -214,9 +216,10 @@ function KV({ k, v, mono = false }: { k: string; v: string | string[]; mono?: bo
   );
 }
 
-function SettingRow({ icon, name, on, detail }: { icon: IconName; name: string; on: boolean; detail: string }) {
+function SettingRow({ icon, name, status, detail }: { icon: IconName; name: string; status: CapabilityStatus; detail: string }) {
+  const { pill, label } = STATUS[status];
   return (
-    <div className="setting-row" data-status={on ? "ok" : "pending"}>
+    <div className="setting-row" data-status={pill}>
       <span className="setting-icon" aria-hidden="true">
         <Icon name={icon} size={14} />
       </span>
@@ -224,7 +227,7 @@ function SettingRow({ icon, name, on, detail }: { icon: IconName; name: string; 
         <span className="setting-name">{name}</span>
         <span className="setting-detail">{detail}</span>
       </span>
-      <StatusPill status={on ? "ok" : "pending"} label={on ? "on" : "off"} />
+      <StatusPill status={pill} label={status === "ready" ? "on" : label} />
     </div>
   );
 }
