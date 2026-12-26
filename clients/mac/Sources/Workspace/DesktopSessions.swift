@@ -25,7 +25,7 @@ extension WorkspaceModel {
     guard accounts[agent] == .ready else { throw WorkspaceFailure.signIn }
     busy = true
     defer { busy = false }
-    desktopDraft = draft
+    reviewedDraft = draft
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     let reference = try await prepareReview(using: run)
     let value = [reference, question.isEmpty ? "" : "Next request:\n" + question]
@@ -63,9 +63,8 @@ extension WorkspaceModel {
       }
       active.messages.append(
         capture(Message(author: agent, text: text, source: agent.clientName, desktopID: id)))
-      if draft == desktopDraft { draft = "" }
+      clearDraft(handoffQuestion)
       handoffQuestion = ""
-      desktopDraft = ""
       preview = ""
       panel = nil
       screen = .workspace

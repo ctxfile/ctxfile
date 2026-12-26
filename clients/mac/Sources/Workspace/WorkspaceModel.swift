@@ -73,7 +73,8 @@ struct Connection: Codable {
     }
     var syncingDesktop = false
     var syncIssues: Set<UUID> = []
-    var desktopDraft = ""
+    /// The draft as it was when its review began. What gets sent is trimmed and redacted.
+    var reviewedDraft = ""
     var handoffQuestion = ""
     var customEndpoint: String?
     var screen: Screen = .workspace
@@ -92,6 +93,8 @@ struct Connection: Codable {
     }
     var recent: [Conversation] = []
     var draft = ""
+    /// The thread that opens once the person agrees to discard the draft.
+    var next: Conversation?
     var defaultLead: Agent?
     var mode: ChatMode {
         get { active.chatMode ?? (active.team?.isEmpty == false ? .lead : .direct) }
@@ -260,19 +263,40 @@ struct Connection: Codable {
         screen = .workspace
     }
 
+    /// Goes to a thread, but asks first when that would cost the person an unsent draft.
+    func visit(_ thread: Conversation) {
+        if thread.id == active.id {
+            screen = .workspace
+        } else if !locked {
+            if draft.isEmpty { open(thread) } else { next = thread }
+        }
+    }
+
+    /// Opens the thread as it is now: an agent may have answered in it while the question was on screen.
+    func discardDraft(for thread: Conversation) {
+        next = nil
+        open(conversation(thread.id) ?? thread)
+    }
+
+    /// Clears what has just been sent or saved, unless the person typed on in the meantime.
+    func clearDraft(_ sent: String) {
+        if [sent, reviewedDraft].contains(draft) { draft = "" }
+        reviewedDraft = ""
+    }
+
     func remove(_ id: UUID) {
         guard !locked else { return }
         recent = recent.filter { $0.id != id }
         if id == active.id {
-            active = Conversation()
-            draft = ""
+            // What isn't sent yet stays, and stays private if it was written for a private chat.
+            active = Conversation(temporary: draft.isEmpty ? nil : active.temporary)
             failures = [:]
         }
         persist()
     }
 
-    func sanitize(_ text: String) async throws -> String {
-        guard let result = try await Bridge.run(Request(action: "sanitize", text: text)).text else {
+    func sanitize(_ text: String, using run: ClientRun = Bridge.run) async throws -> String {
+        guard let result = try await run(Request(action: "sanitize", text: text)).text else {
             throw WorkspaceFailure.invalid
         }
         return result
@@ -330,11 +354,11 @@ struct Connection: Codable {
         screen = .workspace
     }
 
-    func finishHandoff(_ agent: Agent) {
-        copy(preview)
+    func finishHandoff(_ agent: Agent, to pasteboard: NSPasteboard = .general) {
+        copy(preview, to: pasteboard)
         if !handoffQuestion.isEmpty {
             active.messages.append(capture(Message(author: nil, text: handoffQuestion)))
-            draft = ""
+            clearDraft(handoffQuestion)
             persist()
         }
         handoffQuestion = ""
@@ -342,32 +366,34 @@ struct Connection: Codable {
         screen = .web(agent)
     }
 
-    func prepare(_ agent: Agent? = nil) {
-        guard !locked else { return }
+    @discardableResult
+    func prepare(_ agent: Agent? = nil, using run: @escaping ClientRun = Bridge.run) -> Task<Void, Never>? {
+        guard !locked else { return nil }
         busy = true
-        Task {
+        reviewedDraft = draft
+        return Task {
             defer { busy = false }
             do {
-                let prompt = try await sanitize(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                let prompt = try await sanitize(draft.trimmingCharacters(in: .whitespacesAndNewlines), using: run)
                 if let agent {
                     handoffQuestion = prompt
-                    let reference = try await prepareReview()
+                    let reference = try await prepareReview(using: run)
                     preview = active.handoff(prompt: prompt, reference: reference)
                     panel = .handoff(agent)
                 } else {
                     preview = prompt
-                    reviewedContext = try await prepareReview()
+                    reviewedContext = try await prepareReview(using: run)
                     panel = mode == .api ? .review : .turn
                 }
             } catch { report(error) }
         }
     }
 
-    func acceptText(_ text: String, agent: Agent? = nil, project: Bool = false) async {
+    func acceptText(_ text: String, agent: Agent? = nil, project: Bool = false, using run: ClientRun = Bridge.run) async {
         busy = true
         defer { busy = false }
         do {
-            let value = try await sanitize(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let value = try await sanitize(text.trimmingCharacters(in: .whitespacesAndNewlines), using: run)
             if project {
                 guard value.utf8.count <= 20000 else { throw WorkspaceFailure.invalid }
                 active.project = value
@@ -377,7 +403,7 @@ struct Connection: Codable {
                 screen = .workspace
             } else {
                 active.messages.append(capture(Message(author: nil, text: value)))
-                draft = ""
+                clearDraft(text)
             }
             panel = nil
             persist()
@@ -395,7 +421,7 @@ struct Connection: Codable {
         let context = panel?.id == Panel.review.id ? reviewedContext : active.context
         guard !locked, !recipients.isEmpty, !question.isEmpty else { return [] }
         panel = nil
-        draft = ""
+        clearDraft(question)
         failures = [:]
         let questionMessage = Message(author: nil, text: question)
         active.messages.append(capture(questionMessage))
@@ -473,7 +499,7 @@ struct Connection: Codable {
                     mode: mode, sources: active.links, assistants: answer.contributions?.map(\.agent) ?? [],
                     apiAgents: Agent.web.filter { turn.api[$0] != nil })
                 active.messages.append(contentsOf: [capture(prompt), capture(answer)])
-                draft = ""
+                clearDraft(question)
                 persist()
                 await saveTurn(question: question, answer: answer, using: client)
             } catch {
@@ -487,8 +513,8 @@ struct Connection: Codable {
     }
 
     func stop() { for task in tasks.values { task.cancel() } }
-    func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    func copy(_ text: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 }

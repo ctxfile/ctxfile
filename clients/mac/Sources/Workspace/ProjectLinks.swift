@@ -55,16 +55,14 @@ extension WorkspaceModel {
     func follow(_ updated: ProjectLinks) {
         guard root != nil, !locked else { return }
         if isAutomatic, updated.thread != active.links?.thread {
+            let pending = draft
             if let target = updated.thread, target != active.mirror {
-                guard let root else { return }
-                let pending = draft
                 open(recent.first(where: { $0.root == root && $0.mirror == target && $0.temporary != true })
                     ?? Conversation(root: root, lead: lead, chatMode: mode, mirror: target))
-                draft = pending
             } else if updated.thread == nil {
-                guard let root else { return }
                 open(Conversation(root: root, lead: lead, chatMode: mode, separate: true))
             }
+            draft = pending
         }
         active.links = updated.enabled ? updated : nil
         persist()

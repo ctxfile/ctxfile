@@ -206,7 +206,7 @@ struct VoiceView: View {
             ForEach(voice.cards) { job in
                 let thread = job.thread.flatMap(model.conversation)
                 JobCard(job: job, steps: voice.state?.agents.filter { $0.job == job.id } ?? [],
-                        open: thread.map { thread in { model.open(thread) } }) {
+                        open: thread.map { thread in { model.visit(thread) } }) {
                     voice.cancel(job.id)
                 } finish: {
                     voice.finish(job.id)
