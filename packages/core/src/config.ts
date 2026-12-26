@@ -291,14 +291,21 @@ function unusable({ issues }: z.ZodError): string {
   return [...named.map((text) => singleLine(text).slice(0, 200)), ...(issues.length > 5 ? [`${issues.length - 5} more`] : [])].join("; ");
 }
 
+/** Where the parser stopped. Node names the line only since version 22, and not for every mistake. */
+function placeOf(error: unknown, text: string): string {
+  const position = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(error instanceof Error ? error.message : "")?.[1];
+  if (position === undefined) return "";
+  const before = text.slice(0, Number(position)).split("\n");
+  return ` (line ${before.length} column ${(before.at(-1) ?? "").length + 1})`;
+}
+
 function readSettings(file: string): unknown {
   const text = readFileSync(file, "utf8");
   try {
     return JSON.parse(text);
   } catch (error) {
     // The message of the parser quotes the file, and this can end up in the log of another program.
-    const place = /\(line \d+ column \d+\)$/.exec(error instanceof Error ? error.message : "")?.[0];
-    throw new UserError(`The settings in ${nameOf(file)} are not valid JSON${place === undefined ? "" : ` ${place}`}. Correct the file and try again.`);
+    throw new UserError(`The settings in ${nameOf(file)} are not valid JSON${placeOf(error, text)}. Correct the file and try again.`);
   }
 }
 

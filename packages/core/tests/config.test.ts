@@ -112,7 +112,7 @@ describe("loadConfig", () => {
       expect((refused as Error).message).not.toMatch(/velvet|secret|Unexpected/);
     }
     writeFileSync(path.join(dir, ".ctxfile.json"), '{\n  "a": 1,\n}');
-    expect((tryLoad() as Error).message).toContain("line 3");
+    expect((tryLoad() as Error).message).toContain("(line 3 column 1)");
   });
 
   it("names the settings it can't use, but not what is in them", () => {
