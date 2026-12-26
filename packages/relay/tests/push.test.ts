@@ -11,6 +11,8 @@ import {
   applyHumanAction,
   createTaskRecord,
   createVault,
+  deriveBlobId,
+  encryptBlob,
   enrollApprovalKey,
   IngestStore,
   listPushTargets,
@@ -28,7 +30,7 @@ import { createRelayContext, startRelay, type RelayContext, type RunningRelay } 
 import { LocalKeyProvider } from "../src/keyring.js";
 import { guardedPost, isPrivateAddress, PushService, signWebhook, validateTargetUrl } from "../src/push.js";
 import { RelayDb } from "../src/store.js";
-import { writeTask } from "../src/vault-view.js";
+import { taskBlobId, unwrapDataKey, writeTask } from "../src/vault-view.js";
 
 const TEST_KDF = { opsLimit: 1, memLimit: 8192 };
 const PASSPHRASE = "a-long-test-passphrase";
@@ -327,7 +329,7 @@ describe("push retries, forged approvals, and stale events", () => {
     if (!target.ok) throw new Error(target.error);
     const task = approvedTask(key);
     await writeTask(db, keyring, vault, task, null);
-    push.onTask(vault, task);
+    await push.onTask(vault, task);
     hook.status.push(500);
     expect(await push.tick()).toBe(0);
     const [row] = push.outbox(vault.id);
@@ -346,7 +348,7 @@ describe("push retries, forged approvals, and stale events", () => {
     push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
     const task = approvedTask(rogue);
     await writeTask(db, keyring, vault, task, null);
-    push.onTask(vault, task);
+    await push.onTask(vault, task);
     expect(push.outbox(vault.id)).toHaveLength(0);
   });
 
@@ -358,13 +360,58 @@ describe("push retries, forged approvals, and stale events", () => {
     push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
     const task = approvedTask(key);
     await writeTask(db, keyring, vault, task, null);
-    push.onTask(vault, task);
+    await push.onTask(vault, task);
     const claimed: TaskRecord = { ...task, state: "claimed", updated_at: task.updated_at + 5, lease: { harness: "cursor", session_id: null, claimed_at: clock, expires_at: clock + 1_800_000 } };
     await writeTask(db, keyring, vault, claimed, task.updated_at);
     const before = hook.got.length;
     expect(await push.tick()).toBe(0);
     expect(hook.got.length).toBe(before);
     expect(push.outbox(vault.id)[0]?.status).toBe("skipped");
+  });
+
+  /** What a device stores when its user makes thread "T" private, or open again. */
+  async function marksThread(vault: ReturnType<typeof freshVault>, isPrivate: boolean): Promise<void> {
+    clock += 1;
+    const dataKey = unwrapDataKey(keyring, vault);
+    const id = await deriveBlobId(dataKey, "thread:t");
+    const record = { kind: "thread", title: "t", status: "active", tags: [], created_at: clock, last_active: clock, deleted: false, private: isPrivate, private_at: clock };
+    db.putBlob(vault.id, id, { id, version: clock, deleted: false }, await encryptBlob(dataKey, new TextEncoder().encode(JSON.stringify(record)), id));
+  }
+
+  it("queues nothing for a task in a private thread, and does again once the thread is open", async () => {
+    const push = new PushService(db, keyring, { allowHttp: true, allowPrivate: true, now: () => clock });
+    const vault = freshVault();
+    const key = loadOrCreateApprovalKey(path.join(dir, "k5"));
+    db.addApproverKey(vault.id, key.keyId, key.publicKey, "device-1");
+    push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
+    const task = approvedTask(key);
+    await writeTask(db, keyring, vault, task, null);
+    await marksThread(vault, true);
+    await push.onTask(vault, task);
+    const taskBlob = await taskBlobId(unwrapDataKey(keyring, vault), task.task_id);
+    await push.onBlobStored(vault, taskBlob);
+    expect(push.outbox(vault.id)).toEqual([]);
+    await marksThread(vault, false);
+    await push.onBlobStored(vault, taskBlob);
+    expect(await push.tick()).toBe(1);
+    expect(push.outbox(vault.id).map((e) => e.status)).toEqual(["delivered"]);
+  });
+
+  it("drops an event that is still waiting when its thread becomes private", async () => {
+    const push = new PushService(db, keyring, { allowHttp: true, allowPrivate: true, now: () => clock });
+    const vault = freshVault();
+    const key = loadOrCreateApprovalKey(path.join(dir, "k6"));
+    db.addApproverKey(vault.id, key.keyId, key.publicKey, "device-1");
+    push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
+    const task = approvedTask(key);
+    await writeTask(db, keyring, vault, task, null);
+    await push.onTask(vault, task);
+    expect(push.outbox(vault.id).map((e) => e.status)).toEqual(["pending"]);
+    await marksThread(vault, true);
+    const before = hook.got.length;
+    expect(await push.tick()).toBe(0);
+    expect(hook.got.length).toBe(before);
+    expect(push.outbox(vault.id)[0]).toMatchObject({ status: "skipped", last_error: "the thread is private now" });
   });
 
   it("never crashes on a malformed task blob: nothing is queued, a queued event is skipped", async () => {
@@ -375,7 +422,7 @@ describe("push retries, forged approvals, and stale events", () => {
     push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
     const task = approvedTask(key);
     await writeTask(db, keyring, vault, task, null);
-    push.onTask(vault, task);
+    await push.onTask(vault, task);
     expect(push.outbox(vault.id)).toHaveLength(1);
     // A device (or anyone holding the vault key) replaces it with garbage.
     const hostile = { ...task, updated_at: task.updated_at + 1, title: 42, capabilities: "everything", state: "claimed", lease: { harness: 7 } };
@@ -397,7 +444,7 @@ describe("push retries, forged approvals, and stale events", () => {
     push.addTarget(vault, { kind: "webhook", url: hook.url }, "device-1");
     const task = approvedTask(key);
     await writeTask(db, keyring, vault, task, null);
-    push.onTask(vault, task);
+    await push.onTask(vault, task);
     // The vault's wrapped data key goes bad (a botched restore).
     db.setWrappedDataKey(vault.id, "bm90IGEgd3JhcHBlZCBrZXk=");
     const errors: unknown[] = [];

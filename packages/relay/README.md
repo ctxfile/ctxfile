@@ -13,7 +13,7 @@ The relay is open source on purpose: it is the component that momentarily holds 
 - **Push:** the relay wakes an agent the moment a task is approved for it. Targets are registered from a device (`ctxfile tasks target add --kind webhook|claude-code-routine ...`). Events `task.assigned` and `task.effect_decided`; the payload carries a summary (task id, thread, title, assignee, poster), never the task text. Webhooks are signed per [Standard Webhooks](https://www.standardwebhooks.com) (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>`), retried after 1 min, 5 min, 30 min, 2 h, and 12 h, then marked failed. HTTPS only; private and link-local addresses are refused after DNS lookup; 5 s timeout; 64 KB response cap. Push fires only for a task whose approval signature verifies against an approval key the vault's devices enrolled (`ctxfile sync` enrolls it); a proposal never wakes anything.
 - **Handoff grants:** thread-scoped, read-only (or read+ingest), expiring, revocable bearer tokens — "take over my project while I'm out", enforced server-side.
 - **Federation:** org identities (Ed25519), signed org-to-org grants, invite-only trusted-peer redemption, pull-model thread exchange between two hubs. An import adds to the granted thread and updates only what came from the same vault before; your own records, and what you changed or deleted since, stay as they are. No central server in the data path.
-- **Append-only audit:** every vault event, blob push, MCP call, grant issue/redeem/denial, with actor and org attribution. `audit export` emits JSONL for your SIEM.
+- **Append-only audit:** every vault event, blob push, MCP call, grant issue/redeem/denial (denials of grants this hub never signed up to 30 a minute for each address), with actor and org attribution. `audit export` emits JSONL for your SIEM.
 
 ## Run
 
@@ -46,19 +46,19 @@ fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Docker
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Liveness + org id |
-| `POST /v1/vaults` | bearer (an invite; none when registration is open) | Create a vault: salt, KDF params, passphrase/recovery key wraps; returns vault id + device token |
-| `GET /v1/vaults/me` | bearer | Vault metadata a new device needs to unlock (salt, wraps) |
-| `POST /v1/vaults/enroll-key` | bearer (write) | Standard mode only: the data key, immediately wrapped by the keyring |
+| `POST /v1/vaults` | bearer (an invite; none when registration is open) | Create a vault: salt, KDF params, passphrase/recovery key wraps; returns vault id + device token. With an invite, a `request_id` (32 to 128 random letters or digits) lets the same client ask again when the answer never arrived: a new vault then takes the place of the unused one |
+| `GET /v1/vaults/me` | bearer | Vault name, mode and salt; for a full device token (read + write) also the key wraps a new device needs to unlock |
+| `POST /v1/vaults/enroll-key` | bearer (read + write) | Standard mode only: the data key, immediately wrapped by the keyring; another key than the enrolled one gets `409`, unless the relay can no longer open that one |
 | `DELETE /v1/vaults/me` | bearer (read + write) and header `x-ctxfile-confirm-delete: <vault id>` | Deletes the vault and everything stored for it (blobs, key wraps, tokens, grants, approver keys, push targets), overwritten in place; `ctxfile vault delete` calls it. Operators: `ctxfile-relay vaults delete --vault <id> --confirm <id>` |
-| `GET /v1/blobs`, `GET/PUT /v1/blobs/:id` | bearer (read/write) | Ciphertext sync; LWW versions enforced server-side too; compare-and-set on `PUT` with `If-Match` / `If-None-Match: *` (`409` on mismatch); 512KB cap, per-token rate limits |
-| `POST /v1/grants`, `GET /v1/grants`, `POST /v1/grants/:id/revoke` | bearer (read to list, write to issue or revoke) | Handoff grants (Standard vaults); `mcp_url` is `null` when the relay does not know its public address |
-| `POST /v1/federation/grants` | bearer (write) | Org-signed federation grant for an audience org |
-| `POST /v1/federation/redeem` | signatures, not bearer | Trusted-peer redemption; every denial is audited |
+| `GET /v1/blobs`, `GET/PUT /v1/blobs/:id` | bearer (read/write) | Ciphertext sync; LWW versions enforced server-side too; compare-and-set on `PUT` with `If-Match` / `If-None-Match: *` (`409` on mismatch); 4 MB cap (other routes 512 KB), per-token rate limits |
+| `POST /v1/grants`, `GET /v1/grants`, `POST /v1/grants/:id/revoke` | bearer (read to list, read + write to issue or revoke) | Handoff grants (Standard vaults); `mcp_url` is `null` when the relay does not know its public address |
+| `POST /v1/federation/grants` | bearer (read + write) | Org-signed federation grant for an audience org |
+| `POST /v1/federation/redeem` | signatures, not bearer | Trusted-peer redemption; every denial of a grant this hub signed is audited, any others up to 30 a minute for each address (then 429, no row) |
 | `POST /v1/vaults/approver-keys`, `GET /v1/vaults/approver-keys` | bearer (write to enroll) | A device's Ed25519 approval public key; approvals only count (and only push) when they verify against an enrolled key |
 | `POST /v1/push/targets`, `GET /v1/push/targets`, `DELETE /v1/push/targets/:id`, `POST /v1/push/targets/:id/test` | bearer (write; standard vaults) | Push targets: a webhook (the `whsec_` secret is returned once) or a Claude Code Routine (its token is stored wrapped by the keyring and never returned) |
 | `GET /v1/push/outbox` | bearer | Recent push deliveries: event, task id, status, attempts (no content) |
 | `GET /v1/audit` | bearer (read) | The vault's audit rows |
-| `/mcp` | bearer (vault or grant token) | Streamable HTTP MCP; one session per client, session bound to its token |
+| `/mcp` | bearer (vault or grant token) | Streamable HTTP MCP; one session per client, session bound to its token, at most 20 for each token and 100 for each vault (the one idle the longest makes room) |
 
 Tokens are stored as SHA-256 hashes and carry scopes (`read:context`, `write:sessions`, `read:tasks`, `write:tasks`). CLI: `vaults`, `vaults invite`, `tokens list|create|revoke`, `grants issue`, `org show|trust`, `federation issue|redeem`, `audit tail|export`, `stats`.
 
@@ -66,4 +66,4 @@ Tokens are stored as SHA-256 hashes and carry scopes (`read:context`, `write:ses
 
 ## Security model, in one paragraph
 
-Clients encrypt before upload; the relay stores ciphertext under opaque ids; Standard-mode serving unwraps a per-vault data key through the `KeyProvider` seam (a master key from a platform secret, or a key file; a cloud or customer KMS for BYOK plugs into the same two-method interface but is not built yet), decrypts in memory (cached per vault for at most a minute, invalidated by any write, never written to disk), and discards; Strict mode never enrolls a key at all; no plaintext is ever written to logs (log lines carry ids and counts only); grants are least-privilege by default (single thread, read-only, 7-day expiry); federation is invite-only by exchanged org identity and every redemption or denial is an audit row. Production deployments terminate TLS in front (Fly edge, Caddy, nginx); hub-to-hub mTLS is on the deploy checklist.
+Clients encrypt before upload; the relay stores ciphertext under opaque ids; Standard-mode serving unwraps a per-vault data key through the `KeyProvider` seam (a master key from a platform secret, or a key file; a cloud or customer KMS for BYOK plugs into the same two-method interface but is not built yet), decrypts in memory (cached per vault for at most a minute, invalidated by any write, never written to disk), and discards; Strict mode never enrolls a key at all; no plaintext is ever written to logs (log lines carry ids and counts only); grants are least-privilege by default (single thread, read-only, 7-day expiry); federation is invite-only by exchanged org identity and every redemption, and every denial of a grant this hub signed, is an audit row. Production deployments terminate TLS in front (Fly edge, Caddy, nginx); hub-to-hub mTLS is on the deploy checklist.

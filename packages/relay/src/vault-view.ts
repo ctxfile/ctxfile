@@ -179,7 +179,7 @@ export function writeSession(
     is then refused, and the next attempt sees what the device stored. */
 export const WRITE_ATTEMPTS = 3;
 /** The longest session id the ingest schema takes. */
-const MAX_SESSION_ID = 128;
+export const MAX_SESSION_ID = 128;
 
 /** A vault whose data key is in hand, for the time of one request. */
 export interface OpenVault {
@@ -188,7 +188,7 @@ export interface OpenVault {
   dataKey: Uint8Array;
 }
 
-interface StoredSession {
+export interface StoredSession {
   version: number;
   /** Null when the blob cannot be read. */
   payload: SessionSyncPayload | null;
@@ -224,7 +224,7 @@ function mayRevise({ payload }: StoredSession, thread: string | null, threadOnly
 
 /** The id for a session that cannot have the one it came with. Always the same
     for one `owner`, so what comes next under that id finds this session. */
-export async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
+async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
   const mark = (await deriveBlobId(dataKey, `${owner}:${sessionId}`)).slice(0, 12);
   return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
 }
@@ -435,6 +435,20 @@ export function withVaultLock<T>(vaultId: string, fn: () => Promise<T>): Promise
 
 export async function taskBlobId(dataKey: Uint8Array, taskId: string): Promise<string> {
   return deriveBlobId(dataKey, `task:${taskId}`);
+}
+
+/** Whether the vault's devices made a thread private, straight from its record. */
+export async function isThreadPrivate(db: RelayDb, keyring: KeyProvider, vault: VaultRow, title: string): Promise<boolean> {
+  const dataKey = unwrapDataKey(keyring, vault);
+  const blobId = await deriveBlobId(dataKey, `thread:${title.toLowerCase()}`);
+  const blob = db.getBlob(vault.id, blobId);
+  if (!blob) return false;
+  try {
+    const record = parseSyncPayload(await decryptBlob(dataKey, blob.data, blobId));
+    return record?.kind === "thread" && record.private === true;
+  } catch {
+    return false; // Not readable, as for every other reader of the vault.
+  }
 }
 
 /** One task straight from its blob (not the cache), with the version the
