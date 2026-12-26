@@ -257,6 +257,36 @@ export class IngestStore {
     this.migrate();
     this.memory = new MemoryStore(this.db);
     this.tasks = new TaskStore(this.db, (root, title, now) => this.ensureThread(root, title, now));
+    this.mergeTwins();
+  }
+
+  /** Older builds could store a title twice, when only the case of a letter
+      outside A to Z differed. Such threads become one, private and frozen if
+      either was, or one of the two would slip past what the user decided. */
+  private mergeTwins(): void {
+    const twins = this.db.prepare("SELECT root, folded(title) AS title FROM threads GROUP BY root, folded(title) HAVING COUNT(*) > 1");
+    if (twins.get() === undefined) return;
+    const merge = this.db.transaction(() => {
+      for (const { root, title } of twins.all() as { root: string; title: string }[]) {
+        const [kept, ...others] = this.db.prepare(`SELECT id FROM threads ${BY_TITLE}`).all(root, title) as { id: number }[];
+        if (!kept) continue;
+        this.db
+          .prepare(
+            `UPDATE threads SET (created_at, last_active, deleted, private, private_at, tasks_frozen_at, tasks_unfrozen_at) =
+               (SELECT MIN(created_at), MAX(last_active) + 1, MIN(deleted), MAX(private), MAX(private_at), MAX(tasks_frozen_at), MAX(tasks_unfrozen_at)
+                FROM threads WHERE root = ? AND folded(title) = folded(?))
+             WHERE id = ?`
+          )
+          .run(root, title, kept.id);
+        this.db.prepare("UPDATE threads SET tasks_frozen = tasks_frozen_at > tasks_unfrozen_at WHERE id = ?").run(kept.id);
+        for (const { id } of others) {
+          this.db.prepare("UPDATE ingest_sessions SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+          this.db.prepare("UPDATE thread_events SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+          this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
+        }
+      }
+    });
+    merge.immediate();
   }
 
   /** Idempotent v2 migration: column-presence checks, never version guesses,

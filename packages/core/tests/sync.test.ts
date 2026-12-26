@@ -384,6 +384,32 @@ describe("titles in any script", () => {
     expect(store.ensureThread(root, "überraschung", 6_000).title).toBe("Überraschung");
   });
 
+  it("become one thread again when the store opens, as strict as the stricter of the two", () => {
+    const day = { now: 3_000, via: "cli" } as const;
+    store.ingest(root, input("a", "Bought a cake.", "claude", "Überraschung"), 1_000, "save_session");
+    store.setThreadPrivate(root, store.listThreads(root)[0]?.id as number, true, 2_000);
+    // What an older build leaves behind: a twin of its own, frozen, with an entry in it.
+    store.ingest(root, input("b", "Hid the cake.", "claude", "twin"), 4_000, "save_session");
+    store.tasks.freezeThread(root, "twin", true, day);
+    const plan = store.ensureThread(root, "Plan", 5_000);
+    const db = new Database(file());
+    db.exec("UPDATE threads SET title = 'überraschung' WHERE title = 'twin'");
+    db.close();
+    store.close();
+    store = new IngestStore(file());
+
+    const threads = store.listThreads(root);
+    expect(threads.map(({ title }) => title).sort()).toEqual(["Plan", "Überraschung"]);
+    const merged = threads.find(({ title }) => title === "Überraschung");
+    expect(merged).toMatchObject({ private: true, sessionCount: 2, createdAt: new Date(1_000).toISOString() });
+    expect(store.threadSessions(root, merged?.id as number).map(({ sessionId }) => sessionId)).toEqual(["a", "b"]);
+    expect(store.tasks.isFrozen(root, "ÜBERRASCHUNG")).toBe(true);
+    expect(JSON.stringify(store.mapRows(6_000, (task) => task))).not.toMatch(/cake|berraschung/);
+    // Newer than either was, so it replaces both in the vault.
+    expect(store.exportSyncEntries(root).filter(({ naturalId }) => naturalId === "thread:überraschung").map(({ version }) => version)).toEqual([4_001]);
+    expect(threads.find(({ title }) => title === "Plan")).toMatchObject({ id: plan.id, lastActiveAt: new Date(5_000).toISOString(), private: false });
+  });
+
   it("can still be used by a build that knows nothing about this", () => {
     store.ensureThread(root, "Überraschung", 1_000);
     const db = new Database(file());
