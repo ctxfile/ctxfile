@@ -53,12 +53,32 @@ describe("voice station", () => {
     const chunk = Buffer.from([1, 2]);
     kit.station.hear("mac", chunk);
     kit.station.hear("phone", Buffer.from([1, 2, 3]));
+    expect(kit.voice.session.audio).not.toHaveBeenCalled();
     kit.station.handle("phone", { type: "mute", on: true });
+    kit.voice.session.audio.mockClear();
     kit.station.hear("phone", chunk);
     expect(kit.voice.session.audio).not.toHaveBeenCalled();
     kit.station.handle("phone", { type: "mute", on: false });
     kit.station.hear("phone", chunk);
     expect(kit.voice.session.audio).toHaveBeenCalledExactlyOnceWith(chunk);
+  });
+
+  it("lets the service hear the end of what was said right before the microphone was muted", () => {
+    const phone = screen("phone");
+    kit.station.attach(phone);
+    kit.station.handle("phone", { type: "start" });
+    kit.voice.events.ready();
+    kit.station.hear("phone", second);
+    const { audio } = kit.voice.session;
+    audio.mockClear();
+    kit.station.handle("phone", { type: "mute", on: true });
+    // Services wait for silence before they answer. None of it comes from the microphone.
+    expect(audio.mock.calls.map(([chunk]) => chunk.every((byte) => byte === 0))).toEqual([true]);
+    expect(audio.mock.calls[0]?.[0].length).toBeGreaterThanOrEqual(second.length);
+    kit.station.hear("phone", second);
+    kit.station.handle("phone", { type: "mute", on: true });
+    kit.station.handle("phone", { type: "mute", on: false });
+    expect(audio).toHaveBeenCalledTimes(1);
   });
 
   it("moves the conversation between phone and Mac without reopening it", () => {
@@ -898,6 +918,73 @@ describe("voice station", () => {
         if (whole) expect(answered).toHaveBeenCalledWith(true);
         else expect(answered).not.toHaveBeenCalled();
       }
+    });
+
+    it.each([
+      ["afterwards", false],
+      ["in the same breath", true],
+    ])("counts no yes to a question that an agent's text made the voice ask, when it was read %s", async (_when, isAtOnce) => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      call();
+      const say = (text: string) => {
+        kit.voice.events.hearing(true);
+        kit.voice.events.heard(text, true);
+        kit.voice.events.hearing(false);
+      };
+      const reply = async (text: string, tool?: { name: string; input: unknown }) => {
+        kit.voice.events.responding(true);
+        if (text) kit.voice.events.said(text, true);
+        if (tool) kit.voice.events.call({ id: tool.name, name: tool.name, input: JSON.stringify(tool.input) });
+        kit.voice.events.responding(false);
+        await vi.advanceTimersByTimeAsync(100);
+      };
+      await kit.harness.call("ask_agents", '{"agents":["grok"],"task":"Look","access":"answer"}');
+      const read = { name: "read_result", input: { job: kit.harness.visible[0]?.id, part: 1 } };
+      kit.runs[0]?.finish({ text: "The tests pass. Shall I go on?" });
+      await vi.advanceTimersByTimeAsync(100);
+      await reply("Grok is done.");
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Tidy my mail"}');
+      const answered = vi.fn();
+      void kit.runs[1]?.run.permit?.("press “Send” in Mail").then(answered);
+      await vi.advanceTimersByTimeAsync(100);
+      const allow = { name: "answer_request", input: { request: kit.harness.request?.id, allow: true } };
+      await reply("Claude wants to press Send. All right?", isAtOnce ? read : undefined);
+      if (!isAtOnce) {
+        say("What did Grok say?");
+        await reply("", read);
+      }
+      expect(kit.voice.session.result).toHaveBeenLastCalledWith("read_result", expect.stringContaining("Shall I go on?"));
+      await reply("Grok says the tests pass. Shall I go on?");
+      say("Yes");
+      await reply("", allow);
+      expect(answered).not.toHaveBeenCalled();
+      // It is put to the user once more, and then a yes counts.
+      await reply("Claude wants to press Send. All right?");
+      say("Yes");
+      await reply("", allow);
+      expect(answered).toHaveBeenCalledWith(true);
+    });
+
+    it("counts nothing heard in an earlier conversation as heard in a new one", async () => {
+      kit.harness.settings = { ...kit.harness.settings, control: true };
+      call();
+      await kit.harness.call("use_computer", '{"agent":"claude","task":"Tidy my mail"}');
+      const answered = vi.fn();
+      void kit.runs[0]?.run.permit?.("press “Send” in Mail").then(answered);
+      await vi.advanceTimersByTimeAsync(10);
+      speak("Claude wants to press Send. All right?");
+      await vi.advanceTimersByTimeAsync(3_000);
+      kit.voice.events.hearing(true);
+      kit.voice.events.heard("Hm, let me think", true);
+      kit.voice.events.hearing(false);
+      kit.station.handle("mac", { type: "stop" });
+      kit.station.handle("mac", { type: "text", text: "Yes, do the review we talked about" });
+      kit.voice.events.ready();
+      kit.voice.events.responding(true);
+      kit.voice.events.call({ id: "1", name: "answer_request", input: JSON.stringify({ request: kit.harness.request?.id, allow: true }) });
+      kit.voice.events.responding(false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(answered).not.toHaveBeenCalled();
     });
 
     it("asks again when the voice had nothing to say about it", async () => {

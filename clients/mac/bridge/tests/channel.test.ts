@@ -178,6 +178,21 @@ describe("phone channel", () => {
     await vi.waitFor(() => expect(right.closed).toBe(4429));
   });
 
+  it("still lets a paired phone in through a tunnel, where every visitor has the same address", async () => {
+    const tunneled = await openChannel(kit.station, { name: "Studio", key, port: 0, host: "127.0.0.1", publicURL: "wss://mac.example.com/channel" });
+    try {
+      for (let index = 0; index < 11; index++) {
+        const guess = connect(tunneled.port, { key: newKey() });
+        await vi.waitFor(() => expect(guess.closed).toBe(4401));
+      }
+      const phone = connect(tunneled.port);
+      await vi.waitFor(() => expect(phone.find("welcome")).toBeDefined());
+      phone.socket.close();
+    } finally {
+      await tunneled.close();
+    }
+  });
+
   it("keeps room for paired phones, however many connect and say nothing", async () => {
     const silent = Array.from({ length: 9 }, () => new WebSocket("ws://127.0.0.1:" + channel.port + "/channel"));
     await Promise.all(silent.map((socket) => once(socket, "message")));

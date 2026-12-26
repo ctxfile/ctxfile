@@ -419,7 +419,8 @@ export class Harness {
     if (taken) throw new ToolProblem("The agent that was changing this project is still stopping. Try again in a few seconds.");
     if (editing && root && this.work.elsewhere(root))
       throw new ToolProblem("Another ctxfile on this computer is changing this project. Wait for it to finish.");
-    // The open thread may be about another project than the one chosen by voice. Neither its text nor the results cross over.
+    // The open thread may be about another project than the one chosen by voice. Then agents don't get its text, and
+    // results aren't written there. What was said and found in this conversation goes along to every project.
     const { place: open, root: home } = this.context;
     const apart = !open.private && !!root && isElsewhere(home, root);
     const context = this.context.render(this.project, this.saved(), apart ? "" : undefined);

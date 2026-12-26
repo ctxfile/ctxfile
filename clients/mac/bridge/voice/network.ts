@@ -15,6 +15,8 @@ export function isNearby(address = ""): boolean {
   return isIP(plain) !== 0 && nearby.check(plain, isIPv6(plain) ? "ipv6" : "ipv4");
 }
 
+export const isLoopback = (address: string) => address.startsWith("127.") || address === "::1";
+
 function own(interfaces: Interfaces) {
   return Object.entries(interfaces).flatMap(([name, list]) =>
     (list ?? []).filter(({ family, address }) => family === "IPv4" && isNearby(address)).map(({ address, internal }) => ({ name, address, internal })),

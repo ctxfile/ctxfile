@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 import { screenProof, SecureLink } from "../../shared/seal.js";
 import { agentIDs, pairingLink, PROTOCOL, workKinds, type ScreenFrame, type StationFrame } from "../../shared/voice.js";
-import { addresses, openDoors, type Interfaces } from "./network.js";
+import { addresses, isLoopback, openDoors, type Interfaces } from "./network.js";
 import type { Station } from "./station.js";
 
 export const commandFrame = z.discriminatedUnion("type", [
@@ -128,6 +128,8 @@ export async function openChannel(station: Station, options: ChannelOptions): Pr
     return (failures.get(address)?.count ?? 0) >= LIMIT.failures;
   };
   const failed = (address: string) => {
+    // Through a tunnel everyone comes from this computer. One stranger would keep out every phone.
+    if (publicURL && isLoopback(address)) return;
     if (failures.size > 1000) failures.clear();
     failures.set(address, { count: (failures.get(address)?.count ?? 0) + 1, until: Date.now() + LIMIT.window });
   };

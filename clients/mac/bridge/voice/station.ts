@@ -55,6 +55,8 @@ const BYTES_PER_MS = 48;
 const RETRIES = 4;
 /** What someone says before the voice service is ready still counts, up to this much of it. */
 const EARLY = 12_000 * BYTES_PER_MS;
+/** Silence that ends what was said, for every service. */
+const QUIET = 1_500 * BYTES_PER_MS;
 /** People answer a question on its last word. Anything earlier may be about something else. */
 const LAST_WORD = 500;
 /** How often a question is asked again when it didn't get through. It stays on every screen anyway. */
@@ -246,6 +248,8 @@ export class Station {
         return this.changed();
       case "mute":
         if (this.floor !== id) return;
+        // Services answer once it is quiet, and from now on nothing tells them that it is.
+        if (frame.on && !this.muted && !this.announcing && this.phase !== "connecting") this.session?.audio(Buffer.alloc(QUIET));
         this.muted = frame.on;
         // What is still waiting to be sent counts as unsaid too.
         if (frame.on) this.early = [];
@@ -470,6 +474,8 @@ export class Station {
     this.putting = undefined;
     this.calls = 0;
     const { knowledge, resume } = this;
+    // In a new conversation, a yes can only be about what is said there.
+    if (!resume) this.put = this.harness.consent = undefined;
     this.briefed = knowledge.instructions;
     try {
       this.session = provider.open(
@@ -565,7 +571,12 @@ export class Station {
     this.session?.result(call.id, output);
     this.calls--;
     this.answered = true;
-    if (tools.find((tool) => tool.name === call.name)?.quotes) this.quoted = true;
+    if (tools.find((tool) => tool.name === call.name)?.quotes) {
+      // What the voice says about it may end in a question as well, so the one before no longer counts as the last.
+      this.quoted = true;
+      this.put = undefined;
+      this.unheard();
+    }
     // It was turned down, so the reply puts the request to the user again.
     if (call.name === "answer_request" && request && this.harness.request === request) {
       this.puts(request.id);
