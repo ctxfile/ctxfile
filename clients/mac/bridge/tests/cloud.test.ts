@@ -29,12 +29,15 @@ let home: string, server: Server, url: string;
 let blobs: Map<string, { meta: SyncBlobMeta; data_b64: string }>;
 /** The approval keys on the relay. Undefined when it can't keep any at the moment. */
 let approvers: Set<string> | undefined;
+/** Whether the relay has had enough requests for now. */
+let isBusy: boolean;
 
 /** A relay that keeps what it is given, like the real one, in memory. */
 beforeEach(async () => {
   home = realpathSync(mkdtempSync(join(tmpdir(), "ctxfile-cloud-")));
   blobs = new Map();
   approvers = new Set();
+  isBusy = false;
   let vault: Record<string, unknown> = {};
   server = createServer((request, response) => {
     let body = "";
@@ -50,6 +53,7 @@ beforeEach(async () => {
         else if (request.method === "POST") approvers.add(String(input.key_id));
         return say({ keys: [...(approvers ?? [])].map((key_id) => ({ key_id })) });
       }
+      if (isBusy) response.statusCode = 429;
       if (request.url === "/v1/blobs") return say({ blobs: [...blobs.values()].map(({ meta }) => meta) });
       const id = request.url?.split("/").at(-1) ?? "";
       if (request.method === "PUT") blobs.set(id, { meta: { id, version: Number(input.version), deleted: !!input.deleted }, data_b64: String(input.data_b64) });
@@ -126,6 +130,25 @@ it("tells the other Macs that a shared thread is private now, and nothing that w
   save("laptop", "Plan", "third", 3_000);
   await sync("laptop");
   expect(await kept()).not.toContain("third");
+});
+
+it("shares the rest when the vault has something that can't be read, and says so", async () => {
+  blobs.set("broken", { meta: { id: "broken", version: 1, deleted: false }, data_b64: "AAAA" });
+  save("studio", "Plan", "first", 1_000);
+  await new Promise((done) => setTimeout(done, 5));
+  expect(await sync("studio").catch(() => "stopped")).toBe("stopped");
+  blobs.delete("broken");
+  await sync("studio");
+  blobs.set("broken", { meta: { id: "broken", version: 1, deleted: false }, data_b64: "AAAA" });
+  save("studio", "Plan", "second", 2_000);
+  expect(await sync("studio")).toMatchObject({ unreadable: 1 });
+  await sync("laptop");
+  expect(seen("laptop").sessions).toEqual(["first", "second"]);
+});
+
+it("doesn't keep the user waiting for a relay that is busy", async () => {
+  isBusy = true;
+  await expect(sync("studio")).rejects.toThrow();
 });
 
 it("never mentions a thread that was private from the start", async () => {

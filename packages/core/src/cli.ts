@@ -632,6 +632,16 @@ async function runSync(argv: string[]): Promise<void> {
         `ctxfile: ${result.conflicts} task change${result.conflicts === 1 ? "" : "s"} lost a race to another device; that device's version now applies here`
       );
     }
+    if (result.unreadable !== undefined) {
+      console.error(
+        `ctxfile: ${result.unreadable} record${result.unreadable === 1 ? "" : "s"} in the vault could not be read and ${result.unreadable === 1 ? "was" : "were"} left out (damaged, or encrypted with another key)`
+      );
+    }
+    if (result.tooLarge !== undefined) {
+      console.error(
+        `ctxfile: ${result.tooLarge} record${result.tooLarge === 1 ? "" : "s"} stayed on this computer because this relay doesn't take ${result.tooLarge === 1 ? "one" : "any"} that large (a newer @ctxfile/relay takes every saved conversation)`
+      );
+    }
   } finally {
     store.close();
   }

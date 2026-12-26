@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
-import { RelayConflictError, type RelayPutOptions, type RelayStore, type SyncBlobMeta } from "./client.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { RecordTooLargeError, RelayConflictError, type RelayPutOptions, type RelayStore, type SyncBlobMeta } from "./client.js";
 import { refusalOf } from "./refusal.js";
 
 /**
@@ -10,29 +11,54 @@ import { refusalOf } from "./refusal.js";
 
 export interface HttpRelayStoreOptions {
   fetchImpl?: typeof fetch;
+  /** False where the user is watching: then a relay that is busy is an error at once. */
+  waits?: boolean;
+  sleep?: (ms: number) => Promise<unknown>;
 }
+
+/** Relays up to 0.7 cut the connection when a request is larger. */
+const OLD_BODY_LIMIT = 512 * 1024;
+const LONGEST_WAIT_S = 60;
+const USUAL_WAIT_S = 15;
+/** Together longer than the minute that a relay counts by. */
+const WAITS = 6;
 
 export class HttpRelayStore implements RelayStore {
   private readonly base: string;
   private readonly fetchImpl: typeof fetch;
   private warnedNoCas = false;
+  private saidWaiting = false;
 
-  constructor(relayUrl: string, private readonly token: string, options: HttpRelayStoreOptions = {}) {
+  constructor(relayUrl: string, private readonly token: string, private readonly options: HttpRelayStoreOptions = {}) {
     this.base = relayUrl.replace(/\/+$/, "");
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
-    const response = await this.fetchImpl(`${this.base}${path}`, {
-      ...init,
-      headers: {
-        authorization: `Bearer ${this.token}`,
-        "content-type": "application/json",
-        ...(init.headers ?? {}),
-      },
-    });
+    const send = (): Promise<Response> =>
+      this.fetchImpl(`${this.base}${path}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          "content-type": "application/json",
+          ...(init.headers ?? {}),
+        },
+      });
+    let response = await send();
+    for (let waits = 0; response.status === 429 && this.options.waits !== false && waits < WAITS; waits += 1) {
+      await this.wait(Number(response.headers.get("retry-after")));
+      response = await send();
+    }
+    if (response.status === 413) throw new RecordTooLargeError();
     if (!response.ok && response.status !== 404 && response.status !== 409) throw await refusalOf(response, path);
     return response;
+  }
+
+  private async wait(asked: number): Promise<void> {
+    if (!this.saidWaiting) console.error("ctxfile sync: the relay takes only so many records a minute; waiting for it, this can take a while");
+    this.saidWaiting = true;
+    const seconds = asked > 0 ? Math.min(asked, LONGEST_WAIT_S) : USUAL_WAIT_S;
+    await (this.options.sleep ?? delay)(seconds * 1000);
   }
 
   async list(): Promise<SyncBlobMeta[]> {
@@ -58,18 +84,13 @@ export class HttpRelayStore implements RelayStore {
       if (options.ifVersion === null) conditional["if-none-match"] = "*";
       else conditional["if-match"] = `"${options.ifVersion}"`;
     }
-    const response = await this.request(`/v1/blobs/${id}`, {
-      method: "PUT",
-      headers: conditional,
-      body: JSON.stringify({
-        version: meta.version,
-        deleted: meta.deleted,
-        data_b64: Buffer.from(data).toString("base64"),
-      }),
+    const body = JSON.stringify({ version: meta.version, deleted: meta.deleted, data_b64: Buffer.from(data).toString("base64") });
+    const response = await this.request(`/v1/blobs/${id}`, { method: "PUT", headers: conditional, body }).catch((error: unknown) => {
+      throw error instanceof TypeError && body.length > OLD_BODY_LIMIT ? new RecordTooLargeError() : error;
     });
     if (response.status === 409) {
-      const body = (await response.json().catch(() => ({}))) as { current?: SyncBlobMeta | null };
-      throw new RelayConflictError(id, body.current ?? null);
+      const { current } = (await response.json().catch(() => ({}))) as { current?: SyncBlobMeta | null };
+      throw new RelayConflictError(id, current ?? null);
     }
     // A relay that honors compare-and-set says so. One that does not (older
     // than 0.5.0) silently falls back to last-write-wins, so say so once.
@@ -79,7 +100,7 @@ export class HttpRelayStore implements RelayStore {
         "ctxfile sync: this relay ignores compare-and-set (upgrade it to @ctxfile/relay 0.5.0+); changes made on two devices at the same time can replace each other"
       );
     }
-    const body = (await response.json().catch(() => ({}))) as { stored?: boolean };
-    return body.stored !== false;
+    const { stored } = (await response.json().catch(() => ({}))) as { stored?: boolean };
+    return stored !== false;
   }
 }

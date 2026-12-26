@@ -60,6 +60,8 @@ struct Reply: Decodable, Sendable {
     var pushed: Int?
     var applied: Int?
     var conflicts: Int?
+    var unreadable: Int?
+    var tooLarge: Int?
     var tasks: [ProjectTask]?
     var error: String?
     var sessionID: UUID?

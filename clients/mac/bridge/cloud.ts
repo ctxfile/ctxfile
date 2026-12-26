@@ -36,6 +36,8 @@ export interface CloudResult {
   vault?: z.infer<typeof description>;
   pushed?: number;
   applied?: number;
+  unreadable?: number;
+  tooLarge?: number;
 }
 
 /**
@@ -104,7 +106,7 @@ export async function cloud(request: CloudRequest, cache: string): Promise<Cloud
     const source = store.syncSource(path);
     const client = new SyncClient(
       { ...source, snapshot: async () => shareable(await source.snapshot()), apply: (entries) => source.apply(shareable(entries)) },
-      new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport }),
+      new HttpRelayStore(relayUrl, config.token, { fetchImpl: transport, waits: false }),
       key,
     );
     return await client.sync();

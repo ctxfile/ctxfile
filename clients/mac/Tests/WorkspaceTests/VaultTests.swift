@@ -31,6 +31,14 @@ private let binding = VaultBinding(root: "/project", vault: vault)
     #expect(model.vaultStatus.hasPrefix("Received 0 · Sent 0"))
 }
 
+@Test @MainActor func whatAVaultCouldNotTakeOrGiveIsSaid() async {
+    let model = sharing(Desk())
+    await model.syncVault(connect: binding, passphrase: "words") { _ in Reply(pushed: 2, applied: 1, unreadable: 1, tooLarge: 2) }
+    #expect(model.vaultStatus.contains("2 too large to share") && model.vaultStatus.contains("1 unreadable"))
+    await model.syncVault { _ in Reply(pushed: 0, applied: 0) }
+    #expect(!model.vaultStatus.contains("too large") && !model.vaultStatus.contains("unreadable"))
+}
+
 @Test @MainActor func aFinishedTransferIsReportedEvenIfTheUnlockCannotBeSaved() async {
     let desk = Desk()
     let model = sharing(desk)

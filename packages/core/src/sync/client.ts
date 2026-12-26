@@ -42,6 +42,14 @@ export class RelayConflictError extends Error {
   }
 }
 
+/** Thrown by RelayStore.put for a record that the relay doesn't take because of its size. */
+export class RecordTooLargeError extends Error {
+  constructor() {
+    super("the relay doesn't take a record of this size");
+    this.name = "RecordTooLargeError";
+  }
+}
+
 /** The relay contract. M3 implements this over HTTP + R2; the same shape
     self-hosts as the Team hub's storage. */
 export interface RelayStore {
@@ -117,6 +125,10 @@ export interface SyncResult {
   /** Compare-and-set pushes the relay refused because another device changed
       the record first; the relay's version was applied locally instead. */
   conflicts: number;
+  /** Set when this sync found records in the vault that can't be read here. They are left out. */
+  unreadable?: number;
+  /** Set when records stay here because the relay finds them too large. */
+  tooLarge?: number;
 }
 
 /** How often one push starts over because other devices keep changing the
@@ -124,6 +136,9 @@ export interface SyncResult {
 const MERGE_ATTEMPTS = 5;
 
 export class SyncClient {
+  private unreadable = 0;
+  private tooLarge = 0;
+
   constructor(
     private readonly local: LocalBlobSource,
     private readonly relay: RelayStore,
@@ -159,16 +174,40 @@ export class SyncClient {
     const mayLeave = async ({ withheld, onlyWith, onlyOver = Infinity }: SyncEntry): Promise<boolean> =>
       withheld !== true && (onlyWith === undefined || (remote.get(await deriveBlobId(this.key, onlyWith))?.version ?? Infinity) < onlyOver);
     for (const [id, entry] of await this.localEntries()) {
-      if (entry.merges && (await mayLeave(entry)) && (await this.pushMerged(id, entry, remote.get(id)?.version ?? null, agreed.get(id)))) pushed += 1;
+      if (!entry.merges || !(await mayLeave(entry))) continue;
+      const isStored = await this.unlessTooLarge(() => this.pushMerged(id, entry, remote.get(id)?.version ?? null, agreed.get(id)));
+      if (isStored) pushed += 1;
     }
     for (const [id, entry] of await this.localEntries()) {
       if (entry.merges || !(await mayLeave(entry))) continue;
       const theirs = remote.get(id)?.version ?? null;
-      const outcome = entry.baseVersion !== undefined ? await this.pushArbitrated(id, entry, theirs) : await this.pushNewer(id, entry, theirs);
+      const outcome = await this.unlessTooLarge(() =>
+        entry.baseVersion !== undefined ? this.pushArbitrated(id, entry, theirs) : this.pushNewer(id, entry, theirs)
+      );
       if (outcome === "stored") pushed += 1;
       if (outcome === "conflict") conflicts += 1;
     }
     return { pushed, conflicts };
+  }
+
+  /** One record that is too large doesn't keep the others here. */
+  private async unlessTooLarge<T>(push: () => Promise<T>): Promise<T | null> {
+    try {
+      return await push();
+    } catch (error) {
+      if (!(error instanceof RecordTooLargeError)) throw error;
+      this.tooLarge += 1;
+      return null;
+    }
+  }
+
+  /** Null for a record that is damaged, or encrypted with another key. */
+  private async open(id: string, data: Uint8Array): Promise<Uint8Array | null> {
+    try {
+      return await decryptBlob(this.key, data, id);
+    } catch {
+      return null;
+    }
   }
 
   /** Last write wins. */
@@ -217,12 +256,13 @@ export class SyncClient {
     return "conflict";
   }
 
-  /** Applies what the relay holds now, and says which version that was. */
+  /** Applies what the relay holds now, and says which version that was. If it
+      can't be read, this computer's own record may take its place. */
   private async applyRemote(id: string): Promise<number | null> {
     const blob = await this.relay.get(id);
     if (!blob) return null;
-    const payload = await decryptBlob(this.key, blob.data, id);
-    await this.local.apply([{ naturalId: id, blobId: id, version: blob.meta.version, deleted: blob.meta.deleted, payload }]);
+    const payload = await this.open(id, blob.data);
+    if (payload) await this.local.apply([{ naturalId: id, blobId: id, version: blob.meta.version, deleted: blob.meta.deleted, payload }]);
     return blob.meta.version;
   }
 
@@ -236,22 +276,28 @@ export class SyncClient {
   }
 
   /** Downloads and applies every remote blob that is news here. Blobs of
-      a kind this build does not understand are downloaded once and then
-      skipped until their version changes. */
+      a kind this build does not understand, and those that can't be read, are
+      downloaded once and then skipped until their version changes. */
   async pull(): Promise<number> {
     const local = await this.localEntries();
     const agreed = await this.agreed();
     const skipped = (await this.local.skipped?.()) ?? new Map<string, number>();
     const incoming: SyncEntry[] = [];
     const unusable: { blobId: string; version: number; kind: string | null }[] = [];
-    for (const meta of await this.relay.list()) {
+    const unreadable: typeof unusable = [];
+    const remote = await this.relay.list();
+    for (const meta of remote) {
       const mine = local.get(meta.id);
       if (mine && !this.isNews(mine, meta.version, agreed.get(meta.id))) continue;
       const skippedAt = skipped.get(meta.id);
       if (skippedAt !== undefined && skippedAt >= meta.version) continue;
       const blob = await this.relay.get(meta.id);
       if (!blob) continue;
-      const payload = await decryptBlob(this.key, blob.data, meta.id);
+      const payload = await this.open(meta.id, blob.data);
+      if (!payload) {
+        unreadable.push({ blobId: meta.id, version: meta.version, kind: null });
+        continue;
+      }
       const cls = this.local.classify?.(payload);
       if (cls && !cls.known) {
         unusable.push({ blobId: meta.id, version: meta.version, kind: cls.kind });
@@ -267,18 +313,25 @@ export class SyncClient {
         payload,
       });
     }
-    if (unusable.length > 0) await this.local.recordSkipped?.(unusable);
+    // A record's id comes from the key as well, so with the right one something fits.
+    if (unreadable.length > 0 && incoming.length + unusable.length === 0 && !remote.some(({ id }) => local.has(id))) {
+      throw new Error("none of the vault's records can be read with this key");
+    }
+    this.unreadable += unreadable.length;
+    if (unusable.length + unreadable.length > 0) await this.local.recordSkipped?.([...unusable, ...unreadable]);
     if (incoming.length === 0) return 0;
     return this.local.apply(incoming);
   }
 
   /** Pull first (so local state has seen the freshest remote), then push. */
   async sync(): Promise<SyncResult> {
+    this.unreadable = this.tooLarge = 0;
     const applied = await this.pull();
     const result = await this.push();
     // A source that tallies replaced local changes counts both kinds: found on
     // pull, and found by a refused push (whose remote apply it also saw).
     const conflicts = this.local.takeConflicts ? this.local.takeConflicts() : result.conflicts;
-    return { pushed: result.pushed, applied, conflicts };
+    const { unreadable, tooLarge } = this;
+    return { pushed: result.pushed, applied, conflicts, ...(unreadable > 0 ? { unreadable } : {}), ...(tooLarge > 0 ? { tooLarge } : {}) };
   }
 }

@@ -241,6 +241,7 @@ export {
 } from "./memory.js";
 export { MemoryStore, type MemoryListScope, type MemoryListStatus } from "./storage/memory-store.js";
 export {
+  RecordTooLargeError,
   RelayConflictError,
   SyncClient,
   type LocalBlobSource,
