@@ -61,6 +61,16 @@ describe("ctxfile export", () => {
     expect(readdirSync(path.join(root, ".ctxfile")).sort()).toEqual(["context.json", "context.md"]);
   });
 
+  it("leaves no database open, also when it can't write", async () => {
+    // SQLite takes its extra files away when the last one closes a database.
+    const open = () => readdirSync(path.join(home, ".ctxfile")).filter((name) => /-(wal|shm)$/.test(name));
+    await run({ stdout: true });
+    expect(open()).toEqual([]);
+    writeFileSync(path.join(root, ".ctxfile"), "no folder");
+    await expect(run()).rejects.toThrow();
+    expect(open()).toEqual([]);
+  });
+
   it.each([
     [{ profile: "custom", include: ["plan", "sessions"] }, "chats and saved sessions", "custom"],
     [{ profile: "custom", include: ["sessionSummary"] }, "chats and saved sessions", "custom"],

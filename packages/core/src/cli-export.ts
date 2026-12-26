@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { loadConfig } from "./config.js";
+import { loadConfig, type ResolvedConfig } from "./config.js";
+import type { ContextObject } from "./engine/types.js";
 import { buildExportEnvelope, personalContent, renderExportMarkdown, type ExportProfile } from "./export.js";
 import { placeInProject, replaceFile } from "./project-files.js";
 import { createRuntime } from "./runtime.js";
@@ -42,11 +43,7 @@ export async function runExport(
     );
   }
 
-  const { service, ingest } = createRuntime(config, { homedir });
-  // Always rebuild: an export is an explicit act and must reflect the working
-  // tree as it is now, not a cache from up to cacheMaxAgeMs ago.
-  const ctx = await service.rebuild();
-  const hidden = new Set(ingest?.privateSessionIds(config.root));
+  const { ctx, hidden } = await readProject(config, homedir);
   const envelope = buildExportEnvelope(ctx, { ...options, privateSessions: hidden });
 
   if (personal.length > 0) say(warning(profile, personal));
@@ -66,6 +63,20 @@ export async function runExport(
 
   if (personal.length > 0 && !gitignoreCovers(config.root)) {
     say(`ctxfile: consider adding ".ctxfile/" to .gitignore before committing.`);
+  }
+}
+
+/** The project as it is now, and which of its sessions belong to private threads. */
+async function readProject(config: ResolvedConfig, homedir: string | undefined): Promise<{ ctx: ContextObject; hidden: Set<string> }> {
+  const { service, ingest, cache } = createRuntime(config, { homedir });
+  try {
+    // Always rebuild: an export is an explicit act and must reflect the working
+    // tree as it is now, not a cache from up to cacheMaxAgeMs ago.
+    const ctx = await service.rebuild();
+    return { ctx, hidden: new Set(ingest?.privateSessionIds(config.root)) };
+  } finally {
+    ingest?.close();
+    cache?.close();
   }
 }
 
