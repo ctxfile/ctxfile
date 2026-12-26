@@ -315,19 +315,21 @@ it("stops the tasks of a shared thread everywhere, also when it is private by th
 it("keeps a rule for agents here until the user approves it, because it may come from a private thread", async () => {
   save("studio", "Surprise party", "gift", 1_000, { user_directives: ["Never mention the surprise", "Order the cake in secret"] });
   mark("studio", "Surprise party", true);
+  save("studio", "Plan", "steps", 1_000, { user_directives: ["Write short sentences"] });
   const decide = (text: string, how: "approve" | "reject") => using("studio", (store, path) => store.memory[how](path, store.memory.list(path).find((fact) => fact.text === text)?.id ?? 0));
   await sync("studio");
-  expect(await kept()).not.toMatch(/surprise|cake/i);
-  decide("Order the cake in secret", "reject");
+  expect(await kept()).not.toMatch(/surprise|cake|short sentences/i);
+  expect(decide("Order the cake in secret", "reject")).toBe(true);
   await sync("studio");
   expect(await kept()).not.toMatch(/surprise|cake/i);
-  decide("Never mention the surprise", "approve");
+  expect(decide("Write short sentences", "approve")).toBe(true);
   await sync("studio");
   await sync("laptop");
-  expect(facts("laptop")).toEqual([["Never mention the surprise", "active"]]);
+  expect(facts("laptop")).toEqual([["Write short sentences", "active"]]);
   // Once it is shared, the other Macs hear of everything that happens to it.
-  decide("Never mention the surprise", "reject");
+  expect(decide("Write short sentences", "reject")).toBe(true);
   await sync("studio");
   await sync("laptop");
   expect(facts("laptop")).toEqual([]);
+  expect(await kept()).not.toMatch(/surprise|cake/i);
 });
