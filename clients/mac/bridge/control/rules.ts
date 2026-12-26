@@ -24,8 +24,12 @@ const vague = [
   "evet|tamam|devam|kaydet|tak|zapisz|dalej|spara|fortsätt|lagre|gem|fortsett|fortsæt",
 ].join("|");
 const whole = (list: string) => new RegExp("(?<![\\p{L}\\p{N}])(?:" + list + ")(?![\\p{L}\\p{N}])", "iu");
+/** A label as people read it: without invisible characters, and every letter written in one way. */
+const read = (label: string) => label.normalize("NFKC").replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").replace(/[\s\p{Cc}]+/gu, " ").trim();
 const weighty = whole(words);
 const unclear = whole(vague);
+/** Links often have such a word in their text, and are buttons only when that is all they say. */
+const bare = new RegExp("^(?:" + vague + ")$", "iu");
 /** Letters of a language that isn't in the lists above, so nobody here can tell what the word does. */
 const foreign = /(?![a-zàáâãäçèéêëìíîïñòóôõöùúûüßæœ])\p{L}/iu;
 const secret = /passw|passcode|passphrase|kennwort|contraseña|mot de passe|senha|wachtwoord|\bpin\b|one.?time|verification code|security code|\bcv[cv]\b|card number|\biban\b|social security|\bssn\b/i;
@@ -70,7 +74,7 @@ function dialog(element: Element, all: Element[]): Element | undefined {
     if (item && dialogs.has(kind(item))) return item;
     index = item?.parent;
   }
-  if (element.parent === undefined || !all.some((item) => item !== element && item.parent === element.parent && pressable.has(kind(item)) && cancels.test(item.label.trim()))) return;
+  if (element.parent === undefined || !all.some((item) => item !== element && item.parent === element.parent && pressable.has(kind(item)) && cancels.test(read(item.label)))) return;
   return all.find(({ index }) => index === element.parent);
 }
 
@@ -78,7 +82,7 @@ function dialog(element: Element, all: Element[]): Element | undefined {
 export function written(element: Element, all: Element[]): string {
   const pressed = target(element, all);
   const place = dialog(pressed, all);
-  if (!place && ![pressed, ...inside(pressed, all)].some(({ label }) => unclear.test(label))) return "";
+  if (!place && ![pressed, ...inside(pressed, all)].some(({ label }) => unclear.test(read(label)))) return "";
   const near = place ? inside(place, all) : all.filter(({ parent }) => parent !== undefined && parent === pressed.parent);
   return near.flatMap((item) => (shown.has(kind(item)) && target(item, all) === item ? [item.label.trim() || (item.value ?? "").trim()] : [])).filter(Boolean).join(" ");
 }
@@ -89,12 +93,15 @@ export function weight(element: Element, all: Element[]): Element | undefined {
   const role = kind(pressed);
   const held = inside(pressed, all);
   // A press on something that holds others lands on one of them.
-  const heavy = [pressed, ...(rows.has(role) ? held.filter((item) => !shown.has(kind(item))) : held)].find(
+  const heavy = [pressed, ...(rows.has(role) ? held.filter((item) => !shown.has(kind(item))) : held)].find((item) => {
+    const label = read(item.label);
+    if (weighty.test(label) || (role === "link" && bare.test(label))) return true;
     // A row may hold buttons that go with it, but a press on it opens what it is about.
-    (item) => weighty.test(item.label) || ((doing.has(role) || (doing.has(kind(item)) && !rows.has(role))) && (unclear.test(item.label) || foreign.test(item.label.normalize("NFC")))),
-  );
+    return (doing.has(role) || (doing.has(kind(item)) && !rows.has(role))) && (unclear.test(label) || foreign.test(label));
+  });
   if (heavy || quiet.has(role) || rows.has(role)) return heavy;
-  const decides = role === "button" && !!dialog(pressed, all) && ![pressed, ...held].some(({ label }) => leaves.test(label.trim()));
+  // Pages often make the buttons of a dialog out of links.
+  const decides = (role === "button" || role === "link") && !!dialog(pressed, all) && ![pressed, ...held].some(({ label }) => leaves.test(read(label)));
   if (pressable.has(role) || role === "image") return isNamed([pressed, ...held]) && !decides ? undefined : pressed;
   return held.find((item) => pressable.has(kind(item)) && !isNamed([item, ...inside(item, all)]));
 }
@@ -107,8 +114,8 @@ export function meaning(element: Element, all: Element[]): string {
 
 const fields = new Set(["textfield", "textarea", "searchfield", "securetextfield", "combobox"]);
 export const isField = (element: Element) => fields.has(kind(element));
-export const isSecretField = ({ role, label }: Element) => /secure/i.test(role) || secret.test(label);
+export const isSecretField = ({ role, label }: Element) => /secure/i.test(role) || secret.test(read(label));
 
 const lookup = whole("search|filter|find|suche|suchen|recherche|rechercher|buscar|cerca|zoeken|pesquisar");
 /** Return only looks something up here. Anywhere else it may send. */
-export const isLookup = (element: Element) => /search/i.test(element.role) || lookup.test(element.label);
+export const isLookup = (element: Element) => /search/i.test(element.role) || lookup.test(read(element.label));

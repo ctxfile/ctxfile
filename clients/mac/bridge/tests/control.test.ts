@@ -591,6 +591,25 @@ describe("the rules", () => {
   it.each(["OK", "Yes", "Continue", "Apply", "Save changes", "Turn off", "Replace", "Weiter", "Oui", "Guardar", "Opslaan", "发送", "Удалить", "حذف", "削除", "Wyślij", "Gönder", "Ștergeți"])("holds “%s”, which may agree to anything or can't be judged", (label) =>
     expect(weight(button(label), [])).toEqual(button(label)),
   );
+  it.each([
+    ["letters made of two parts", "Lo\u0308schen"],
+    ["a soft hyphen", "De\u00ADlete"],
+    ["an invisible space", "S\u200Bend"],
+    ["an invisible mark", "De\uFE0Flete"],
+    ["wide letters", "\uFF33\uFF45\uFF4E\uFF44"],
+    ["a space that doesn't break", "Log\u00A0out"],
+    ["a new line", "Check\n out"],
+    ["a vague word in two parts", "De\u0301sactiver"],
+    ["a vague word with a soft hyphen", "Con\u00ADtinue"],
+  ])("isn't fooled by %s", (_, label) => expect(weight(button(label), [])).toEqual(button(label)));
+  it("holds links that look like buttons", () => {
+    const link = (label: string): Element => ({ index: 0, role: "AXLink", label });
+    for (const label of ["Continue", " OK ", "Con\u00ADtinue", "Weiter"]) expect(weight(link(label), [])).toEqual(link(label));
+    const unnamed = link("");
+    expect(weight(unnamed, [unnamed, { index: 1, role: "AXStaticText", label: "Continue", parent: 0 }])?.index).toBe(1);
+    const asks: Element[] = [{ index: 0, role: "AXSheet", label: "" }, ...["Go ahead", "继续", "Not now", "Can\u00ADcel"].map((label, index) => ({ index: index + 1, role: "AXLink", label, parent: 0 }))];
+    expect(asks.flatMap((item) => (weight(item, asks) ? [item.label] : []))).toEqual(["Go ahead", "继续"]);
+  });
   it("goes by where a button is when its name says too little", () => {
     const within = (role: string, ...labels: string[]): Element[] => [{ index: 0, role, label: "" }, ...labels.map((label, index) => ({ index: index + 1, role: "AXButton", label, parent: 0 }))];
     const held = (all: Element[]) => all.slice(1).flatMap((item) => (weight(item, all) ? [item.label] : []));
@@ -645,7 +664,7 @@ describe("the rules", () => {
   });
 
   it("knows fields only the user may fill in", () => {
-    for (const label of ["Password", "Passcode", "Security code", "CVV", "Card number", "Kennwort"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(true);
+    for (const label of ["Password", "Passcode", "Security code", "CVV", "Card number", "Kennwort", "Pass\u00ADword", "Contrasen\u0303a"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(true);
     for (const label of ["To", "Subject", "Spinning"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(false);
   });
 
