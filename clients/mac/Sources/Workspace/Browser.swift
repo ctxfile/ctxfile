@@ -34,14 +34,16 @@ import WebKit
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        guard let url = frame.request.url, agent.permits(url), frame.isMainFrame else {
+        let asking = frame.securityOrigin
+        guard frame.isMainFrame, agent.takesFiles(at: WebOrigin(scheme: asking.protocol, host: asking.host, port: asking.port)) else {
+            issue = "Files can only be shared with the \(agent.name) chat itself here. Use your browser for other pages."
             completionHandler(nil)
             return
         }
         let panel = NSOpenPanel()
-        panel.title = "Choose files for " + agent.name
-        panel.prompt = "Share with " + agent.name
-        panel.message = "These files go directly to the website without ctxfile redaction."
+        panel.title = "Choose files for " + asking.host
+        panel.prompt = "Share with " + asking.host
+        panel.message = "These files go directly to \(asking.host) without ctxfile redaction."
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = false
         completionHandler(panel.runModal() == .OK ? panel.urls : nil)

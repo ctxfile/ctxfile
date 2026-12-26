@@ -1,5 +1,12 @@
 import Foundation
 
+/// The website a part of a page belongs to. Port 0 is the usual one.
+struct WebOrigin: Equatable, Sendable {
+    let scheme: String
+    let host: String
+    let port: Int
+}
+
 enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
     case chatgpt, claude, gemini, grok, muse, custom
     static let web = allCases.filter { $0 != .custom }
@@ -44,6 +51,20 @@ enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
         case .custom: URL(string: "https://ollama.com/")!
         case .muse: URL(string: "https://dev.meta.ai/")!
         }
+    }
+    /// Where the chat itself lives. Sign-in pages and a company's other sites may open too, but never receive files.
+    private var chatHosts: [String] {
+        switch self {
+        case .chatgpt: ["chatgpt.com"]
+        case .claude: ["claude.ai"]
+        case .gemini: ["gemini.google.com"]
+        case .grok: ["grok.com"]
+        case .muse: ["muse.ai", "meta.ai", "www.meta.ai"]
+        case .custom: []
+        }
+    }
+    func takesFiles(at origin: WebOrigin) -> Bool {
+        origin.scheme == "https" && [0, 443].contains(origin.port) && chatHosts.contains(origin.host.lowercased())
     }
     func permits(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased(), url.user == nil, url.password == nil else {
