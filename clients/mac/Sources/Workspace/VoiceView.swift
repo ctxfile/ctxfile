@@ -80,8 +80,8 @@ struct VoiceView: View {
                 Button("Choose folder…") { model.project(openWorkspace: false) }
             } label: {
                 Label(voice.state?.project.map { URL(filePath: $0).lastPathComponent } ?? "No project", systemImage: "folder")
-            }.menuStyle(.button).buttonStyle(GlassButton()).fixedSize()
-                .help("The project agents work in")
+            }.menuStyle(.button).buttonStyle(GlassButton()).fixedSize().disabled(model.locked)
+                .help(model.locked ? "You can change the project once the answer in your workspace has arrived" : "The project agents work in")
             Button("Voice settings", systemImage: "slider.horizontal.3") { voice.showingSetup = true }
                 .labelStyle(.iconOnly).buttonStyle(GlassButton()).help("Voice settings and phone")
         }

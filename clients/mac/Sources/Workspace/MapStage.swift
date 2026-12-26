@@ -64,6 +64,10 @@ struct MapStage {
     var hovered: Int?
     /// When set, only these stay lit.
     var matches: Set<Int>?
+    /// Switched off by the person, so neither drawn nor found.
+    var hidden: Set<Int> = []
+    /// How much of an icon is there: all of it even when it is dimmed, and nothing once it is switched off.
+    func presence(_ index: Int) -> Float { min(max(lights[index] / 0.1, 0), 1) }
     /// How much of the view something covers, such as a card. The map moves out of its way.
     var covered = SIMD2<Float>.zero
 
@@ -108,6 +112,7 @@ struct MapStage {
         lights = next.points.map { old[$0.id]?.1 ?? 0 }
         hovered = nil
         matches = nil
+        hidden = []
         labels = [:]
         sides = [:]
         chosen = nil
@@ -182,7 +187,7 @@ struct MapStage {
     mutating func advance(by elapsed: Float, aspect: Float, still: Bool = false) {
         let step = min(max(elapsed, 0), 0.1)
         self.aspect = aspect
-        time += step * (still ? 0.12 : 1)
+        if !still { time += step }
         func ease<Value: SIMD>(_ value: Value, to target: Value, rate: Float) -> Value where Value.Scalar == Float {
             target + (value - target) * exp(-rate * step)
         }
@@ -199,17 +204,21 @@ struct MapStage {
         if !started {
             started = true
             view = wanted
-            if still { places = map.points.map(\.place) } else { view.distance *= 1.5 }
+            view.distance *= 1.5
         }
-        let rate: Float = still ? 9 : 3.4
-        view.target = ease(view.target, to: wanted.target, rate: rate)
-        view.aside = ease(view.aside, to: wanted.aside, rate: rate)
-        view.distance = ease(view.distance, to: wanted.distance, rate: rate)
-        // Turning by hand follows the hand closely. Walking to a choice takes its time.
-        let grip: Float = still || time - held < 0.3 ? 12 : 3.4
-        view.yaw = ease(view.yaw, to: wanted.yaw, rate: grip)
-        view.pitch = ease(view.pitch, to: wanted.pitch, rate: grip)
+        if still {
+            view = wanted
+        } else {
+            view.target = ease(view.target, to: wanted.target, rate: 3.4)
+            view.aside = ease(view.aside, to: wanted.aside, rate: 3.4)
+            view.distance = ease(view.distance, to: wanted.distance, rate: 3.4)
+            // Turning by hand follows the hand closely. Walking to a choice takes its time.
+            let grip: Float = time - held < 0.3 ? 12 : 3.4
+            view.yaw = ease(view.yaw, to: wanted.yaw, rate: grip)
+            view.pitch = ease(view.pitch, to: wanted.pitch, rate: grip)
+        }
         ring = ease(ring, to: chosen == nil ? 0 : 1, rate: 5)
+        if let hovered, hidden.contains(hovered) { self.hovered = nil }
 
         for index in map.points.indices {
             let point = map.points[index]
@@ -223,20 +232,22 @@ struct MapStage {
             }
             let progress = min(max((arrival - order) / 0.5, 0), 1)
             let out = progress * progress * (3 - 2 * progress)
-            places[index] = arrival < 1 ? point.place * out : ease(places[index], to: point.place, rate: 3)
+            places[index] = still ? point.place : arrival < 1 ? point.place * out : ease(places[index], to: point.place, rate: 3)
             var light: Float = 1
-            if let matches { light = matches.contains(index) ? 1 : point.kind == .core ? 0.5 : 0.1 }
+            if hidden.contains(index) { light = 0 }
+            else if let matches { light = matches.contains(index) ? 1 : point.kind == .core ? 0.5 : 0.1 }
             else if chosen != nil { light = !related.contains(index) ? 0.13 : point.kind == .core ? 0.42 : 1 }
             if index == hovered { light += 0.35 }
             lights[index] = ease(lights[index], to: light * out, rate: 7)
         }
         for index in links.indices {
             let link = links[index]
-            let active = chosen.map { choice in
+            let gone = hidden.contains(link.from) || hidden.contains(link.to)
+            let active = !gone && chosen.map { choice in
                 (related.contains(link.from) && related.contains(link.to))
                     && (link.from == choice || link.to == choice || map.points[link.to].kind != .agent || map.points[choice].kind != .agent)
             } ?? false
-            let quiet: Float = matches != nil ? 0.10 : chosen == nil ? 0.34 : 0.05
+            let quiet: Float = gone ? 0 : matches != nil ? 0.10 : chosen == nil ? 0.34 : 0.05
             let near = min(lights[link.from], lights[link.to], 1)
             links[index].light = ease(link.light, to: active ? 1 : quiet * near, rate: 6)
             links[index].flow = ease(link.flow, to: active && !still ? 1 : 0, rate: 4)
@@ -259,7 +270,7 @@ struct MapStage {
     func pick(_ at: SIMD2<Float>, camera: VoiceCamera, height: Float) -> Int? {
         let ruler = SIMD2<Float>(height * camera.aspect, height), unit = height / (2 * tan(VoiceCamera.field / 2)) / camera.distance
         var best: (index: Int, score: Float)?
-        for index in map.points.indices where lights[index] > 0.05 {
+        for index in map.points.indices where lights[index] > 0.05 && !hidden.contains(index) {
             guard let spot = camera.place(places[index]) else { continue }
             let radius = map.points[index].size * unit * spot.scale, off = simd_length((spot.at - at) * ruler)
             // How far outside of it the pointer is. Little things can be missed by a few points.

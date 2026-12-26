@@ -82,7 +82,7 @@ import simd
         }
         var marks = points.indices.compactMap { index in
             points[index].agent.map {
-                SceneBody($0, at: places[index], size: points[index].size, presence: 0.62 + 0.38 * min(lights[index], 1),
+                SceneBody($0, at: places[index], size: points[index].size * stage.presence(index), presence: 0.62 + 0.38 * min(lights[index], 1),
                           working: 0, flash: 0, spin: stage.time * 0.4 + Float(index))
             }
         }

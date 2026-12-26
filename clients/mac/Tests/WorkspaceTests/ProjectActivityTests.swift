@@ -76,3 +76,37 @@ import Testing
     model.root = nil
     #expect(model.reviewRepository == nil && model.reviewedContext.isEmpty && !model.checkedGitHub)
 }
+
+@Test @MainActor func theProjectStaysWhileAnAnswerIsOnItsWay() async {
+    let model = WorkspaceModel()
+    model.root = "/work/pilot"
+    model.active.project = "Ships on Friday"
+    model.selected = [.claude]
+    model.preview = "What is left?"
+    let gate = AsyncStream<Void>.makeStream()
+    let tasks = model.send(using: { _ in Connection(model: "m", key: "k", endpoint: nil) }) { _ in
+        for await _ in gate.stream { break }
+        return Reply(text: "Two things")
+    }
+    #expect(model.locked)
+    model.root = "/work/next"
+    #expect(model.root == "/work/pilot" && model.active.project == "Ships on Friday")
+    model.root = nil
+    #expect(model.root == "/work/pilot")
+    gate.continuation.yield()
+    for task in tasks { await task.value }
+    #expect(model.active.messages.map(\.text) == ["What is left?", "Two things"] && model.root == "/work/pilot")
+    model.root = "/work/next"
+    #expect(model.root == "/work/next")
+}
+
+@Test @MainActor func theVaultStaysConnectedUntilItsPassphraseIsForgotten() {
+    let model = WorkspaceModel()
+    let binding = VaultBinding(root: "/work/pilot", vault: VaultInfo(vaultId: "v", relayUrl: "https://relay.invalid", mode: "strict"))
+    model.vaultBinding = binding
+    model.disconnectVault { throw WorkspaceFailure.keychain }
+    #expect(model.vaultBinding == binding && model.vaultStatus.contains("still saved") && model.notice != nil)
+    var forgotten = false
+    model.disconnectVault { forgotten = true }
+    #expect(forgotten && model.vaultBinding == nil && model.vaultStatus == "Disconnected")
+}

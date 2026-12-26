@@ -1094,3 +1094,31 @@ func theMacRecognizesItsNameInSpeech() async throws {
     #expect(at > 48_000 && listener.audio(from: at).count > 96_000)
     listener.stop()
 }
+
+@Test func headphonesComingOrGoingNeverRestartWhatWasStopped() async throws {
+    let audio = VoiceAudio()
+    audio.start(.playing, capture: { _ in }, failed: {})
+    // A computer without a speaker, such as a build server, has nothing to restart.
+    guard let engine = audio.queue.sync(execute: { audio.graph?.engine }) else { return }
+    func change() {
+        engine.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+    audio.queue.sync {
+        change()
+        audio.stop()
+    }
+    for _ in 0..<3 { audio.queue.sync {} }
+    #expect(audio.queue.sync { audio.graph == nil })
+
+    // While it is still wanted, it comes back by itself.
+    audio.start(.playing, capture: { _ in }, failed: {})
+    guard let next = audio.queue.sync(execute: { audio.graph?.engine }) else { return }
+    audio.queue.sync {
+        next.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: next)
+    }
+    #expect(audio.queue.sync { audio.graph.map { $0.engine !== next && $0.engine.isRunning } } == true)
+    audio.stop()
+    audio.queue.sync {}
+}

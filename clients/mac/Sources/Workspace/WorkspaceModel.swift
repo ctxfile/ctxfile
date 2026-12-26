@@ -53,8 +53,9 @@ struct Connection: Codable {
         get { active.root }
         set {
             if active.root != newValue {
+                // An answer on its way belongs to the project it was asked in.
+                guard !locked else { return }
                 if (automatic || active.mirror != nil) && (!active.messages.isEmpty || active.mirror != nil || active.desktop != nil) {
-                    guard !locked else { return }
                     let pending = draft
                     open(Conversation(root: newValue, lead: lead, team: active.team, chatMode: mode, temporary: active.temporary))
                     draft = pending
@@ -278,6 +279,7 @@ struct Connection: Codable {
     }
 
     func project(openWorkspace: Bool = true, newThread: Bool = false) {
+        guard !locked else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseFiles = false
         dialog.canChooseDirectories = true

@@ -71,6 +71,22 @@ struct MemoryScreen: View {
         return near.filter { map.points.indices.contains($0) && map.points[$0].kind != .core }
     }
 
+    /// Everything but the middle, with what belongs together side by side, for whoever listens to the map.
+    var spoken: [Int] {
+        var children: [Int: [Int]] = [:]
+        for pair in map.links where pair.count == 2 { children[pair[0], default: []].append(pair[1]) }
+        var seen: Set<Int> = [], order: [Int] = []
+        func visit(_ index: Int) {
+            guard map.points.indices.contains(index), seen.insert(index).inserted else { return }
+            order.append(index)
+            // An agent belongs to many threads, so it comes after all of them.
+            for child in children[index] ?? [] where map.points.indices.contains(child) && map.points[child].kind != .agent { visit(child) }
+        }
+        map.points.indices.forEach(visit)
+        let shown = shown
+        return order.filter { map.points[$0].kind != .core && shown?.contains($0) ?? true }
+    }
+
     func load() async {
         defer { loaded = true }
         do {
@@ -89,6 +105,8 @@ struct MemoryScreen: View {
     }
 
     func choose(_ index: Int?) {
+        // Going to something hidden shows its kind again.
+        if let index, map.points.indices.contains(index), off.remove(map.points[index].kind) != nil { filter() }
         renderer?.stage.choose(index)
         chosen = renderer?.stage.chosen ?? index
     }
@@ -98,14 +116,15 @@ struct MemoryScreen: View {
         filter()
     }
 
-    private func filter() {
+    /// What is left after searching and switching kinds off, or nothing while everything shows.
+    private var shown: Set<Int>? {
         let words = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard words || !off.isEmpty else {
-            renderer?.stage.matches = nil
-            return
-        }
-        let shown = words ? Set(found) : Set(map.points.indices)
-        renderer?.stage.matches = shown.filter { !off.contains(map.points[$0].kind) }
+        guard words || !off.isEmpty else { return nil }
+        return (words ? Set(found) : Set(map.points.indices)).filter { !off.contains(map.points[$0].kind) }
+    }
+    private func filter() {
+        renderer?.stage.matches = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Set(found)
+        renderer?.stage.hidden = Set(map.points.indices.filter { off.contains(map.points[$0].kind) })
     }
 
     func follow(_ labels: [MapLabel]) {
@@ -150,7 +169,7 @@ struct MapView: View {
     var body: some View {
         ZStack {
             MapScene(memory: memory, still: still).accessibilityHidden(true)
-            MapNames(memory: memory).allowsHitTesting(false).accessibilityHidden(true)
+            MapNames(memory: memory).allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 0) {
                 top
                 Spacer(minLength: 0)
@@ -319,8 +338,23 @@ struct MapSymbol: View {
     }
 }
 
+/// The map in words. Screen readers and full keyboard access find these in place of the picture.
+private struct MapWords: View {
+    let memory: MapModel
+    var body: some View {
+        VStack {
+            ForEach(memory.spoken, id: \.self) { index in
+                let point = memory.map.points[index]
+                Button(point.title) { memory.choose(index) }
+                    .accessibilityLabel("\(point.kind.name(1)), \(point.title)").accessibilityValue(point.note)
+                    .accessibilityAddTraits(index == memory.chosen ? .isSelected : [])
+            }
+        }
+    }
+}
+
 /// Names float on the map. Drawing them in one go keeps the scene smooth.
-private struct MapNames: View {
+struct MapNames: View {
     let memory: MapModel
     var body: some View {
         Canvas { context, _ in
@@ -331,6 +365,7 @@ private struct MapNames: View {
                 context.draw(text, at: label.at)
             }
         }
+        .accessibilityLabel("Map of your memory").accessibilityChildren { MapWords(memory: memory) }
     }
 }
 
@@ -341,6 +376,7 @@ private struct MapCard: View {
     @State private var draft: String?
     @State private var forgetting = false
     @FocusState private var editing: Bool
+    @AccessibilityFocusState private var heard: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -351,7 +387,7 @@ private struct MapCard: View {
                     if point.kind != .fact && point.kind != .decision {
                         Text(point.title).font(.system(size: 17, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
-                }
+                }.accessibilityElement(children: .combine).accessibilityFocused($heard)
                 Spacer(minLength: 4)
                 Button("Close", systemImage: "xmark") { memory.choose(nil) }.labelStyle(.iconOnly).buttonStyle(GlassButton())
             }
@@ -373,6 +409,7 @@ private struct MapCard: View {
         .padding(15).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.dusk.opacity(0.82), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.ink.opacity(0.14)))
+        .onAppear { heard = true }
         .confirmationDialog("Remove this fact from shared memory?", isPresented: $forgetting) {
             Button("Forget fact", role: .destructive) { change("forget") }
         } message: {

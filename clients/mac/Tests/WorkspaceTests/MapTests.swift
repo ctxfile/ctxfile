@@ -75,6 +75,14 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     calm.advance(by: 1 / 60, aspect: 1.43, still: true)
     for (place, point) in zip(calm.places, map.points) { #expect(distance(place, point.place) < 0.001) }
     #expect(calm.gathered == 1)
+    // A choice is simply in front, without walking there.
+    let thread = try index("Checkout redesign", in: calm)
+    calm.choose(thread)
+    calm.advance(by: 1 / 60, aspect: 1.43, still: true)
+    let camera = calm.camera
+    #expect(distance(try #require(camera.place(calm.places[thread])).at, [0.5, 0.5]) < 0.03)
+    settle(&calm, seconds: 20, still: true)
+    #expect(calm.camera.eye == camera.eye, "And nothing drifts afterwards")
 }
 
 @Test func theWholeMapFitsInEveryShape() throws {
@@ -127,6 +135,31 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     settle(&stage, seconds: 2)
     let rest = try index("storefront", in: stage)
     #expect(stage.lights[hit] > 0.95 && stage.lights[rest] < 0.15)
+}
+
+@Test func whatIsSwitchedOffIsGoneAndComesBack() throws {
+    var stage = shown(try sample())
+    let threads = Set(stage.map.points.indices.filter { stage.map.points[$0].kind == .thread })
+    stage.hidden = threads
+    stage.hovered = threads.first
+    settle(&stage, seconds: 3)
+    #expect(stage.hovered == nil && threads.allSatisfy { stage.lights[$0] < 0.001 && stage.presence($0) < 0.01 })
+    #expect(stage.links.filter { threads.contains($0.from) || threads.contains($0.to) }.allSatisfy { $0.light < 0.001 })
+    let camera = stage.camera
+    for thread in threads {
+        let spot = try #require(camera.place(stage.places[thread]))
+        #expect(!threads.contains(stage.pick(spot.at, camera: camera, height: 800) ?? -1))
+    }
+    // Neither a choice that ties to them nor a search shows them.
+    stage.choose(try index("storefront", in: stage))
+    stage.matches = threads
+    settle(&stage, seconds: 2)
+    #expect(threads.allSatisfy { stage.lights[$0] < 0.001 })
+    #expect(stage.name(camera: stage.camera, size: CGSize(width: 1200, height: 800), elapsed: 1).allSatisfy { !threads.contains($0.id) })
+    stage.choose(nil)
+    (stage.matches, stage.hidden) = (nil, [])
+    settle(&stage, seconds: 3)
+    #expect(threads.allSatisfy { stage.lights[$0] > 0.95 && stage.presence($0) == 1 })
 }
 
 @Test func turningAndZoomingStayWithinReason() throws {
@@ -226,15 +259,43 @@ private func shown(_ map: MemoryMap, aspect: Float = 1.43) -> MapStage {
     #expect(screen.renderer?.stage.matches == nil)
     screen.toggle(.fact)
     let facts = map.points.indices.filter { map.points[$0].kind == .fact }
-    #expect(screen.renderer?.stage.matches?.isDisjoint(with: facts) == true && screen.off == [.fact])
+    #expect(screen.renderer?.stage.hidden == Set(facts) && screen.renderer?.stage.matches == nil && screen.off == [.fact])
+    screen.query = "phone"
+    #expect(screen.renderer?.stage.hidden == Set(facts), "Searching doesn't bring them back")
+    screen.query = ""
     screen.toggle(.fact)
-    #expect(screen.renderer?.stage.matches == nil)
+    #expect(screen.renderer?.stage.hidden.isEmpty == true)
 
     screen.choose(map.points.firstIndex { $0.title == "Checkout redesign" })
     #expect(screen.point?.kind == .thread)
     #expect(Set(screen.ties.map { map.points[$0].title }).isSuperset(of: ["storefront", "Claude", "Drop the address step"]))
     screen.choose(nil)
     #expect(screen.point == nil && screen.ties.isEmpty)
+
+    // Going to something of a kind that was switched off shows that kind again.
+    screen.toggle(.agent)
+    screen.toggle(.fact)
+    screen.choose(map.points.firstIndex { $0.title == "Claude" })
+    #expect(screen.point?.title == "Claude" && screen.off == [.fact])
+    #expect(screen.renderer?.stage.hidden == Set(facts))
+}
+
+@Test @MainActor func everythingOnTheMapCanBeReachedWithoutSeeingIt() async throws {
+    let map = try sample()
+    let screen = memory { _ in Reply(map: map) }
+    await screen.load()
+    let titles = screen.spoken.map { map.points[$0].title }
+    #expect(Set(screen.spoken).count == screen.spoken.count && screen.spoken.count == map.points.count - 1, "Everything but the middle, once")
+    // What belongs together is read together.
+    let project = try #require(titles.firstIndex(of: "storefront")), thread = try #require(titles.firstIndex(of: "Checkout redesign"))
+    let decision = try #require(titles.firstIndex(of: "Drop the address step"))
+    #expect(project < thread && thread < decision && decision < titles.count && !titles[thread...decision].contains("field-app"))
+    screen.toggle(.fact)
+    #expect(screen.spoken.allSatisfy { map.points[$0].kind != .fact })
+    screen.toggle(.fact)
+    screen.query = "phone"
+    #expect(Set(screen.spoken) == Set(screen.found))
+    screen.query = ""
 }
 
 @Test @MainActor func factsAreChangedFromTheMapOnlyWhenTheyStillExist() async throws {

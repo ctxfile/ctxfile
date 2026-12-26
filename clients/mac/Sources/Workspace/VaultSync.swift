@@ -19,13 +19,17 @@ extension WorkspaceModel {
         }
     }
 
-    func disconnectVault() {
+    func disconnectVault(forget: () throws -> Void = { try Keychain.set(nil, for: "vault-sync") }) {
         guard !checkingVault else { return }
+        // The passphrase goes first. While it is still there, so is the button that removes it.
+        do { try forget() } catch {
+            vaultStatus = "The passphrase is still saved. Allow Keychain access, then disconnect again."
+            return report(error, fallback: .keychain)
+        }
         UserDefaults.standard.removeObject(forKey: "vaultBinding")
         vaultBinding = nil
         vaultChecked = nil
         vaultStatus = "Disconnected"
-        do { try Keychain.set(nil, for: "vault-sync") } catch { report(error, fallback: .keychain) }
     }
 
     func syncVault(

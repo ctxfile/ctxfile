@@ -29,7 +29,7 @@ struct VoiceLevels: Equatable, Sendable { var you: Float = 0, voice: Float = 0 }
 /// The engine is only touched on `queue`. Audio callbacks arrive on their own threads, so what they share is locked.
 final class VoiceAudio: VoiceSound, @unchecked Sendable {
     private struct Shared { var levels = VoiceLevels(), muted = false }
-    private struct Graph {
+    struct Graph {
         let engine: AVAudioEngine
         /// Missing while only the microphone is on.
         let player: AVAudioPlayerNode?
@@ -37,8 +37,8 @@ final class VoiceAudio: VoiceSound, @unchecked Sendable {
     }
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
-    private let queue = DispatchQueue(label: "dev.ctxfile.voice.audio")
-    private var graph: Graph?
+    let queue = DispatchQueue(label: "dev.ctxfile.voice.audio")
+    private(set) var graph: Graph?
 
     var levels: VoiceLevels { shared.withLock { $0.levels } }
 
@@ -58,15 +58,18 @@ final class VoiceAudio: VoiceSound, @unchecked Sendable {
     }
 
     func start(_ use: VoiceUse, capture: @escaping @Sendable (Data) -> Void, failed: @escaping @Sendable () -> Void) {
-        queue.async { [self] in
+        queue.async { [self] in begin(use, capture: capture, failed: failed) }
+    }
+
+    /// Only on `queue`.
+    private func begin(_ use: VoiceUse, capture: @escaping @Sendable (Data) -> Void, failed: @escaping @Sendable () -> Void) {
+        halt()
+        do { try launch(use, capture: capture, failed: failed) } catch {
+            let reason = error as NSError
+            Logger(subsystem: "dev.ctxfile", category: "voice")
+                .error("Audio didn't start: \(reason.domain, privacy: .public) \(reason.code, privacy: .public)")
             halt()
-            do { try launch(use, capture: capture, failed: failed) } catch {
-                let reason = error as NSError
-                Logger(subsystem: "dev.ctxfile", category: "voice")
-                    .error("Audio didn't start: \(reason.domain, privacy: .public) \(reason.code, privacy: .public)")
-                halt()
-                failed()
-            }
+            failed()
         }
     }
 
@@ -122,7 +125,8 @@ final class VoiceAudio: VoiceSound, @unchecked Sendable {
             guard let self else { return }
             queue.async {
                 guard let engine = self.graph?.engine, ObjectIdentifier(engine) == identity, !engine.isRunning else { return }
-                self.start(use, capture: capture, failed: failed)
+                // Right here, or it would come after a stop that is already waiting its turn.
+                self.begin(use, capture: capture, failed: failed)
             }
         }
         graph = Graph(engine: engine, player: player, observer: observer)
