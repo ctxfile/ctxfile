@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { setTimeout as delay } from "node:timers/promises";
-import { RecordTooLargeError, RelayConflictError, type RelayPutOptions, type RelayStore, type SyncBlobMeta } from "./client.js";
+import { RecordTooLargeError, RelayBusyError, RelayConflictError, WAITS, type RelayPutOptions, type RelayStore, type SyncBlobMeta } from "./client.js";
 import { refusalOf } from "./refusal.js";
 
 /**
@@ -20,8 +20,6 @@ export interface HttpRelayStoreOptions {
 const OLD_BODY_LIMIT = 512 * 1024;
 const LONGEST_WAIT_S = 60;
 const USUAL_WAIT_S = 15;
-/** Together longer than the minute that a relay counts by. */
-const WAITS = 6;
 
 export class HttpRelayStore implements RelayStore {
   private readonly base: string;
@@ -45,8 +43,12 @@ export class HttpRelayStore implements RelayStore {
         },
       });
     let response = await send();
-    for (let waits = 0; response.status === 429 && this.options.waits !== false && waits < WAITS; waits += 1) {
-      await this.wait(Number(response.headers.get("retry-after")));
+    for (let waits = 0; response.status === 429 && this.options.waits !== false; waits += 1) {
+      const asked = Number(response.headers.get("retry-after"));
+      const refusal = await refusalOf(response, path);
+      if (init.method === "PUT") throw new RelayBusyError(refusal.message, () => this.wait(asked));
+      if (waits >= WAITS) throw refusal;
+      await this.wait(asked);
       response = await send();
     }
     if (response.status === 413) throw new RecordTooLargeError();

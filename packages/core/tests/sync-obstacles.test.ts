@@ -105,6 +105,46 @@ describe("a relay that takes only so many records a minute", () => {
     return vi.fn<typeof fetch>(async () => (left-- > 0 ? new Response("{}", { status: 429, headers }) : new Response('{"blobs":[]}')));
   };
 
+  it("gets nothing after the wait that became private during it", async () => {
+    save("a", "Work");
+    save("b", "Diary");
+    let isBusy = true;
+    const sent: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const id = String(input as string).split("/").at(-1)!;
+      if (init?.method !== "PUT") return Response.json({ blobs: await relay.list() });
+      if (isBusy) return new Response("{}", { status: 429 });
+      sent.push(id);
+      const { version, data_b64 } = JSON.parse(init.body as string) as { version: number; data_b64: string };
+      return Response.json({ stored: await relay.put(id, { id, version, deleted: false }, Buffer.from(data_b64, "base64")) }, { headers: { "x-ctxfile-cas": "1" } });
+    };
+    const sleep = async () => {
+      store.setThreadPrivate(root, store.listThreads(root).find(({ title }) => title === "Diary")!.id, true, 2_000);
+      isBusy = false;
+    };
+    const http = new HttpRelayStore("https://relay.example.com", "t", { fetchImpl, sleep });
+    expect(await new SyncClient(store.syncSource(root), http, key).push()).toEqual({ pushed: 2, conflicts: 0 });
+    expect(sent.sort()).toEqual([await deriveBlobId(key, "session:claude:a"), await deriveBlobId(key, "thread:work")].sort());
+  });
+
+  it("gets everything in the end, however many waits that takes", async () => {
+    for (let i = 0; i < 20; i += 1) save(`s${i}`);
+    let left = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const id = String(input as string).split("/").at(-1)!;
+      if (init?.method !== "PUT") return Response.json({ blobs: await relay.list() });
+      if (left-- <= 0) return new Response("{}", { status: 429 });
+      const { version, data_b64 } = JSON.parse(init.body as string) as { version: number; data_b64: string };
+      return Response.json({ stored: await relay.put(id, { id, version, deleted: false }, Buffer.from(data_b64, "base64")) }, { headers: { "x-ctxfile-cas": "1" } });
+    };
+    const http = new HttpRelayStore("https://relay.example.com", "t", { fetchImpl, sleep: async () => void (left = 2) });
+    expect(await new SyncClient(store.syncSource(root), http, key).push()).toEqual({ pushed: 21, conflicts: 0 });
+    left = -1_000;
+    save("more");
+    const never = new HttpRelayStore("https://relay.example.com", "t", { fetchImpl, sleep: async () => undefined });
+    await expect(new SyncClient(store.syncSource(root), never, key).push()).rejects.toThrow("429");
+  });
+
   it("is given the time it asks for, and the user is told once", async () => {
     const sleep = vi.fn(async (_ms: number) => undefined);
     const fetchImpl = busy(2, { "retry-after": "7" });

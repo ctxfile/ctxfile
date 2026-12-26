@@ -50,6 +50,15 @@ export class RecordTooLargeError extends Error {
   }
 }
 
+/** Thrown by RelayStore.put when the relay takes no more for now. Waiting is left
+    to the caller, as what it wanted to send may be private by then. */
+export class RelayBusyError extends Error {
+  constructor(message: string, readonly wait: () => Promise<void>) {
+    super(message);
+    this.name = "RelayBusyError";
+  }
+}
+
 /** The relay contract. M3 implements this over HTTP + R2; the same shape
     self-hosts as the Team hub's storage. */
 export interface RelayStore {
@@ -134,6 +143,8 @@ export interface SyncResult {
 /** How often one push starts over because other devices keep changing the
     same record. Whatever is left goes out with the next sync. */
 const MERGE_ATTEMPTS = 5;
+/** How often in a row to wait for a relay that takes nothing. Together longer than the minute it counts by. */
+export const WAITS = 6;
 
 export class SyncClient {
   private unreadable = 0;
@@ -165,9 +176,24 @@ export class SyncClient {
   /** Uploads what the relay doesn't have yet. `conflicts` counts the records
       where the relay's version replaced a local change. */
   async push(): Promise<{ pushed: number; conflicts: number }> {
+    const done = { pushed: 0, conflicts: 0 };
+    for (let waits = 0; ; waits += 1) {
+      const before = done.pushed + done.conflicts;
+      try {
+        await this.pushOnce(done);
+        return done;
+      } catch (error) {
+        if (!(error instanceof RelayBusyError)) throw error;
+        if (done.pushed + done.conflicts > before) waits = 0;
+        if (waits >= WAITS) throw error;
+        await error.wait();
+      }
+    }
+  }
+
+  private async pushOnce(done: { pushed: number; conflicts: number }): Promise<void> {
+    this.tooLarge = 0;
     const remote = new Map((await this.relay.list()).map((m) => [m.id, m]));
-    let pushed = 0;
-    let conflicts = 0;
     // The merged records go first. They decide about the others: whether a
     // thread is private, whether it still takes tasks.
     const agreed = await this.agreed();
@@ -176,7 +202,7 @@ export class SyncClient {
     for (const [id, entry] of await this.localEntries()) {
       if (!entry.merges || !(await mayLeave(entry))) continue;
       const isStored = await this.unlessTooLarge(() => this.pushMerged(id, entry, remote.get(id)?.version ?? null, agreed.get(id)));
-      if (isStored) pushed += 1;
+      if (isStored) done.pushed += 1;
     }
     for (const [id, entry] of await this.localEntries()) {
       if (entry.merges || !(await mayLeave(entry))) continue;
@@ -184,10 +210,9 @@ export class SyncClient {
       const outcome = await this.unlessTooLarge(() =>
         entry.baseVersion !== undefined ? this.pushArbitrated(id, entry, theirs) : this.pushNewer(id, entry, theirs)
       );
-      if (outcome === "stored") pushed += 1;
-      if (outcome === "conflict") conflicts += 1;
+      if (outcome === "stored") done.pushed += 1;
+      if (outcome === "conflict") done.conflicts += 1;
     }
-    return { pushed, conflicts };
   }
 
   /** One record that is too large doesn't keep the others here. */

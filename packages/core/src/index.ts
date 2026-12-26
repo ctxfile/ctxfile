@@ -242,6 +242,7 @@ export {
 export { MemoryStore, type MemoryListScope, type MemoryListStatus } from "./storage/memory-store.js";
 export {
   RecordTooLargeError,
+  RelayBusyError,
   RelayConflictError,
   SyncClient,
   type LocalBlobSource,

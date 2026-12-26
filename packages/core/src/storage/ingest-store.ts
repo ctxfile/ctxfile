@@ -891,13 +891,17 @@ export class IngestStore {
 
   /** What the vault got no details of while the thread was private is newer now than what it has. */
   private shareAgain(root: string, threadId: number): void {
-    const others = this.db.prepare("SELECT id, session_id FROM ingest_sessions WHERE thread_id = ? AND other_at > 0").all(threadId) as {
+    const others = this.db.prepare("SELECT id, harness, session_id FROM ingest_sessions WHERE thread_id = ? AND other_at > 0").all(threadId) as {
       id: number;
+      harness: string;
       session_id: string;
     }[];
     const { title } = this.db.prepare("SELECT title FROM threads WHERE id = ?").get(threadId) as { title: string };
-    for (const { id, session_id } of others) {
-      this.db.prepare("UPDATE OR IGNORE ingest_sessions SET session_id = ?, other_at = 0 WHERE id = ?").run(ownSessionId(session_id, title), id);
+    const isTaken = this.db.prepare("SELECT 1 FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?");
+    for (const { id, harness, session_id } of others) {
+      let own = ownSessionId(session_id, title);
+      while (isTaken.get(root, harness, own)) own = ownSessionId(own, title);
+      this.db.prepare("UPDATE ingest_sessions SET session_id = ?, other_at = 0 WHERE id = ?").run(own, id);
     }
     this.db.prepare("UPDATE ingest_sessions SET updated_at = updated_at + 1 WHERE thread_id = ? AND moved_at > 0 AND deleted = 0").run(threadId);
     this.tasks.shareAgain(root, title);
@@ -1246,7 +1250,7 @@ export class IngestStore {
         `UPDATE ingest_sessions SET harness_version = ?, started_at = ?, ended_at = ?, summary = ?,
            key_decisions = ?, files_touched = ?, open_items = ?, thread_id = ?, continues_from = ?,
            handoff = ?, state = ?, gotchas = ?, artifacts = ?, suggested_first_prompt = ?, door = ?,
-           capture_trigger = ?, transcript = COALESCE(?, transcript), updated_at = ?, revision = ?, deleted = ?
+           capture_trigger = ?, transcript = COALESCE(?, transcript), updated_at = ?, other_at = 0, revision = ?, deleted = ?
          WHERE id = ?`
       )
       .run(

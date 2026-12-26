@@ -158,6 +158,40 @@ describe("a session with the id of one in a private thread here", () => {
     expect(a.sessions()).toEqual(["Work: Weekly report."]);
   });
 
+  it("can be removed for good once it took the id over", async () => {
+    const [a, b, c] = [computer("a"), computer("b"), computer("c")];
+    a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_000 });
+    await meet(a, c);
+    a.mark("Diary", true, 1_100);
+    await meet(a, c);
+    b.save({ thread: "Work", id: "monday", summary: "Weekly report.", at: 2_000 });
+    await b.sync();
+    await a.sync();
+    c.remove("monday", 3_000);
+    await meet(c, a, b);
+    a.save({ thread: "Work", id: "monday", summary: "Weekly report again.", at: 4_000 });
+    await meet(a, b, c);
+    a.remove("monday", 5_000);
+    await meet(a, b, c);
+    expect([a, b, c].map(({ sessions }) => sessions())).toEqual([[], [], []]);
+  });
+
+  it("keeps both once the private thread is shared, even if its new id is taken as well", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save({ thread: "Secret", id: "monday", summary: "Hush.", at: 1_000 });
+    a.mark("Secret", true, 1_100);
+    a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_200 });
+    a.store.remove(root, a.store.list(root).find(({ threadTitle }) => threadTitle === "Secret")!.id, 1_300);
+    a.save({ thread: "Diary", id: "monday", summary: "I am ill.", at: 1_400 });
+    a.mark("Diary", true, 1_500);
+    b.save({ thread: "Work", id: "monday", summary: "Weekly report.", at: 2_000 });
+    await meet(b, a);
+    a.mark("Diary", false, 3_000);
+    await meet(a, b);
+    const all = ["Diary: Dear diary.", "Diary: I am ill.", "Work: Weekly report."];
+    expect([a.sessions(), b.sessions()]).toEqual([all, all]);
+  });
+
   it("takes nothing out of a private thread by the id that it got here either", () => {
     const a = computer("a");
     a.save({ thread: "Diary", id: "monday", summary: "Dear diary.", at: 1_000 });
