@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { checkIdentity, validPublisher, containsLocalPath, telltaleFolder } from "./release-identity.mjs";
 
 const team = "T3ST123456";
@@ -79,7 +79,8 @@ test.each([false, true])("reads the app it is given, also through a link (older 
     const link = join(folder, "check.mjs");
     symlinkSync(script, link);
     for (const path of [script, link]) assert.equal(run({ args: [app], older, path }).status, 0);
-    writeFileSync(join(app, "program"), homedir() + "/Projects/File.swift");
+    // The folder it looks for is another one on GitHub's computers.
+    writeFileSync(join(app, "program"), telltaleFolder(homedir(), dirname(import.meta.dirname)) + "/Sources/File.swift");
     for (const path of [script, link]) {
       const result = run({ args: [app], older, path });
       assert.notEqual(result.status, 0);
