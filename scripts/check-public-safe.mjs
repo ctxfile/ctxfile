@@ -19,8 +19,29 @@ const FORBIDDEN = [
 ];
 
 const LEAKS = [
-  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/]{4}/, why: "a private key" },
-  { re: /\bsk-(?:ant-|proj-|or-)[\w-]{32,}|\bgh[pousr]_\w{36}|\bnpm_[A-Za-z0-9]{36}|\bAKIA[0-9A-Z]{16}\b|\bxai-\w{40,}/, why: "an access token" },
+  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/]{4}|MC4CAQAwBQYDK2VwBCIEI[A-Za-z0-9+/]{43}/, why: "a private key" },
+  // The kinds that ctxfile itself redacts (packages/core/src/redact.ts). A key
+  // has digits in it; a made-up "sk-your-key-goes-here" has none.
+  {
+    re: new RegExp(
+      [
+        /\bsk-(?:ant-|proj-|or-)[\w-]{32,}/,
+        /\bsk-(?=[\w-]*\d)[\w-]{20,}/,
+        /\bgh[pousr]_\w{20,}/,
+        /\bgithub_pat_\w{20,}/,
+        /\bctx_[\w-]{43}(?![\w-])/,
+        /\bnpm_[A-Za-z0-9]{36}/,
+        /\bAKIA[0-9A-Z]{16}\b/,
+        /\bxai-\w{40,}/,
+        /\b(?:ntn|secret)_[A-Za-z0-9]{20,}\b/,
+        /\bxox[baprs]-[A-Za-z0-9-]{8,}/,
+        /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/,
+      ]
+        .map((kind) => kind.source)
+        .join("|")
+    ),
+    why: "an access token",
+  },
   { re: /(?:\/Users\/|\/home\/|\b[A-Z]:\\+Users\\+)(?!(?:me|you|user|username|name)\b)[\w.-]+[/\\]/, why: "a path on the computer that built it" },
   { re: /\bpolar\.sh\b|\bctxfile-fulfillment\b/, why: "the former shop" },
 ];

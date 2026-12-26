@@ -110,6 +110,8 @@ export interface CreateVaultOptions {
   mode: "standard" | "strict";
   passphrase: string;
   kdf?: KdfParams;
+  /** The operator's one-time code, for a relay that is not open to everyone. */
+  invite?: string;
   configPath?: string;
   fetchImpl?: typeof fetch;
 }
@@ -128,6 +130,7 @@ export async function createVault(options: CreateVaultOptions): Promise<{ config
 
   const createResponse = await relayRequest(fetchImpl, options.relayUrl, "/v1/vaults", {
     method: "POST",
+    token: options.invite,
     body: JSON.stringify({
       name: options.name,
       mode: options.mode,

@@ -46,7 +46,7 @@ describe("tasks through the relay (Grok -> vault -> ChatGPT, approved at the des
 
   beforeAll(async () => {
     dirs = [mkdtempSync(path.join(os.tmpdir(), "cb-relay-tasks-")), mkdtempSync(path.join(os.tmpdir(), "cb-relay-tasks-desk-"))];
-    const ctx = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, orgId: "org-tasks" }, {}));
+    const ctx = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, registration: "open", orgId: "org-tasks" }, {}));
     hub = { ctx, running: await startRelay(ctx) };
     desk = new IngestStore(path.join(dirs[1] as string, "ingest.db"));
     vault = (
@@ -171,6 +171,12 @@ describe("tasks through the relay (Grok -> vault -> ChatGPT, approved at the des
   it("honors a thread freeze made at the desk", async () => {
     const sync = await openVaultSync(vault, PASSPHRASE, desk, root);
     await sync.sync();
+    // The desk doesn't know of this task yet when the user freezes the thread there.
+    // Posted with a token of its own, because each may only post a few a minute.
+    const token = hub.ctx.db.createToken(vault.vaultId, "another chat", ["read:tasks", "write:tasks"]);
+    const posted = await call(await client("connectors-manager", token), "post_task", { thread: "Q4 leads", title: "Call the leads", instructions: "x", assignee: "chatgpt" });
+    const running = String(posted.structuredContent?.task_id);
+    expect((await call(await client("chatgpt"), "update_task", { task_id: running, action: "claim" })).isError ?? false).toBe(false);
     const key = loadOrCreateApprovalKey(dirs[1] as string);
     const frozen = desk.tasks.freezeThread(root, "Q4 leads", true, {
       now: Date.now(),
@@ -178,8 +184,15 @@ describe("tasks through the relay (Grok -> vault -> ChatGPT, approved at the des
       signer: { key_id: key.keyId, public_key: key.publicKey, sign: key.sign },
     });
     expect(frozen).not.toBeNull();
-    await sync.sync();
+    await sync.push();
     const grok = await client("connectors-manager");
+    const chatgpt = await client("chatgpt");
+    for (const more of [{ action: "claim" }, { action: "renew" }, { action: "request_approval", effect: { capability: "send:message", summary: "Send 12 emails", details: "To the 12 leads" } }]) {
+      const stopped = await call(chatgpt, "update_task", { task_id: running, ...more });
+      expect(stopped.isError, more.action).toBe(true);
+      expect(stopped.content[0]!.text, more.action).toContain("frozen");
+    }
+    expect((await call(chatgpt, "update_task", { task_id: running, action: "release" })).isError ?? false).toBe(false);
     const refused = await call(grok, "post_task", { thread: "Q4 leads", title: "One more", instructions: "x", assignee: "any" });
     expect(refused.isError).toBe(true);
     expect(refused.content[0]!.text).toContain("frozen");

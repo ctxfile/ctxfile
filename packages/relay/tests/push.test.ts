@@ -187,7 +187,7 @@ describe("push end to end: approve at the desk, the agent's webhook fires", () =
   beforeAll(async () => {
     dirs = [mkdtempSync(path.join(os.tmpdir(), "cb-push-relay-")), mkdtempSync(path.join(os.tmpdir(), "cb-push-desk-"))];
     const ctx = createRelayContext(
-      loadRelayConfig({ dataDir: dirs[0], port: 0, orgId: "org-push", pushAllowHttp: true, pushAllowPrivate: true }, {})
+      loadRelayConfig({ dataDir: dirs[0], port: 0, registration: "open", orgId: "org-push", pushAllowHttp: true, pushAllowPrivate: true }, {})
     );
     hub = { ctx, running: await startRelay(ctx) };
     // Tests drive delivery with explicit tick() calls; the background timer

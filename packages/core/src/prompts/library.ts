@@ -17,7 +17,7 @@ export interface PlaybookEntry {
   title: string;
   /** The reusable prompt body (encrypted at rest). */
   prompt: string;
-  /** Where it came from: thread/sessions distilled and by which model. */
+  /** Where it came from: thread/sessions distilled and by which model. Plaintext like the title, and redacted. */
   provenance: string;
   createdAt: string;
 }
@@ -58,7 +58,7 @@ export class PlaybookLibrary extends EncryptedTable<Row> {
       id: randomUUID(),
       title: redactContent(entry.title).text.slice(0, 120),
       prompt: redactContent(entry.prompt).text,
-      provenance: entry.provenance,
+      provenance: redactContent(entry.provenance).text,
       createdAt: new Date().toISOString(),
     };
     const row = { id: full.id, title: full.title, provenance: full.provenance, created_at: full.createdAt };

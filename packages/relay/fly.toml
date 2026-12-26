@@ -1,24 +1,29 @@
-# Fly.io deployment of the relay. To run your own, change the app name below.
-# The relay then tells others to reach it at https://<app name>.fly.dev; with a
-# domain of your own, add  --env CTXFILE_RELAY_PUBLIC_URL=https://...  to the
-# deploy. The Dockerfile needs the REPO ROOT as its build context (it COPYs packages/core), so deploy
-# from the repo root with an explicit context and Dockerfile path:
-#   fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile
+# Fly.io deployment of the relay. To run your own, change the app name below and
+# set it once for the commands in this file:
+#   export APP=<your app name>
+# The relay then tells others to reach it at https://<your app name>.fly.dev;
+# with a domain of your own, add  --env CTXFILE_RELAY_PUBLIC_URL=https://...  to
+# the deploy. The Dockerfile needs the REPO ROOT as its build context (it COPYs
+# packages/core), so deploy from the repo root with an explicit context and
+# Dockerfile path:
+#   fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile -a "$APP"
 # Prereqs: fly app + volume, then
-#   fly secrets set CTXFILE_RELAY_ORG=org-ctxfile
-#   fly secrets set CTXFILE_RELAY_MASTER_KEY="$(openssl rand -base64 32)" -a ctxfile-relay
+#   fly secrets set CTXFILE_RELAY_ORG=org-yourco -a "$APP"
+#   fly secrets set CTXFILE_RELAY_MASTER_KEY="$(openssl rand -base64 32)" -a "$APP"
 # The master key wraps every Standard vault's data key. As a Fly secret it
 # never lands on the relay_data volume or its snapshots. The relay refuses to
 # start without it (CTXFILE_RELAY_REQUIRE_SECRET_KEY below), so a forgotten
 # secret fails the health check and the deploy rolls back instead of quietly
 # minting a key file on the volume.
 # Moving off an older key file (first deploy with this setting), once:
-#   fly ssh console -a ctxfile-relay -C "node /app/packages/relay/dist/cli.js keyring rewrap"
-#   fly ssh console -a ctxfile-relay -C "node /app/packages/relay/dist/cli.js keyring retire-file"
+#   fly ssh console -a "$APP" -C "node /app/packages/relay/dist/cli.js keyring rewrap"
+#   fly ssh console -a "$APP" -C "node /app/packages/relay/dist/cli.js keyring retire-file"
 # Rotating later: set the new key, put the old one in
 # CTXFILE_RELAY_MASTER_KEY_PREVIOUS, run 'keyring rewrap', then drop PREVIOUS.
-# Registration is closed in [env]. Set it to "open" only while you create your
-# own vaults, so nobody else can.
+# Registration is closed in [env]: a new vault needs an invite, so nobody else
+# can put one on your relay. Print a code (one vault, within 24 hours) with
+#   fly ssh console -a "$APP" -C "node /app/packages/relay/dist/cli.js vaults invite"
+# and set CTXFILE_VAULT_INVITE to it where you run 'ctxfile vault create'.
 
 app = "ctxfile-relay"
 primary_region = "iad"

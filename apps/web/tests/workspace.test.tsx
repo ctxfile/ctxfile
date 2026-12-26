@@ -141,6 +141,26 @@ it("keeps an unpublished installer off the homepage and links a configured relea
   }
 });
 
+it("offers a configured Mac release on its page, with its checksum and exact source, instead of the preview", async () => {
+  const release = "https://github.com/ctxfile/ctxfile/releases/download/mac-v0.4.0/ctxfile.dmg";
+  try {
+    vi.stubEnv("NEXT_PUBLIC_MAC_DMG_URL", release);
+    vi.stubEnv("NEXT_PUBLIC_MAC_SHA256", "f".repeat(64));
+    const { default: MacPage } = await import("../app/mac/page");
+    render(<MacPage />);
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("link", { name: "Download for Mac" }).getAttribute("href")).toBe(release);
+    expect(main.getByText("f".repeat(64))).toBeTruthy();
+    expect(main.getByRole("link", { name: "Source code" }).getAttribute("href")).toBe(
+      "https://github.com/ctxfile/ctxfile/tree/mac-v0.4.0/clients/mac",
+    );
+    expect(main.queryByText("Mac preview", { exact: true })).toBeNull();
+    expect(main.queryByRole("link", { name: "Build it from source" })).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("uses same-origin first-party artwork for the five provider sign-ins", async () => {
   const { default: Providers } = await import("../app/docs/providers/page");
   render(<Providers />);

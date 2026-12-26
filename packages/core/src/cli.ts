@@ -120,6 +120,7 @@ threads:
 vault (the encrypted Sync vault on a relay; passphrase via CTXFILE_VAULT_PASSPHRASE):
   create            --relay <url> --name <n> [--mode standard|strict]
                     Creates the vault, prints the ONE-TIME recovery code
+                    (the relay operator's invite via CTXFILE_VAULT_INVITE)
   join              --relay <url> --token <t>  Adds this device to a vault
   recover           Reset a lost passphrase using the recovery code (device
                     token required; recovery code via CTXFILE_VAULT_RECOVERY_CODE,
@@ -518,6 +519,7 @@ async function runVault(argv: string[]): Promise<void> {
       name: args.name,
       mode: args.mode ?? "standard",
       passphrase,
+      invite: process.env.CTXFILE_VAULT_INVITE?.trim(),
     });
     console.error(`ctxfile: vault "${config.name}" created (${config.mode}) at ${config.relayUrl}`);
     console.error(`  config: ${DEFAULT_VAULT_CONFIG_PATH} (mode 600; the token inside is a secret)`);

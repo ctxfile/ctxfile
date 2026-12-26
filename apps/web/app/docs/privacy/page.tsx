@@ -114,7 +114,8 @@ export default function Privacy() {
         in your OS keychain, not on disk next to the data. If ctxfile can&apos;t reach a keychain when it first
         needs a key, for example on a server, it keeps the key in <code>~/.ctxfile/memory.key</code>, a file only
         your user can read. Protect that file like the data itself. Every entry records its provenance: which tool wrote
-        it, when, and from what source.
+        it, when, and from what source. A playbook&apos;s title and source are not encrypted (the source names the
+        thread it came from), nor are a memory entry&apos;s agent name, kind, source and date.
       </p>
 
       <h2>The device approval key</h2>

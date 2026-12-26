@@ -1,17 +1,21 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadRelayConfig, type RelayConfigOverrides } from "./config.js";
 import { redeemFederatedGrant } from "./federation.js";
-import { createRelayContext, startRelay } from "./http.js";
+import { issueFederationGrant, issueHandoffGrant, recipientAdvice } from "./grants.js";
+import { createRelayContext, startRelay, type RelayContext } from "./http.js";
 import { newMasterKey } from "./keyring.js";
 import { keyringStatus, retireKeyFile, rewrapAll } from "./keyring-admin.js";
 import { relayGateStats } from "./stats.js";
-import { DEVICE_SCOPES } from "./store.js";
+import { DEVICE_SCOPES, type VaultRow } from "./store.js";
 import { VERSION } from "./version.js";
 
 const USAGE = `ctxfile-relay v${VERSION} — the ctxfile relay / self-hosted hub
 
 Usage: ctxfile-relay start [options]          Run the relay (default command)
        ctxfile-relay vaults                   List vaults on this hub
+       ctxfile-relay vaults invite [--hours 24]
+                                              Print a code that lets its holder create one vault
+                                              (they set CTXFILE_VAULT_INVITE)
        ctxfile-relay vaults delete --vault <id> --confirm <id>
                                               Delete a vault and everything stored for it
        ctxfile-relay keyring new              Print a fresh master key (for CTXFILE_RELAY_MASTER_KEY)
@@ -35,7 +39,9 @@ Options (start):
   --host <h>          Bind address (default 127.0.0.1; env CTXFILE_RELAY_HOST)
   --data-dir <d>      State directory (default ~/.ctxfile-relay; env CTXFILE_RELAY_DATA)
   --org <id>          Org identity id (default org-local; env CTXFILE_RELAY_ORG)
-  --registration <m>  open|closed (default open; env CTXFILE_RELAY_REGISTRATION)
+  --registration <m>  closed|open (default closed: a new vault needs an invite;
+                      open: anyone who reaches the relay can create one and keep
+                      it; env CTXFILE_RELAY_REGISTRATION)
 
 All state (SQLite, org identity) lives in the data dir: one folder to
 volume-mount in Docker, one folder to back up. The master key that wraps
@@ -78,6 +84,15 @@ function overridesFrom(flags: Flags): RelayConfigOverrides {
   };
 }
 
+/** The vault a command names. A running relay does not see what is written to another data folder. */
+function vaultHere({ db, config }: RelayContext, vaultId: string): VaultRow {
+  const vault = db.getVault(vaultId);
+  if (vault) return vault;
+  throw new Error(
+    `no vault ${vaultId} in ${config.dataDir}. Use the data folder that the relay runs with (--data-dir, or CTXFILE_RELAY_DATA); 'ctxfile-relay vaults' lists what is in it`
+  );
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const command = argv[0] && !argv[0].startsWith("--") ? argv[0] : "start";
@@ -96,6 +111,9 @@ async function main(): Promise<void> {
     console.error(`ctxfile-relay v${VERSION} (org "${ctx.org.orgId}") on ${running.publicUrl}`);
     console.error(`  MCP endpoint: ${running.publicUrl}/mcp (bearer: vault or grant token)`);
     console.error(`  data dir: ${config.dataDir} · registration: ${config.registration} · keyring: ${ctx.keyring.name}`);
+    if (config.registration === "closed" && ctx.db.listVaults().length === 0) {
+      console.error("  no vault yet: 'ctxfile-relay vaults invite' (with the same data dir) prints a code for creating one");
+    }
     console.error("  Standard vaults serve the MCP tools (context, threads, memory, tasks); strict vaults sync ciphertext only.");
     const shutdown = (): void => {
       void running.close().then(() => process.exit(0));
@@ -135,6 +153,17 @@ async function main(): Promise<void> {
       console.error("ctxfile-relay: relay-master.key overwritten and deleted; the master key now lives only in your secret store");
       return;
     }
+    if (command === "vaults" && sub === "invite") {
+      const hours = Number(flags.hours ?? 24);
+      if (!(hours >= 1 && hours <= 168)) throw new Error("--hours must be a number from 1 to 168");
+      const invite = ctx.db.createVaultInvite(Date.now() + hours * 3_600_000);
+      ctx.db.audit({ actor: "cli", action: "vault.invite", detail: { hours } });
+      process.stdout.write(`${invite}\n`);
+      console.error(
+        `ctxfile-relay: this code creates one vault, within ${hours} hours. On the device: set CTXFILE_VAULT_INVITE to it, then run ctxfile vault create --relay <url> --name <name>`
+      );
+      return;
+    }
     if (command === "vaults") {
       for (const vault of ctx.db.listVaults()) {
         process.stdout.write(`${vault.id}  "${vault.name}"  ${vault.mode}  created ${new Date(vault.created_at).toISOString()}\n`);
@@ -154,8 +183,9 @@ async function main(): Promise<void> {
     if (command === "tokens" && sub === "create") {
       if (!flags.vault || !flags.name) throw new Error("tokens create requires --vault and --name");
       const scopes = (flags.scopes ?? DEVICE_SCOPES.join(",")).split(",").map((s) => s.trim());
-      const token = ctx.db.createToken(flags.vault, flags.name, scopes);
-      ctx.db.audit({ vaultId: flags.vault, actor: "cli", action: "token.create", detail: { name: flags.name, scopes } });
+      const vault = vaultHere(ctx, flags.vault);
+      const token = ctx.db.createToken(vault.id, flags.name, scopes);
+      ctx.db.audit({ vaultId: vault.id, actor: "cli", action: "token.create", detail: { name: flags.name, scopes } });
       process.stdout.write(`${token}\n`);
       console.error("ctxfile-relay: token printed once above; store it in a password manager");
       return;
@@ -169,18 +199,11 @@ async function main(): Promise<void> {
     }
     if (command === "grants" && sub === "issue") {
       if (!flags.vault || !flags.thread) throw new Error("grants issue requires --vault and --thread");
-      const permission = flags.permission === "read+ingest" ? "read+ingest" : "read";
-      const days = Math.min(Math.max(Number(flags.days ?? 7), 1), 90);
-      const token = ctx.db.createToken(flags.vault, `grant:${flags.thread}`, [], {
-        kind: "grant",
-        grantThread: flags.thread,
-        grantPermission: permission,
-        expiresAt: Date.now() + days * 86_400_000,
-      });
-      ctx.db.audit({ vaultId: flags.vault, actor: "cli", action: "grant.issue", detail: { thread: flags.thread, permission, days } });
-      process.stdout.write(`${token}\n`);
+      const vault = vaultHere(ctx, flags.vault);
+      const issued = issueHandoffGrant(ctx.db, vault, "cli", { thread: flags.thread, permission: flags.permission, days: flags.days });
+      process.stdout.write(`${issued.token}\n`);
       console.error(
-        `ctxfile-relay: handoff grant for thread "${flags.thread}" (${permission}, ${days}d). Recipient adds ${ctx.publicUrl}/mcp with this bearer token.`
+        `ctxfile-relay: handoff grant for thread "${issued.thread}" (${issued.permission}, ${issued.days}d). ${recipientAdvice(ctx.publicUrl)}`
       );
       return;
     }
@@ -200,33 +223,14 @@ async function main(): Promise<void> {
       if (!flags.vault || !flags.thread || !flags.audience) {
         throw new Error("federation issue requires --vault, --thread, and --audience");
       }
-      // Issue through the same code path HTTP uses, without the server: sign
-      // and persist directly.
-      const { randomUUID } = await import("node:crypto");
-      const { signGrantDoc } = await import("./org.js");
-      const doc = {
-        gid: randomUUID(),
-        issuer_org: ctx.org.orgId,
-        issuer_url: flags.url ?? ctx.publicUrl,
-        audience_org: flags.audience,
-        vault_id: flags.vault,
-        thread_title: flags.thread,
-        permission: (flags.permission === "read+ingest" ? "read+ingest" : "read") as "read" | "read+ingest",
-        exp: Date.now() + Math.min(Math.max(Number(flags.days ?? 7), 1), 90) * 86_400_000,
-      };
-      const sig = signGrantDoc(ctx.org, doc);
-      ctx.db.saveFederationGrant({
-        id: doc.gid,
-        vault_id: doc.vault_id,
-        thread_title: doc.thread_title,
-        audience_org: doc.audience_org,
-        permission: doc.permission,
-        expires_at: doc.exp,
-        doc_json: JSON.stringify(doc),
-        sig_b64: sig,
+      const { grantB64, doc } = issueFederationGrant(ctx, vaultHere(ctx, flags.vault), "cli", {
+        thread: flags.thread,
+        audienceOrg: flags.audience,
+        permission: flags.permission,
+        days: flags.days,
+        issuerUrl: flags.url ?? ctx.publicUrl,
       });
-      ctx.db.audit({ vaultId: doc.vault_id, actor: "cli", action: "federation.issue", detail: { gid: doc.gid, audience: doc.audience_org }, orgId: ctx.org.orgId });
-      process.stdout.write(`${Buffer.from(JSON.stringify({ doc, sig })).toString("base64url")}\n`);
+      process.stdout.write(`${grantB64}\n`);
       console.error(`ctxfile-relay: federation grant for "${doc.thread_title}" -> org "${doc.audience_org}" (expires ${new Date(doc.exp).toISOString()})`);
       return;
     }
@@ -234,7 +238,10 @@ async function main(): Promise<void> {
       const grantB64 = flags.grant ?? (flags["grant-file"] ? readFileSync(flags["grant-file"], "utf8").trim() : undefined);
       if (!grantB64 || !flags.into) throw new Error("federation redeem requires --grant (or --grant-file) and --into <vault-id>");
       const result = await redeemFederatedGrant({ db: ctx.db, keyring: ctx.keyring, org: ctx.org, grantB64, targetVaultId: flags.into });
-      console.error(`ctxfile-relay: imported thread "${result.thread}" (${result.imported} records) into vault ${flags.into}`);
+      console.error(
+        `ctxfile-relay: imported thread "${result.thread}" (${result.imported} new or changed records) into vault ${flags.into}` +
+          (result.skipped > 0 ? `; left out ${result.skipped} that are not part of this thread or cannot be read` : "")
+      );
       return;
     }
     if (command === "stats") {
@@ -266,7 +273,8 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
+/** Settles when the command is done, or the relay listens. */
+export const finished = main().catch((error: unknown) => {
   console.error(`ctxfile-relay: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 });

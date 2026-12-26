@@ -136,7 +136,7 @@ describe("relay master key", () => {
 describe("vault deletion", () => {
   it("deletes from a device with ctxfile's deleteVault", async () => {
     const dir = tempDir();
-    const ctx = createRelayContext(loadRelayConfig({ dataDir: dir, port: 0 }, {}));
+    const ctx = createRelayContext(loadRelayConfig({ dataDir: dir, port: 0, registration: "open" }, {}));
     const running = await startRelay(ctx);
     try {
       const { config } = await createVault({
@@ -161,7 +161,7 @@ describe("vault deletion", () => {
   it("deletes everything stored for a vault, only with a full token and an explicit confirmation", async () => {
     const dir = tempDir();
     const ctx = createRelayContext(
-      loadRelayConfig({ dataDir: dir, port: 0, keyring: { secret: newMasterKey(), previous: [], requireSecret: true } }, {})
+      loadRelayConfig({ dataDir: dir, port: 0, registration: "open", keyring: { secret: newMasterKey(), previous: [], requireSecret: true } }, {})
     );
     const running = await startRelay(ctx);
     try {

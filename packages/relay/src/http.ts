@@ -3,6 +3,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { approvalKeyId, type SyncBlobMeta, type TaskRecord } from "ctxfile";
 import { relayPublicUrl, type RelayConfig } from "./config.js";
+import { isPrivateThread, threadForPartner } from "./federation.js";
+import { GrantRefused, issueFederationGrant, issueHandoffGrant, mcpUrlFor, type GrantRequest } from "./grants.js";
 import { loadKeyring, type MasterKeyring } from "./keyring.js";
 import {
   createVaultMcpServer,
@@ -14,14 +16,13 @@ import {
 } from "./mcp.js";
 import {
   loadOrCreateOrgIdentity,
-  signGrantDoc,
   verifyGrantSig,
   verifyRedemption,
   type FederationGrantDoc,
   type OrgIdentity,
 } from "./org.js";
 import { PushService, type AddTargetInput } from "./push.js";
-import { RelayDb, type TokenRow, type VaultRow } from "./store.js";
+import { RelayDb, type NewVault, type TokenRow, type VaultRow } from "./store.js";
 import { clearViewCache, loadVaultPayloads, unwrapDataKey } from "./vault-view.js";
 import { VERSION } from "./version.js";
 
@@ -40,6 +41,9 @@ const BLOB_WRITES_PER_MINUTE = 120;
 /** Open (self-host) registration: cap vault creation per source address so an
     unauthenticated relay cannot be flooded into minting vaults and tokens. */
 const VAULT_CREATES_PER_HOUR = 10;
+/** Anybody can send a grant that this hub never signed, and each refusal is an
+    audit row, so those are capped per source address too. */
+const UNSIGNED_REDEEMS_PER_MINUTE = 30;
 /** Bounds on the in-memory MCP session map so init-without-close cannot grow
     it without limit; idle sessions are swept on an interval. */
 const MAX_MCP_SESSIONS = 1000;
@@ -95,6 +99,11 @@ export interface RunningRelay {
   close(): Promise<void>;
 }
 
+function bearerOf(req: http.IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  return header?.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : null;
+}
+
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -139,6 +148,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   >();
   const blobWriteTimestamps = new Map<string, number[]>();
   const vaultCreateTimestamps = new Map<string, number[]>();
+  const redeemTimestamps = new Map<string, number[]>();
   const mcpWriteTimestamps = new Map<string, number[]>();
   const taskPostTimestamps = new Map<string, number[]>();
   let boundPort = config.port;
@@ -162,19 +172,16 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   };
 
   const authenticate = (req: http.IncomingMessage, presented?: string): AuthedRequest | null => {
-    let raw = presented;
-    if (raw === undefined) {
-      const header = req.headers.authorization;
-      if (typeof header !== "string" || !header.startsWith("Bearer ")) return null;
-      raw = header.slice("Bearer ".length).trim();
-    }
+    const raw = presented ?? bearerOf(req);
+    if (raw === null) return null;
     const token = db.resolveToken(raw);
     if (!token) return null;
     const vault = db.getVault(token.vault_id);
     if (!vault) return null;
+    // Whatever else its row says, a grant token is never a device token.
     const grant: GrantScope | undefined =
-      token.kind === "grant" && token.grant_thread
-        ? { thread: token.grant_thread, permission: token.grant_permission ?? "read", grantName: token.name }
+      token.kind === "grant"
+        ? { thread: token.grant_thread ?? "", permission: token.grant_permission ?? "read", grantName: token.name }
         : undefined;
     return { token, vault, scopes: JSON.parse(token.scopes) as string[], grant };
   };
@@ -219,13 +226,15 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/vaults" && method === "POST") {
-      if (config.registration === "closed") {
-        json(res, 403, { error: "vault registration is closed on this relay" });
-        return;
-      }
+      const invite = bearerOf(req) ?? "";
+      const refuse = (): void =>
+        json(res, 403, {
+          error: "a new vault here needs an invite: the operator runs 'ctxfile-relay vaults invite', you set CTXFILE_VAULT_INVITE to the code",
+        });
+      if (config.registration === "closed" && !db.inviteHolds(invite)) return refuse();
       // Open registration is unauthenticated by design (self-host/local); cap
       // it per source address so it cannot be flooded into minting vaults.
-      if (!withinWindow(vaultCreateTimestamps, clientAddr(req), Date.now(), 3_600_000, VAULT_CREATES_PER_HOUR, true)) {
+      if (config.registration === "open" && !withinWindow(vaultCreateTimestamps, clientAddr(req), Date.now(), 3_600_000, VAULT_CREATES_PER_HOUR, true)) {
         json(res, 429, { error: "vault creation rate limit reached; retry later" });
         return;
       }
@@ -247,7 +256,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 400, { error: "vault create requires name, mode (standard|strict), salt_b64, wrapped_passphrase_b64, wrapped_recovery_b64" });
         return;
       }
-      const { vault, token } = db.createVault({
+      const input: NewVault = {
         name: body.name.slice(0, 120),
         mode: body.mode,
         salt_b64: body.salt_b64,
@@ -255,14 +264,19 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         kdf_mem: body.kdf?.mem_limit ?? null,
         wrapped_passphrase_b64: body.wrapped_passphrase_b64,
         wrapped_recovery_b64: body.wrapped_recovery_b64,
-      });
-      db.audit({ vaultId: vault.id, actor: "registration", action: "vault.create", detail: { mode: vault.mode } });
+      };
+      const created = config.registration === "open" ? db.createVault(input) : db.createInvitedVault(invite, input);
+      if (!created) return refuse();
+      const { vault, token } = created;
+      db.audit({ vaultId: vault.id, actor: config.registration === "open" ? "registration" : "invite", action: "vault.create", detail: { mode: vault.mode } });
       json(res, 200, { vault_id: vault.id, token });
       return;
     }
 
     if (pathname === "/v1/federation/redeem" && method === "POST") {
-      await handleFederationRedeem(ctx, req, res);
+      await handleFederationRedeem(ctx, req, res, () =>
+        withinWindow(redeemTimestamps, clientAddr(req), Date.now(), 60_000, UNSIGNED_REDEEMS_PER_MINUTE, true)
+      );
       return;
     }
 
@@ -481,30 +495,22 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 403, { error: "grant issuance requires a device token with write:sessions" });
         return;
       }
-      if (vault.mode !== "standard") {
-        json(res, 400, { error: "handoff grants need a standard vault; a strict vault cannot be served by the relay" });
-        return;
-      }
-      const body = (await readBody(req)) as { thread?: string; days?: number; permission?: string };
-      if (!body.thread) {
-        json(res, 400, { error: "grant requires thread (the thread title to share)" });
-        return;
-      }
-      const permission = body.permission === "read+ingest" ? "read+ingest" : "read";
-      const days = Math.min(Math.max(body.days ?? 7, 1), 90);
-      const expiresAt = Date.now() + days * 86_400_000;
-      const grantToken = db.createToken(vault.id, `grant:${body.thread}`, [], {
-        kind: "grant",
-        grantThread: body.thread,
-        grantPermission: permission,
-        expiresAt,
+      const issued = issueHandoffGrant(db, vault, token.name, (await readBody(req)) as GrantRequest);
+      json(res, 200, {
+        grant_token: issued.token,
+        thread: issued.thread,
+        permission: issued.permission,
+        expires_at: issued.expiresAt,
+        mcp_url: mcpUrlFor(ctx.publicUrl),
       });
-      db.audit({ vaultId: vault.id, actor: token.name, action: "grant.issue", detail: { thread: body.thread, permission, days } });
-      json(res, 200, { grant_token: grantToken, thread: body.thread, permission, expires_at: expiresAt, mcp_url: `${ctx.publicUrl}/mcp` });
       return;
     }
 
     if (pathname === "/v1/grants" && method === "GET") {
+      if (!canRead) {
+        json(res, 403, { error: "token lacks read:context" });
+        return;
+      }
       const rows = db
         .listTokens(vault.id)
         .filter((t) => t.kind === "grant")
@@ -539,38 +545,9 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 403, { error: "federation grants require a device token with write:sessions" });
         return;
       }
-      if (vault.mode !== "standard") {
-        json(res, 400, { error: "federation requires a standard vault on the issuing hub" });
-        return;
-      }
-      const body = (await readBody(req)) as { thread?: string; audience_org?: string; days?: number; permission?: string };
-      if (!body.thread || !body.audience_org) {
-        json(res, 400, { error: "federation grant requires thread and audience_org" });
-        return;
-      }
-      const doc: FederationGrantDoc = {
-        gid: randomUUID(),
-        issuer_org: ctx.org.orgId,
-        issuer_url: ctx.publicUrl,
-        audience_org: body.audience_org,
-        vault_id: vault.id,
-        thread_title: body.thread,
-        permission: body.permission === "read+ingest" ? "read+ingest" : "read",
-        exp: Date.now() + Math.min(Math.max(body.days ?? 7, 1), 90) * 86_400_000,
-      };
-      const sig = signGrantDoc(ctx.org, doc);
-      db.saveFederationGrant({
-        id: doc.gid,
-        vault_id: vault.id,
-        thread_title: doc.thread_title,
-        audience_org: doc.audience_org,
-        permission: doc.permission,
-        expires_at: doc.exp,
-        doc_json: JSON.stringify(doc),
-        sig_b64: sig,
-      });
-      db.audit({ vaultId: vault.id, actor: token.name, action: "federation.issue", detail: { gid: doc.gid, audience: doc.audience_org, thread: doc.thread_title }, orgId: ctx.org.orgId });
-      json(res, 200, { grant_b64: Buffer.from(JSON.stringify({ doc, sig })).toString("base64url") });
+      const body = (await readBody(req)) as GrantRequest & { audience_org?: unknown };
+      const issued = issueFederationGrant(ctx, vault, token.name, { ...body, audienceOrg: body.audience_org, issuerUrl: ctx.publicUrl });
+      json(res, 200, { grant_b64: issued.grantB64 });
       return;
     }
 
@@ -646,6 +623,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/audit" && method === "GET") {
+      if (!canRead) {
+        json(res, 403, { error: "token lacks read:context" });
+        return;
+      }
       json(res, 200, { audit: db.auditRows(vault.id) });
       return;
     }
@@ -749,6 +730,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
   const httpServer = http.createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
+      if (error instanceof GrantRefused) {
+        json(res, 400, { error: error.message });
+        return;
+      }
       console.error(`ctxfile-relay: ${error instanceof Error ? error.message : String(error)}`);
       if (!res.headersSent) json(res, 500, { error: "internal error" });
       else res.end();
@@ -760,7 +745,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     httpServer.listen(config.port, config.host, () => resolve());
   });
   boundPort = (httpServer.address() as AddressInfo).port;
-  const publicUrl = ctx.publicUrl.includes(":0") ? `http://${config.host}:${boundPort}` : ctx.publicUrl;
+  const publicUrl = ctx.publicUrl === relayPublicUrl(config) ? relayPublicUrl({ host: config.host, port: boundPort }) : ctx.publicUrl;
   ctx.publicUrl = publicUrl;
 
   return {
@@ -774,6 +759,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         await entry.server.close().catch(() => undefined);
       }
       sessions.clear();
+      clearViewCache();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     },
   };
@@ -781,55 +767,63 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
 /** Org-to-org redemption: no bearer, authenticated entirely by signatures —
     ours on the grant, the trusted audience org's on the redemption. */
-async function handleFederationRedeem(ctx: RelayContext, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+async function handleFederationRedeem(
+  ctx: RelayContext,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  mayRefuseUnsigned: () => boolean
+): Promise<void> {
   const { db } = ctx;
-  const body = (await readBody(req)) as { grant_b64?: string; requester_org?: string; redemption_sig_b64?: string };
-  if (!body.grant_b64 || !body.requester_org || !body.redemption_sig_b64) {
+  const body = (await readBody(req)) as { grant_b64?: unknown; requester_org?: unknown; redemption_sig_b64?: unknown };
+  const { grant_b64: grantB64, requester_org: requester, redemption_sig_b64: redemptionSig } = body;
+  if (typeof grantB64 !== "string" || typeof requester !== "string" || typeof redemptionSig !== "string" || !grantB64 || !requester || !redemptionSig) {
     json(res, 400, { error: "redeem requires grant_b64, requester_org, redemption_sig_b64" });
     return;
   }
   let doc: FederationGrantDoc;
   let sig: string;
   try {
-    const decoded = JSON.parse(Buffer.from(body.grant_b64, "base64url").toString("utf8")) as { doc: FederationGrantDoc; sig: string };
+    const decoded = JSON.parse(Buffer.from(grantB64, "base64url").toString("utf8")) as { doc: FederationGrantDoc; sig: string };
     doc = decoded.doc;
     sig = decoded.sig;
+    if (typeof doc.gid !== "string" || typeof sig !== "string") throw new Error("incomplete");
   } catch {
     json(res, 400, { error: "grant_b64 is not a valid grant" });
     return;
   }
+  // Until our own signature on it holds, a grant's claims are a stranger's:
+  // they do not get into a vault's audit, and only a little of them into ours.
+  let vaultId: string | null = null;
+  const actor = `org:${requester.slice(0, 100)}`;
   const deny = (reason: string): void => {
-    db.audit({ vaultId: doc.vault_id, actor: `org:${body.requester_org}`, action: "federation.redeem_denied", detail: { gid: doc.gid, reason }, orgId: ctx.org.orgId });
+    if (vaultId === null && !mayRefuseUnsigned()) {
+      json(res, 429, { error: "too many refused redemptions; retry in a minute" });
+      return;
+    }
+    db.audit({ vaultId, actor, action: "federation.redeem_denied", detail: { gid: doc.gid.slice(0, 64), reason }, orgId: ctx.org.orgId });
     json(res, 403, { error: reason });
   };
   if (doc.issuer_org !== ctx.org.orgId) return deny("grant was not issued by this hub's org");
   if (!verifyGrantSig(ctx.org.publicKeyPem, doc, sig)) return deny("grant signature invalid");
+  vaultId = doc.vault_id;
   const row = db.getFederationGrant(doc.gid);
   if (!row) return deny("unknown grant");
   if (row.revoked_at !== null) return deny("grant revoked");
   if (Date.now() > doc.exp) return deny("grant expired");
-  if (body.requester_org !== doc.audience_org) return deny("requester is not the grant audience");
-  const trustedKey = db.trustedOrgKey(body.requester_org);
-  if (!trustedKey) return deny(`org "${body.requester_org}" is not trusted by this hub; exchange org identities first`);
-  if (!verifyRedemption(trustedKey, doc.gid, body.redemption_sig_b64)) return deny("redemption signature invalid");
+  if (requester !== doc.audience_org) return deny("requester is not the grant audience");
+  const trustedKey = db.trustedOrgKey(requester);
+  if (!trustedKey) return deny(`org "${requester}" is not trusted by this hub; exchange org identities first`);
+  if (!verifyRedemption(trustedKey, doc.gid, redemptionSig)) return deny("redemption signature invalid");
 
   const vault = db.getVault(doc.vault_id);
   if (!vault || vault.mode !== "standard") return deny("granted vault unavailable for serving");
   const dataKey = unwrapDataKey(ctx.keyring, vault);
   const payloads = await loadVaultPayloads(db, dataKey, vault);
-  const wanted = doc.thread_title.toLowerCase();
-  if (payloads.some((p) => p.kind === "thread" && p.private === true && p.title.toLowerCase() === wanted)) return deny("the granted thread is private now");
-  // Thread-scoped: imported memory (person/project-wide) never crosses orgs.
-  const scoped = payloads.filter((p) =>
-    p.kind === "thread"
-      ? p.title.toLowerCase() === wanted
-      : p.kind === "session"
-        ? p.thread_title?.toLowerCase() === wanted
-        : false
-  );
+  if (isPrivateThread(payloads, doc.thread_title)) return deny("the granted thread is private now");
+  const scoped = threadForPartner(payloads, doc.thread_title);
   db.audit({
     vaultId: vault.id,
-    actor: `org:${body.requester_org}`,
+    actor,
     action: "federation.redeem",
     detail: { gid: doc.gid, thread: doc.thread_title, payloads: scoped.length },
     orgId: ctx.org.orgId,

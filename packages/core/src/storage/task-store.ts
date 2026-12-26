@@ -15,6 +15,7 @@ import {
   endFrozenTask,
   FROZEN_REASON,
   isOpenState,
+  isStoppedByFreeze,
   MAX_OPEN_TASKS_PER_PROJECT,
   MAX_OPEN_TASKS_PER_THREAD,
   normalizeTask,
@@ -121,9 +122,6 @@ export function writeTasksSwitch(cacheDir: string, state: TasksSwitchState): voi
 export function tasksSwitchExists(cacheDir: string): boolean {
   return existsSync(switchPath(cacheDir));
 }
-
-/** What an agent can't do any more once the user froze the thread. Giving a task back or ending it stays possible. */
-const STOPPED_BY_FREEZE: ReadonlySet<UpdateTaskInput["action"]> = new Set(["claim", "renew", "request_approval"]);
 
 export class TaskStore {
   /** Local, never-pushed changes replaced by the relay's version since the
@@ -330,7 +328,7 @@ export class TaskStore {
       if (!task || task.deleted) {
         return { ok: false as const, code: "not_found" as const, error: noTask(clean.task_id) };
       }
-      if (STOPPED_BY_FREEZE.has(clean.action) && this.isFrozen(root, task.thread)) {
+      if (isStoppedByFreeze(clean.action) && this.isFrozen(root, task.thread)) {
         return { ok: false as const, code: "forbidden" as const, error: `thread "${task.thread}" is frozen for tasks by the user` };
       }
       const shown = present(task);

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   buildVaultView,
   decryptBlob,
@@ -58,34 +59,40 @@ export async function loadVaultPayloads(db: RelayDb, dataKey: Uint8Array, vault:
  * A short-lived cache of decrypted payloads per vault. Inbox-on-load adds a
  * list_tasks call to every session start, and decrypting a whole vault per
  * call does not scale. Entries are keyed on a fingerprint of the vault's blob
- * set (any write invalidates them), expire after a minute, and are bounded in
- * number. Plaintext stays in process memory only, as before; it now lives
- * for up to a minute instead of one request.
+ * set (any write invalidates them), are dropped a minute after they were
+ * decrypted whether or not anybody asks again (also when an operator's own
+ * command deleted the vault), and are bounded in number. Plaintext stays in
+ * process memory only.
  */
 const VIEW_CACHE_TTL_MS = 60_000;
 const VIEW_CACHE_MAX_VAULTS = 200;
-const viewCache = new Map<string, { fingerprint: string; at: number; payloads: SyncPayload[] }>();
+const viewCache = new Map<string, { fingerprint: string; payloads: SyncPayload[]; expiry: NodeJS.Timeout }>();
 
 /** Drops cached plaintext: for one vault (after it is deleted), or all. */
 export function clearViewCache(vaultId?: string): void {
-  if (vaultId === undefined) viewCache.clear();
-  else viewCache.delete(vaultId);
+  for (const id of vaultId === undefined ? [...viewCache.keys()] : [vaultId]) {
+    clearTimeout(viewCache.get(id)?.expiry);
+    viewCache.delete(id);
+  }
+}
+
+/** The vaults that have decrypted records in memory at this moment. */
+export function cachedVaults(): string[] {
+  return [...viewCache.keys()];
 }
 
 async function cachedPayloads(db: RelayDb, keyring: KeyProvider, vault: VaultRow): Promise<SyncPayload[]> {
   const dataKey = unwrapDataKey(keyring, vault);
   const fingerprint = db.blobFingerprint(vault.id);
-  const now = Date.now();
   const hit = viewCache.get(vault.id);
-  if (hit && hit.fingerprint === fingerprint && now - hit.at < VIEW_CACHE_TTL_MS) return hit.payloads;
+  if (hit && hit.fingerprint === fingerprint) return hit.payloads;
   const payloads = await loadVaultPayloads(db, dataKey, vault);
-  viewCache.delete(vault.id);
-  viewCache.set(vault.id, { fingerprint, at: now, payloads });
-  while (viewCache.size > VIEW_CACHE_MAX_VAULTS) {
-    const oldest = viewCache.keys().next().value;
-    if (oldest === undefined) break;
-    viewCache.delete(oldest);
-  }
+  clearViewCache(vault.id);
+  const expiry = setTimeout(() => viewCache.delete(vault.id), VIEW_CACHE_TTL_MS);
+  expiry.unref();
+  viewCache.set(vault.id, { fingerprint, payloads, expiry });
+  const [oldest] = viewCache.keys();
+  if (viewCache.size > VIEW_CACHE_MAX_VAULTS) clearViewCache(oldest);
   return payloads;
 }
 
@@ -95,14 +102,26 @@ export async function loadView(db: RelayDb, keyring: KeyProvider, vault: VaultRo
 
 const textEncoder = new TextEncoder();
 
-function redact(text: string): string {
+export function redact(text: string): string {
   return redactContent(text).text;
+}
+
+/** The title a thread is stored under: trimmed and redacted, as devices store it. */
+export function storedThreadTitle(title: string): string {
+  return redact(title.trim());
+}
+
+/** Whether a record is filed under a thread. Case does not count, as in the
+    thread's place in the vault. */
+export function inThread(title: string | null | undefined, thread: string): boolean {
+  return typeof title === "string" && title.toLowerCase() === thread.toLowerCase();
 }
 
 export interface WriteSessionInput {
   harness: string;
   harness_version?: string | null;
-  session_id: string;
+  /** The id the caller chose; null to have one made. */
+  session_id: string | null;
   door: "save_session" | "ingest_context";
   started_at?: string | null;
   ended_at?: string | null;
@@ -120,45 +139,132 @@ export interface WriteSessionInput {
   trigger?: "auto" | "manual";
   /** Opt-in full conversation text; never rendered into digests. */
   transcript?: string | null;
+  /** Set for a handoff grant, which may touch only what is in `thread_title`. */
+  threadOnly?: boolean;
+}
+
+export interface WrittenSession {
+  sessionId: string;
+  revision: number;
+  threadTitle: string | null;
+  /** The thread of another session that has the id the caller chose; it was left
+      alone. Never set for a grant, which must not learn of it. */
+  idTakenBy: string | null;
 }
 
 /** The relay-side write path (chat surfaces saving through /mcp): redact,
     build payloads, encrypt under the vault key, store with LWW versions —
     exactly what a device's own sync push would have produced. */
-export async function writeSession(
+export function writeSession(
   db: RelayDb,
   keyring: KeyProvider,
   vault: VaultRow,
   input: WriteSessionInput,
   now = Date.now()
-): Promise<{ sessionId: string; revision: number; threadTitle: string | null }> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  const naturalId = `session:${input.harness}:${input.session_id}`;
-  const blobId = await deriveBlobId(dataKey, naturalId);
-
-  let revision = 1;
-  // A revision that omits the transcript (e.g. a retro-threading re-save)
-  // must not destroy a previously stored one: carry it forward.
-  let priorTranscript: string | null = null;
-  const existing = db.getBlob(vault.id, blobId);
-  if (existing) {
-    try {
-      const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-      if (prior?.kind === "session") {
-        revision = prior.revision + 1;
-        priorTranscript = prior.transcript ?? null;
-      }
-    } catch {
-      /* unreadable prior blob: overwrite with revision 1 */
+): Promise<WrittenSession> {
+  return withVaultLock(vault.id, async () => {
+    const open: OpenVault = { db, vault, dataKey: unwrapDataKey(keyring, vault) };
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const written = await tryWriteSession(open, input, now);
+      if (!written) continue;
+      if (written.threadTitle) await upsertThreadBlob(open, written.threadTitle, now);
+      return written;
     }
-  }
+    throw new Error("the session kept changing on another device; nothing was saved, try again");
+  });
+}
 
-  const threadTitle = input.thread_title ? redact(input.thread_title.trim()) : null;
+/** A device's push can land between reading a record and writing it. The write
+    is then refused, and the next attempt sees what the device stored. */
+export const WRITE_ATTEMPTS = 3;
+/** The longest session id the ingest schema takes. */
+const MAX_SESSION_ID = 128;
+
+/** A vault whose data key is in hand, for the time of one request. */
+export interface OpenVault {
+  db: RelayDb;
+  vault: VaultRow;
+  dataKey: Uint8Array;
+}
+
+interface StoredSession {
+  version: number;
+  /** Null when the blob cannot be read. */
+  payload: SessionSyncPayload | null;
+}
+
+interface SessionPlace {
+  sessionId: string;
+  blobId: string;
+  stored: StoredSession | null;
+  idTakenBy: string | null;
+}
+
+export async function readSession({ db, vault, dataKey }: OpenVault, blobId: string): Promise<StoredSession | null> {
+  const blob = db.getBlob(vault.id, blobId);
+  if (!blob) return null;
+  try {
+    const parsed = parseSyncPayload(await decryptBlob(dataKey, blob.data, blobId));
+    return { version: blob.meta.version, payload: parsed?.kind === "session" ? parsed : null };
+  } catch {
+    return { version: blob.meta.version, payload: null };
+  }
+}
+
+/** Whether a save may become the next revision of a stored session: only within
+    one thread. A save that names no thread stays in the session's own, and a
+    session without a thread can be given one. */
+function mayRevise({ payload }: StoredSession, thread: string | null, threadOnly: boolean): boolean {
+  if (threadOnly) return thread !== null && payload !== null && !payload.deleted && inThread(payload.thread_title, thread);
+  // Nothing can be lost of a blob that nobody can read.
+  if (payload === null) return true;
+  return payload.thread_title === null || thread === null || inThread(payload.thread_title, thread);
+}
+
+/** The id for a session that cannot have the one it came with. Always the same
+    for one `owner`, so what comes next under that id finds this session. */
+export async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
+  const mark = (await deriveBlobId(dataKey, `${owner}:${sessionId}`)).slice(0, 12);
+  return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
+}
+
+/** Where a save goes. An id that names a session of another thread is not
+    reused: the save becomes a session of its own. A grant is treated like that
+    for an id nobody uses as well, or the answer would tell it which ids exist
+    elsewhere in the vault. */
+async function placeSession(open: OpenVault, input: WriteSessionInput, thread: string | null, now: number): Promise<SessionPlace> {
+  const threadOnly = input.threadOnly === true;
+  let sessionId = input.session_id ?? `relay-${now.toString(36)}-${randomBytes(4).toString("hex")}`;
+  let idTakenBy: string | null = null;
+  // Ends at the first free id: every round tries one that was not tried before.
+  for (;;) {
+    const asChosen = sessionId === input.session_id;
+    const blobId = await deriveBlobId(open.dataKey, `session:${input.harness}:${sessionId}`);
+    const stored = await readSession(open, blobId);
+    if (stored ? mayRevise(stored, thread, threadOnly) : !(threadOnly && asChosen)) return { sessionId, blobId, stored, idTakenBy };
+    if (asChosen && !threadOnly && !stored?.payload?.deleted) idTakenBy = stored?.payload?.thread_title ?? null;
+    sessionId = await ownSessionId(open.dataKey, sessionId, `session-in-thread:${(thread ?? "").toLowerCase()}`);
+  }
+}
+
+/** One attempt at a save; null when a device changed the record meanwhile. */
+async function tryWriteSession(open: OpenVault, input: WriteSessionInput, now: number): Promise<WrittenSession | null> {
+  const { db, vault, dataKey } = open;
+  const namedThread = storedThreadTitle(input.thread_title ?? "") || null;
+  const { sessionId, blobId, stored, idTakenBy } = await placeSession(open, input, namedThread, now);
+  const prior = stored?.payload ?? null;
+  const threadTitle = namedThread ?? prior?.thread_title ?? null;
+  // A revision that omits the transcript (e.g. a retro-threading re-save)
+  // must not destroy a previously stored one: carry it forward, unless the
+  // user deleted the session it belongs to.
+  const priorTranscript = prior && !prior.deleted ? (prior.transcript ?? null) : null;
+  // Later than what is stored even if the device that stored it has its clock ahead.
+  const updatedAt = Math.max(now, (stored?.version ?? 0) + 1);
   const payload: SessionSyncPayload = {
     kind: "session",
     harness: input.harness,
     harness_version: input.harness_version ?? null,
-    session_id: input.session_id,
+    session_id: sessionId,
     door: input.door,
     started_at: input.started_at ?? null,
     ended_at: input.ended_at ?? null,
@@ -176,81 +282,101 @@ export async function writeSession(
     transcript: input.transcript ? redact(input.transcript) : priorTranscript,
     trigger: input.trigger === "auto" ? "auto" : "manual",
     ingested_at: now,
-    updated_at: now,
-    revision,
+    updated_at: updatedAt,
+    revision: (prior?.revision ?? 0) + 1,
     deleted: false,
   };
   const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-  db.putBlob(vault.id, blobId, { id: blobId, version: now, deleted: false }, data);
-
-  if (threadTitle) {
-    await upsertThreadBlob(db, dataKey, vault, threadTitle, now);
-  }
-  return { sessionId: input.session_id, revision, threadTitle };
+  const result = db.putBlobIf(vault.id, blobId, { id: blobId, version: updatedAt, deleted: false }, data, stored?.version ?? null);
+  return result === "stored" ? { sessionId, revision: payload.revision, threadTitle, idTakenBy } : null;
 }
 
-async function upsertThreadBlob(db: RelayDb, dataKey: Uint8Array, vault: VaultRow, title: string, now: number): Promise<void> {
-  const naturalId = `thread:${title.toLowerCase()}`;
-  const blobId = await deriveBlobId(dataKey, naturalId);
-  let payload: ThreadSyncPayload = {
-    kind: "thread",
-    title,
-    status: "active",
-    tags: [],
-    created_at: now,
-    last_active: now,
-    deleted: false,
-  };
-  const existing = db.getBlob(vault.id, blobId);
-  if (existing) {
-    try {
-      const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-      if (prior?.kind === "thread") {
-        payload = { ...prior, last_active: Math.max(prior.last_active, now), deleted: false };
+/** Creates a thread's record or notes that it was used. Should devices keep
+    changing it meanwhile, theirs stands: the thread is also known by its sessions. */
+async function upsertThreadBlob({ db, vault, dataKey }: OpenVault, title: string, now: number): Promise<void> {
+  const blobId = await deriveBlobId(dataKey, `thread:${title.toLowerCase()}`);
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    let payload: ThreadSyncPayload = {
+      kind: "thread",
+      title,
+      status: "active",
+      tags: [],
+      created_at: now,
+      last_active: now,
+      deleted: false,
+    };
+    const existing = db.getBlob(vault.id, blobId);
+    if (existing) {
+      try {
+        const prior = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
+        if (prior?.kind === "thread") {
+          payload = { ...prior, last_active: Math.max(prior.last_active, now), deleted: false };
+        }
+      } catch {
+        /* unreadable prior blob: replace */
       }
-    } catch {
-      /* unreadable prior blob: replace */
     }
+    const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
+    const meta = { id: blobId, version: payload.last_active, deleted: false };
+    if (db.putBlobIf(vault.id, blobId, meta, data, existing?.meta.version ?? null) !== "conflict") return;
   }
-  const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-  db.putBlob(vault.id, blobId, { id: blobId, version: payload.last_active, deleted: false }, data);
 }
 
 /** The relay-side memory write path (chat surfaces importing through /mcp):
     same semantics as the local MemoryStore — merge duplicates, keep status,
     never resurrect a rejected (tombstoned) memory, stage instructions and
     identity as pending. Approval happens on the user's own device and syncs. */
-export async function writeMemories(
+export function writeMemories(
   db: RelayDb,
   keyring: KeyProvider,
   vault: VaultRow,
   input: MemoryInput,
   now = Date.now()
 ): Promise<MemoryImportResult> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  const result: MemoryImportResult = { created: 0, merged: 0, pending: 0, skippedRejected: 0 };
+  return withVaultLock(vault.id, async () => {
+    const open: OpenVault = { db, vault, dataKey: unwrapDataKey(keyring, vault) };
+    const result: MemoryImportResult = { created: 0, merged: 0, pending: 0, skippedRejected: 0 };
+    for (const entry of input.entries) {
+      let outcome: MemoryOutcome | null = null;
+      for (let attempt = 0; attempt < WRITE_ATTEMPTS && !outcome; attempt += 1) outcome = await tryWriteMemory(open, input, entry, now);
+      if (!outcome) throw new Error("the memory kept changing on another device; send this batch again");
+      if (outcome === "rejected") result.skippedRejected += 1;
+      else if (outcome === "merged") result.merged += 1;
+      else result.created += 1;
+      if (outcome === "pending") result.pending += 1;
+    }
+    return result;
+  });
+}
+
+/** "pending" is a new memory that waits for the user's approval. */
+type MemoryOutcome = "created" | "pending" | "merged" | "rejected";
+
+/** One attempt at one memory; null when a device changed it meanwhile. */
+async function tryWriteMemory(
+  { db, vault, dataKey }: OpenVault,
+  input: MemoryInput,
+  entry: MemoryInput["entries"][number],
+  now: number
+): Promise<MemoryOutcome | null> {
   const harness = input.source.harness;
-  for (const entry of input.entries) {
-    const text = redact(entry.text);
-    const id = memoryId(input.scope, entry.category, text);
-    const blobId = await deriveBlobId(dataKey, `memory:${input.scope}:${id}`);
-    let prior: MemorySyncPayload | null = null;
-    const existing = db.getBlob(vault.id, blobId);
-    if (existing) {
-      try {
-        const parsed = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
-        if (parsed?.kind === "memory") prior = parsed;
-      } catch {
-        /* unreadable prior blob: replace it */
-      }
+  const text = redact(entry.text);
+  const id = memoryId(input.scope, entry.category, text);
+  const blobId = await deriveBlobId(dataKey, `memory:${input.scope}:${id}`);
+  let prior: MemorySyncPayload | null = null;
+  const existing = db.getBlob(vault.id, blobId);
+  if (existing) {
+    try {
+      const parsed = parseSyncPayload(await decryptBlob(dataKey, existing.data, blobId));
+      if (parsed?.kind === "memory") prior = parsed;
+    } catch {
+      /* unreadable prior blob: replace it */
     }
-    if (prior?.deleted) {
-      result.skippedRejected += 1;
-      continue;
-    }
-    let payload: MemorySyncPayload;
-    if (prior) {
-      payload = {
+  }
+  if (prior?.deleted) return "rejected";
+  const status = initialMemoryStatus(entry.category);
+  const payload: MemorySyncPayload = prior
+    ? {
         ...prior,
         verbatim: prior.verbatim || entry.verbatim,
         origin: prior.origin === "stored" || entry.origin === "stored" ? "stored" : "inferred",
@@ -258,11 +384,8 @@ export async function writeMemories(
         sources: prior.sources.includes(harness) ? prior.sources : [...prior.sources, harness],
         seen_count: prior.seen_count + 1,
         updated_at: Math.max(prior.updated_at + 1, now),
-      };
-      result.merged += 1;
-    } else {
-      const status = initialMemoryStatus(entry.category);
-      payload = {
+      }
+    : {
         kind: "memory",
         scope: input.scope,
         memory_id: id,
@@ -279,15 +402,12 @@ export async function writeMemories(
         updated_at: now,
         deleted: false,
       };
-      result.created += 1;
-      if (status === "pending") result.pending += 1;
-    }
-    const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
-    db.putBlob(vault.id, blobId, { id: blobId, version: payload.updated_at, deleted: false }, data);
-  }
-  return result;
+  const data = await encryptBlob(dataKey, textEncoder.encode(JSON.stringify(payload)), blobId);
+  const meta = { id: blobId, version: payload.updated_at, deleted: false };
+  if (db.putBlobIf(vault.id, blobId, meta, data, existing?.meta.version ?? null) === "conflict") return null;
+  if (prior) return "merged";
+  return status === "pending" ? "pending" : "created";
 }
-
 
 // ---------------------------------------------------------------------------
 // Tasks. Relay-side writes serialize per vault (one async queue per vault, so
@@ -357,6 +477,5 @@ export async function writeTask(
 
 /** Creates (or touches) the thread a relay-posted task belongs to. */
 export async function touchThread(db: RelayDb, keyring: KeyProvider, vault: VaultRow, title: string, now: number): Promise<void> {
-  const dataKey = unwrapDataKey(keyring, vault);
-  await upsertThreadBlob(db, dataKey, vault, title, now);
+  await upsertThreadBlob({ db, vault, dataKey: unwrapDataKey(keyring, vault) }, title, now);
 }

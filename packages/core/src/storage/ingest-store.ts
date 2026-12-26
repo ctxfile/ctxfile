@@ -671,10 +671,10 @@ export class IngestStore {
 
     const existing = this.db
       .prepare(
-        "SELECT id, revision, summary, updated_at, history FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
+        "SELECT id, revision, summary, updated_at, history, deleted FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?"
       )
       .get(root, input.source.harness, sessionId) as
-      | { id: number; revision: number; summary: string; updated_at: number; history: string }
+      | { id: number; revision: number; summary: string; updated_at: number; history: string; deleted: number }
       | undefined;
     // A change is newer than what it changes, even when that came from a
     // computer whose clock is ahead, or the next sync would undo it.
@@ -686,8 +686,9 @@ export class IngestStore {
     const threadTitle = thread?.title ?? null;
 
     if (existing) {
-      const history = parseHistory(existing.history);
-      history.unshift({ summary: existing.summary, updatedAt: new Date(existing.updated_at).toISOString() });
+      if (existing.deleted === 1) this.eraseText(existing.id);
+      const history = existing.deleted === 1 ? [] : parseHistory(existing.history);
+      if (existing.deleted === 0) history.unshift({ summary: existing.summary, updatedAt: new Date(existing.updated_at).toISOString() });
       this.db
         .prepare(
           `UPDATE ingest_sessions SET harness_version = ?, started_at = ?, ended_at = ?, summary = ?,
@@ -856,10 +857,25 @@ export class IngestStore {
   /** Deletes one record by numeric id (as shown by `ctxfile ingest list`).
       A tombstone, not a hard delete, so the deletion syncs like any write. */
   remove(root: string, id: number, now = Date.now()): boolean {
-    const info = this.db
-      .prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = MAX(updated_at + 1, ?) WHERE root = ? AND id = ? AND deleted = 0")
-      .run(now, root, id);
-    return info.changes > 0;
+    return this.db
+      .transaction(() => {
+        const info = this.db
+          .prepare("UPDATE ingest_sessions SET deleted = 1, updated_at = MAX(updated_at + 1, ?) WHERE root = ? AND id = ? AND deleted = 0")
+          .run(now, root, id);
+        if (info.changes > 0) this.eraseText(id);
+        return info.changes > 0;
+      })
+      .immediate();
+  }
+
+  /** Of a removed session only that it is removed stays, or its text would be back once its id is used again. */
+  private eraseText(id: number): void {
+    this.db
+      .prepare(
+        `UPDATE ingest_sessions SET summary = '', key_decisions = '[]', files_touched = '[]', open_items = '[]', state = NULL,
+           gotchas = '[]', artifacts = '[]', suggested_first_prompt = NULL, transcript = NULL, history = '[]' WHERE id = ?`
+      )
+      .run(id);
   }
 
   // -------------------------------------------------------------------------
@@ -1092,14 +1108,17 @@ export class IngestStore {
     return adopts || payload.last_active > existing.last_active || !same ? 1 : 0;
   }
 
-  private applySessionPayload(root: string, payload: SessionSyncPayload): number {
+  private applySessionPayload(root: string, received: SessionSyncPayload): number {
+    // Older versions send the whole text along with the news that it was removed.
+    const payload = received.deleted ? tombstone(received, false) : received;
     const existing = this.db
-      .prepare("SELECT id, updated_at, thread_id FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?")
-      .get(root, payload.harness, payload.session_id) as { id: number; updated_at: number; thread_id: number | null } | undefined;
+      .prepare("SELECT id, updated_at, thread_id, deleted FROM ingest_sessions WHERE root = ? AND harness = ? AND session_id = ?")
+      .get(root, payload.harness, payload.session_id) as { id: number; updated_at: number; thread_id: number | null; deleted: number } | undefined;
     if (existing && payload.updated_at <= existing.updated_at) return 0;
     // What was removed stays where it is known to be: its record doesn't name a private thread.
     const stays = payload.deleted ? (existing?.thread_id ?? null) : null;
     const threadId = payload.thread_title ? this.ensureThread(root, payload.thread_title, payload.updated_at).id : stays;
+    if (existing?.deleted === 1 || (existing && payload.deleted)) this.eraseText(existing.id);
     if (!existing) {
       this.db
         .prepare(

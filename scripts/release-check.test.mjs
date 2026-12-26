@@ -84,5 +84,12 @@ test("the publish guard reads the files too: no secrets, no paths of the person 
     "/home/someone/ctxfile/a.ts", "C:\\\\Users\\\\someone\\\\ctxfile", "https://buy.polar.sh/x", "https://ctxfile-fulfillment.fly.dev/pro/download"]) {
     assert.equal(leaks(text).length, 1, text);
   }
+  for (const token of [["github", "_pat_", "11ABCDE0Y0", "a1B2".repeat(12)], ["sk", "-", "a1B2".repeat(12)], ["sk", "-svcacct-", "a1B2".repeat(12)],
+    ["sk", "-", "a1b2".repeat(8)], ["gh", "s_", "a1B2".repeat(12)], ["ct", "x_", "a1B2".repeat(10), "a1B"], ["nt", "n_", "a1B2".repeat(11)],
+    ["xo", "xb-", "123456789012-", "a1B2".repeat(6)], ["ey", "JhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0In0.", "a1B2".repeat(10)]]) {
+    assert.deepEqual(leaks(`"value":"${fake(token)}"`), ["an access token"], token[0] + token[1]);
+  }
+  assert.equal(leaks(fake(["MC4CAQAwBQYDK2Vw", "BCIEI", "a1B2".repeat(10), "a1B"])).length, 1);
   assert.deepEqual(leaks("const KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/; // sk-..., ghp_..., /Users/me, /Users/you/app"), []);
+  assert.deepEqual(leaks('.sk-loading-placeholder-with-a-long-name{} "ctx_threads" /\\bgithub_pat_[A-Za-z0-9_]{20,}/ "sk-your-key-goes-here-please"'), []);
 });

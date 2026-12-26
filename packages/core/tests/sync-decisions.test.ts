@@ -274,6 +274,67 @@ describe("the private mark of a thread", () => {
   });
 });
 
+describe("the text of a removed session", () => {
+  const told = (store: IngestStore, summary: string, at: number, transcript?: string) =>
+    store.ingest(
+      root,
+      ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude" }, session: { session_id: "talk", summary, thread: "Work", ...(transcript ? { transcript } : {}) } }),
+      at,
+      "save_session"
+    );
+  const raw = (name: string) => {
+    const db = new Database(path.join(dir, `${name}.db`), { readonly: true });
+    const rows = JSON.stringify(db.prepare("SELECT * FROM ingest_sessions").all());
+    db.close();
+    return rows;
+  };
+
+  it("is gone on every computer, and doesn't return when its id is used again", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    told(a.store, "Our salaries", 1_000, "Everybody earns the same.");
+    told(a.store, "Our salaries, revised", 1_100);
+    await rounds([a, b]);
+    expect(raw("b")).toContain("Everybody earns the same.");
+    expect(a.store.remove(root, a.store.list(root)[0]!.id, 2_000)).toBe(true);
+    expect(raw("a")).not.toMatch(/salaries|Everybody/);
+    await rounds([a, b]);
+    expect(raw("b")).not.toMatch(/salaries|Everybody/);
+    told(a.store, "The weather", 3_000);
+    await rounds([a, b]);
+    for (const { store } of [a, b]) {
+      expect(store.list(root)).toMatchObject([{ summary: "The weather", transcript: null }]);
+    }
+    expect(raw("a") + raw("b")).not.toMatch(/salaries|Everybody/);
+  });
+
+  it("isn't taken over from an older version that sends it along with the news", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    told(a.store, "Our salaries", 1_000, "Everybody earns the same.");
+    await a.sync();
+    const id = await deriveBlobId(key, "session:claude:talk");
+    const blob = relay.blobs.get(id)!;
+    const payload = JSON.parse(new TextDecoder().decode(await decryptBlob(key, blob.data, id))) as Record<string, unknown>;
+    const removed = new TextEncoder().encode(JSON.stringify({ ...payload, deleted: true, updated_at: 2_000 }));
+    relay.blobs.set(id, { ...blob, data: await encryptBlob(key, removed, id), meta: { ...blob.meta, version: 2_000, deleted: true } });
+    await b.sync();
+    expect(raw("b")).toContain("talk");
+    expect(raw("b")).not.toMatch(/salaries|Everybody/);
+  });
+
+  it("doesn't return either when an older version removed it and kept the text", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    for (const { store } of [a, b]) told(store, "Our salaries", 1_000, "Everybody earns the same.");
+    for (const name of ["a", "b"]) {
+      const db = new Database(path.join(dir, `${name}.db`));
+      db.exec("UPDATE ingest_sessions SET deleted = 1, updated_at = 2000");
+      db.close();
+    }
+    told(a.store, "The weather", 3_000);
+    await rounds([a, b]);
+    expect(raw("a") + raw("b")).not.toMatch(/salaries|Everybody/);
+  });
+});
+
 it("doesn't mention what was removed before it was ever shared", async () => {
   const a = computer("a");
   a.save("Plan", "draft", 1_000);

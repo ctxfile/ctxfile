@@ -80,6 +80,11 @@ export const TASK_AGENT_ACTIONS = [
 ] as const;
 export type TaskAgentAction = (typeof TASK_AGENT_ACTIONS)[number];
 
+/** What an agent can't do any more once the user froze the thread. Giving a task back or ending it stays possible. */
+export function isStoppedByFreeze(action: TaskAgentAction): boolean {
+  return action === "claim" || action === "renew" || action === "request_approval";
+}
+
 export type ProposalMode = "ask" | "require_approval";
 
 export const DEFAULT_TASK_TTL_DAYS = 7;

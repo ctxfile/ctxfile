@@ -58,6 +58,17 @@ export default function Changelog() {
                   files, and <code>--yes</code> removes them.
                 </li>
                 <li>
+                  If you run a relay, update it. A handoff grant that may save could overwrite and read sessions
+                  outside its thread, and an import from another organization could replace yours. If you gave out
+                  a <code>read+ingest</code> grant, look at what it saved with{" "}
+                  <code>ctxfile-relay audit export</code>.
+                </li>
+                <li>
+                  If you run a relay: a new vault on it needs an invite from you,{" "}
+                  <code>ctxfile-relay vaults invite</code>, and a ctxfile of this version to use it. Existing vaults
+                  stay as they are, and <code>--registration open</code> still lets everyone in.
+                </li>
+                <li>
                   <code>ctxfile activate</code> and <code>ctxfile pro</code> now only explain this, and will be
                   removed in a later release.
                 </li>

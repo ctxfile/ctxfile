@@ -50,8 +50,8 @@ describe("the relay (M3-M5 + federation), end to end", () => {
       mkdtempSync(path.join(os.tmpdir(), "cb-relay-b-")),
       mkdtempSync(path.join(os.tmpdir(), "cb-relay-local-")),
     ];
-    const ctxA = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, orgId: "org-alpha" }, {}));
-    const ctxB = createRelayContext(loadRelayConfig({ dataDir: dirs[1], port: 0, orgId: "org-beta" }, {}));
+    const ctxA = createRelayContext(loadRelayConfig({ dataDir: dirs[0], port: 0, registration: "open", orgId: "org-alpha" }, {}));
+    const ctxB = createRelayContext(loadRelayConfig({ dataDir: dirs[1], port: 0, registration: "open", orgId: "org-beta" }, {}));
     hubA = { ctx: ctxA, running: await startRelay(ctxA) };
     hubB = { ctx: ctxB, running: await startRelay(ctxB) };
     storeA = new IngestStore(path.join(dirs[2] as string, "ingest.db"));

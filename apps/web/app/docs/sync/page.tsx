@@ -138,20 +138,27 @@ export default function SyncDocs() {
       </p>
 
       <h2>Run the whole loop yourself, today</h2>
-      <pre>{`# 1. Start a relay (self-hosted hub; all state in one folder)
+      <pre>{`# 1. Start a relay (self-hosted hub; all state in one folder, which every
+#    ctxfile-relay command needs to be given)
 ctxfile-relay start --data-dir ~/ctxfile-relay
 
-# 2. Create your encrypted vault and push this project
+# 2. Create your encrypted vault and push this project. Only somebody with an
+#    invite can put a vault on your relay; each invite makes one, within a day
+export CTXFILE_VAULT_INVITE="$(ctxfile-relay vaults invite --data-dir ~/ctxfile-relay)"
 export CTXFILE_VAULT_PASSPHRASE="a long passphrase"
 ctxfile vault create --relay http://127.0.0.1:5959 --name me --mode standard
 ctxfile sync
 
-# 3. Point any MCP client at the vault (this is what a chat app does)
+# 3. Point any MCP client on this computer at the vault (this is what a chat
+#    app does, through the https address from step 4)
 #    URL:    http://127.0.0.1:5959/mcp
 #    Header: Authorization: Bearer <token from ~/.ctxfile/vault.json>
 
-# 4. A second machine joins with the token + passphrase, then syncs
-ctxfile vault join --relay http://<relay-host>:5959 --token <vault-token>
+# 4. A second machine joins with the token + passphrase, then syncs. The relay
+#    from step 1 answers only on its own computer, and the token opens the whole
+#    vault, so never send it over plain http: first put an https reverse proxy
+#    (Caddy, nginx) or a private tunnel in front of port 5959, and use its address
+ctxfile vault join --relay https://relay.example.com --token <vault-token>
 ctxfile sync
 
 # 5. Lost the passphrase? Reset it with the printed recovery code (needs a
@@ -166,7 +173,7 @@ ctxfile vault delete
 
 # Self-hosting for real: keep the relay's master key out of the data folder
 export CTXFILE_RELAY_MASTER_KEY="$(ctxfile-relay keyring new)"   # store it in your secret manager
-ctxfile-relay keyring status   # which key each stored wrap depends on`}</pre>
+ctxfile-relay keyring status --data-dir ~/ctxfile-relay   # which key each stored wrap depends on`}</pre>
       <p>
         Standard mode serves the ctxfile tools from the vault (the nine core tools plus <code>search</code> and{" "}
         <code>fetch</code>); Strict mode makes step 3 refuse by design while step 4 keeps working. Handoff grants (<code>ctxfile-relay grants issue</code>), org-to-org federation

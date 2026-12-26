@@ -127,6 +127,7 @@ export {
   formatTaskErrors,
   grantedCapabilities,
   isOpenState,
+  isStoppedByFreeze,
   isSideEffect,
   isTaskApproved,
   listTasksSchema,

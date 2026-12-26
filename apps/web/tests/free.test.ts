@@ -42,6 +42,28 @@ describe("the site of a free program", () => {
     expect(threads?.content).not.toMatch(/will be shareable|second beat/);
   });
 
+  it("says which part of a playbook or memory entry is not encrypted, wherever it promises encryption at rest", () => {
+    const file = (name: string) => text.find((page) => page.file === name)?.content ?? "";
+    for (const page of ["app/docs/playbooks/page.tsx", "app/docs/privacy/page.tsx"]) {
+      expect(file(page), page).toMatch(/title\s+and\s+source\s+are\s+not\s+encrypted/);
+    }
+    expect(readFileSync(path.join(SITE, "../../SECURITY.md"), "utf8")).toMatch(/title and source are not encrypted/);
+  });
+
+  it("promises no more of the Memory page than it shows", () => {
+    const pro = text.find(({ file }) => file === "app/docs/pro/page.tsx")?.content;
+    expect(pro).not.toContain("lists every entry");
+    expect(pro).toMatch(/newest 500\s+entries/);
+  });
+
+  it("asks for Xcode 26 where it tells people to build the Mac app, and keeps macOS 14 for running it", () => {
+    for (const page of ["app/mac/page.tsx", "app/docs/mac/page.tsx"]) {
+      const content = text.find(({ file }) => file === page)?.content;
+      expect(content, page).toContain("Xcode 26");
+      expect(content, page).toMatch(/macOS 14/);
+    }
+  });
+
   it("calls nothing a paid tier", () => {
     expect(naming(/\b(Pro|Sync|Team|Enterprise|paid) tier\b|free core|licensed (tool|feature)|activation code/i)).toEqual(["app/changelog/page.tsx"]);
   });
