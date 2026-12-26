@@ -234,7 +234,10 @@ async function main(): Promise<void> {
       const grantB64 = flags.grant ?? (flags["grant-file"] ? readFileSync(flags["grant-file"], "utf8").trim() : undefined);
       if (!grantB64 || !flags.into) throw new Error("federation redeem requires --grant (or --grant-file) and --into <vault-id>");
       const result = await redeemFederatedGrant({ db: ctx.db, keyring: ctx.keyring, org: ctx.org, grantB64, targetVaultId: flags.into });
-      console.error(`ctxfile-relay: imported thread "${result.thread}" (${result.imported} records) into vault ${flags.into}`);
+      console.error(
+        `ctxfile-relay: imported thread "${result.thread}" (${result.imported} new or changed records) into vault ${flags.into}` +
+          (result.skipped > 0 ? `; left out ${result.skipped} that are not part of this thread or cannot be read` : "")
+      );
       return;
     }
     if (command === "stats") {

@@ -394,8 +394,8 @@ describe("a save that meets a device's push", () => {
   });
 
   it("keeps the private mark that the thread got meanwhile", async () => {
-    await writeSession(ctx.db, ctx.keyring, row(), { ...digest, session_id: "first" });
-    const at = Date.now() - 1;
+    const at = Date.now() - 60_000;
+    await writeSession(ctx.db, ctx.keyring, row(), { ...digest, session_id: "first" }, at - 60_000);
     const { id, push } = await pushOf("thread:website", at + 1, {
       kind: "thread", title: "Website", status: "active", tags: ["web"], created_at: 1, last_active: at + 1, deleted: false, private: true, private_at: at,
     });

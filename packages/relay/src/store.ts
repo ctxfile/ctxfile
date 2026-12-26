@@ -148,6 +148,13 @@ export class RelayDb {
         doc_json TEXT NOT NULL,
         sig_b64 TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS federation_imports (
+        vault_id TEXT NOT NULL,
+        blob_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (vault_id, blob_id)
+      );
       CREATE TABLE IF NOT EXISTS trusted_orgs (
         org_id TEXT PRIMARY KEY,
         public_key_pem TEXT NOT NULL,
@@ -184,7 +191,7 @@ export class RelayDb {
     const existed = this.db.transaction(() => {
       const row = this.db.prepare("SELECT id FROM vaults WHERE id = ?").get(vaultId);
       if (!row) return false;
-      const tables = ["blobs", "tokens", "federation_grants", "approver_keys", "push_outbox", "push_targets"];
+      const tables = ["blobs", "tokens", "federation_grants", "federation_imports", "approver_keys", "push_outbox", "push_targets"];
       for (const table of tables) {
         const present = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
         if (present) this.db.prepare(`DELETE FROM ${table} WHERE vault_id = ?`).run(vaultId);
@@ -342,6 +349,31 @@ export class RelayDb {
         .run(vaultId, id, meta.version, meta.deleted ? 1 : 0, Buffer.from(data), Date.now());
       return "stored";
     }).immediate();
+  }
+
+  /** Stores a record that came from another hub and remembers which vault there
+      it came from. While the blob keeps this version, nobody here changed it. */
+  putImportedBlob(vaultId: string, meta: SyncBlobMeta, data: Uint8Array, expected: number | null, source: string): BlobPutResult {
+    return this.db.transaction((): BlobPutResult => {
+      const result = this.putBlobIf(vaultId, meta.id, meta, data, expected);
+      if (result === "stored") {
+        this.db
+          .prepare(
+            `INSERT INTO federation_imports (vault_id, blob_id, source, version) VALUES (?, ?, ?, ?)
+             ON CONFLICT (vault_id, blob_id) DO UPDATE SET source = excluded.source, version = excluded.version`
+          )
+          .run(vaultId, meta.id, source, meta.version);
+      }
+      return result;
+    }).immediate();
+  }
+
+  /** Where a blob was last imported from, and as which version; null for a vault's own. */
+  importOf(vaultId: string, blobId: string): { source: string; version: number } | null {
+    const row = this.db.prepare("SELECT source, version FROM federation_imports WHERE vault_id = ? AND blob_id = ?").get(vaultId, blobId) as
+      | { source: string; version: number }
+      | undefined;
+    return row ?? null;
   }
 
   getBlobMeta(vaultId: string, id: string): SyncBlobMeta | null {

@@ -96,7 +96,7 @@ export async function loadView(db: RelayDb, keyring: KeyProvider, vault: VaultRo
 
 const textEncoder = new TextEncoder();
 
-function redact(text: string): string {
+export function redact(text: string): string {
   return redactContent(text).text;
 }
 
@@ -170,11 +170,12 @@ export function writeSession(
 
 /** A device's push can land between reading a record and writing it. The write
     is then refused, and the next attempt sees what the device stored. */
-const WRITE_ATTEMPTS = 3;
+export const WRITE_ATTEMPTS = 3;
 /** The longest session id the ingest schema takes. */
 const MAX_SESSION_ID = 128;
 
-interface OpenVault {
+/** A vault whose data key is in hand, for the time of one request. */
+export interface OpenVault {
   db: RelayDb;
   vault: VaultRow;
   dataKey: Uint8Array;
@@ -193,7 +194,7 @@ interface SessionPlace {
   idTakenBy: string | null;
 }
 
-async function readSession({ db, vault, dataKey }: OpenVault, blobId: string): Promise<StoredSession | null> {
+export async function readSession({ db, vault, dataKey }: OpenVault, blobId: string): Promise<StoredSession | null> {
   const blob = db.getBlob(vault.id, blobId);
   if (!blob) return null;
   try {
@@ -214,10 +215,10 @@ function mayRevise({ payload }: StoredSession, thread: string | null, threadOnly
   return payload.thread_title === null || thread === null || inThread(payload.thread_title, thread);
 }
 
-/** The id a save gets when it cannot have the one it asked for. Always the same
-    within one thread, so the next save under the chosen id finds this session. */
-async function idWithinThread(dataKey: Uint8Array, sessionId: string, thread: string | null): Promise<string> {
-  const mark = (await deriveBlobId(dataKey, `session-in-thread:${(thread ?? "").toLowerCase()}:${sessionId}`)).slice(0, 12);
+/** The id for a session that cannot have the one it came with. Always the same
+    for one `owner`, so what comes next under that id finds this session. */
+export async function ownSessionId(dataKey: Uint8Array, sessionId: string, owner: string): Promise<string> {
+  const mark = (await deriveBlobId(dataKey, `${owner}:${sessionId}`)).slice(0, 12);
   return `${sessionId.slice(0, MAX_SESSION_ID - mark.length - 1)}~${mark}`;
 }
 
@@ -236,7 +237,7 @@ async function placeSession(open: OpenVault, input: WriteSessionInput, thread: s
     const stored = await readSession(open, blobId);
     if (stored ? mayRevise(stored, thread, threadOnly) : !(threadOnly && asChosen)) return { sessionId, blobId, stored, idTakenBy };
     if (asChosen && !threadOnly && !stored?.payload?.deleted) idTakenBy = stored?.payload?.thread_title ?? null;
-    sessionId = await idWithinThread(open.dataKey, sessionId, thread);
+    sessionId = await ownSessionId(open.dataKey, sessionId, `session-in-thread:${(thread ?? "").toLowerCase()}`);
   }
 }
 

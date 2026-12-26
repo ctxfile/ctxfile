@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { approvalKeyId, type SyncBlobMeta, type TaskRecord } from "ctxfile";
 import { relayPublicUrl, type RelayConfig } from "./config.js";
+import { threadForPartner } from "./federation.js";
 import { loadKeyring, type MasterKeyring } from "./keyring.js";
 import {
   createVaultMcpServer,
@@ -40,6 +41,9 @@ const BLOB_WRITES_PER_MINUTE = 120;
 /** Open (self-host) registration: cap vault creation per source address so an
     unauthenticated relay cannot be flooded into minting vaults and tokens. */
 const VAULT_CREATES_PER_HOUR = 10;
+/** Redemptions are answered before any signature is known to be good, and each
+    refusal is an audit row, so they are capped per source address too. */
+const REDEEMS_PER_MINUTE = 30;
 /** Bounds on the in-memory MCP session map so init-without-close cannot grow
     it without limit; idle sessions are swept on an interval. */
 const MAX_MCP_SESSIONS = 1000;
@@ -139,6 +143,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
   >();
   const blobWriteTimestamps = new Map<string, number[]>();
   const vaultCreateTimestamps = new Map<string, number[]>();
+  const redeemTimestamps = new Map<string, number[]>();
   const mcpWriteTimestamps = new Map<string, number[]>();
   const taskPostTimestamps = new Map<string, number[]>();
   let boundPort = config.port;
@@ -263,6 +268,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     }
 
     if (pathname === "/v1/federation/redeem" && method === "POST") {
+      if (!withinWindow(redeemTimestamps, clientAddr(req), Date.now(), 60_000, REDEEMS_PER_MINUTE, true)) {
+        json(res, 429, { error: "too many redemptions; retry in a minute" });
+        return;
+      }
       await handleFederationRedeem(ctx, req, res);
       return;
     }
@@ -545,8 +554,9 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 400, { error: "federation requires a standard vault on the issuing hub" });
         return;
       }
-      const body = (await readBody(req)) as { thread?: string; audience_org?: string; days?: number; permission?: string };
-      if (!body.thread || !body.audience_org) {
+      const body = (await readBody(req)) as { thread?: unknown; audience_org?: unknown; days?: number; permission?: string };
+      const thread = typeof body.thread === "string" ? storedThreadTitle(body.thread) : "";
+      if (!thread || typeof body.audience_org !== "string" || !body.audience_org) {
         json(res, 400, { error: "federation grant requires thread and audience_org" });
         return;
       }
@@ -556,7 +566,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         issuer_url: ctx.publicUrl,
         audience_org: body.audience_org,
         vault_id: vault.id,
-        thread_title: body.thread,
+        thread_title: thread,
         permission: body.permission === "read+ingest" ? "read+ingest" : "read",
         exp: Date.now() + Math.min(Math.max(body.days ?? 7, 1), 90) * 86_400_000,
       };
@@ -785,52 +795,50 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     ours on the grant, the trusted audience org's on the redemption. */
 async function handleFederationRedeem(ctx: RelayContext, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const { db } = ctx;
-  const body = (await readBody(req)) as { grant_b64?: string; requester_org?: string; redemption_sig_b64?: string };
-  if (!body.grant_b64 || !body.requester_org || !body.redemption_sig_b64) {
+  const body = (await readBody(req)) as { grant_b64?: unknown; requester_org?: unknown; redemption_sig_b64?: unknown };
+  const { grant_b64: grantB64, requester_org: requester, redemption_sig_b64: redemptionSig } = body;
+  if (typeof grantB64 !== "string" || typeof requester !== "string" || typeof redemptionSig !== "string" || !grantB64 || !requester || !redemptionSig) {
     json(res, 400, { error: "redeem requires grant_b64, requester_org, redemption_sig_b64" });
     return;
   }
   let doc: FederationGrantDoc;
   let sig: string;
   try {
-    const decoded = JSON.parse(Buffer.from(body.grant_b64, "base64url").toString("utf8")) as { doc: FederationGrantDoc; sig: string };
+    const decoded = JSON.parse(Buffer.from(grantB64, "base64url").toString("utf8")) as { doc: FederationGrantDoc; sig: string };
     doc = decoded.doc;
     sig = decoded.sig;
+    if (typeof doc.gid !== "string" || typeof sig !== "string") throw new Error("incomplete");
   } catch {
     json(res, 400, { error: "grant_b64 is not a valid grant" });
     return;
   }
+  // Until our own signature on it holds, a grant's claims are a stranger's:
+  // they do not get into a vault's audit, and only a little of them into ours.
+  let vaultId: string | null = null;
+  const actor = `org:${requester.slice(0, 100)}`;
   const deny = (reason: string): void => {
-    db.audit({ vaultId: doc.vault_id, actor: `org:${body.requester_org}`, action: "federation.redeem_denied", detail: { gid: doc.gid, reason }, orgId: ctx.org.orgId });
+    db.audit({ vaultId, actor, action: "federation.redeem_denied", detail: { gid: doc.gid.slice(0, 64), reason }, orgId: ctx.org.orgId });
     json(res, 403, { error: reason });
   };
   if (doc.issuer_org !== ctx.org.orgId) return deny("grant was not issued by this hub's org");
   if (!verifyGrantSig(ctx.org.publicKeyPem, doc, sig)) return deny("grant signature invalid");
+  vaultId = doc.vault_id;
   const row = db.getFederationGrant(doc.gid);
   if (!row) return deny("unknown grant");
   if (row.revoked_at !== null) return deny("grant revoked");
   if (Date.now() > doc.exp) return deny("grant expired");
-  if (body.requester_org !== doc.audience_org) return deny("requester is not the grant audience");
-  const trustedKey = db.trustedOrgKey(body.requester_org);
-  if (!trustedKey) return deny(`org "${body.requester_org}" is not trusted by this hub; exchange org identities first`);
-  if (!verifyRedemption(trustedKey, doc.gid, body.redemption_sig_b64)) return deny("redemption signature invalid");
+  if (requester !== doc.audience_org) return deny("requester is not the grant audience");
+  const trustedKey = db.trustedOrgKey(requester);
+  if (!trustedKey) return deny(`org "${requester}" is not trusted by this hub; exchange org identities first`);
+  if (!verifyRedemption(trustedKey, doc.gid, redemptionSig)) return deny("redemption signature invalid");
 
   const vault = db.getVault(doc.vault_id);
   if (!vault || vault.mode !== "standard") return deny("granted vault unavailable for serving");
   const dataKey = unwrapDataKey(ctx.keyring, vault);
-  const payloads = await loadVaultPayloads(db, dataKey, vault);
-  const wanted = doc.thread_title.toLowerCase();
-  // Thread-scoped: imported memory (person/project-wide) never crosses orgs.
-  const scoped = payloads.filter((p) =>
-    p.kind === "thread"
-      ? p.title.toLowerCase() === wanted
-      : p.kind === "session"
-        ? p.thread_title?.toLowerCase() === wanted
-        : false
-  );
+  const scoped = threadForPartner(await loadVaultPayloads(db, dataKey, vault), doc.thread_title);
   db.audit({
     vaultId: vault.id,
-    actor: `org:${body.requester_org}`,
+    actor,
     action: "federation.redeem",
     detail: { gid: doc.gid, thread: doc.thread_title, payloads: scoped.length },
     orgId: ctx.org.orgId,

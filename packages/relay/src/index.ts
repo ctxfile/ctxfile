@@ -1,5 +1,5 @@
 export { DEFAULT_RELAY_PORT, loadRelayConfig, type RelayConfig, type RelayConfigOverrides } from "./config.js";
-export { redeemFederatedGrant, type RedeemOptions } from "./federation.js";
+export { redeemFederatedGrant, type RedeemOptions, type RedeemResult } from "./federation.js";
 export { createRelayContext, startRelay, type RelayContext, type RunningRelay } from "./http.js";
 export {
   LocalKeyProvider,
