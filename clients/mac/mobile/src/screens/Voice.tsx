@@ -176,6 +176,12 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
             <Button label="Not now" onPress={() => session.settle(undefined)} />
           </Sheet>
         ) : null}
+        {problem === "late" ? (
+          <Sheet title="The conversation didn’t start" text={computer + " took too long to answer. The connection may be slow right now."} onClose={() => session.settle(undefined)}>
+            <Button look="main" label="Start again" onPress={() => void session.begin()} />
+            <Button label="Not now" onPress={() => session.settle(undefined)} />
+          </Sheet>
+        ) : null}
         {link === "refused" ? (
           <Sheet title="This code no longer works" text={"The pairing code on " + computer + " was replaced. Scan the new one to connect again."} onClose={() => session.open()}>
             <Button look="main" label="Scan the new code" onPress={onScan} />

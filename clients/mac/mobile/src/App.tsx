@@ -161,7 +161,7 @@ function Paired({ pairing, places, onForget, onScan }: PairedProps) {
     const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") session.wake();
       // iOS keeps a conversation going in the background. Android would cut the microphone without a word.
-      else if (state === "background" && Platform.OS === "android" && session.getSnapshot().talking) session.end();
+      else if (state === "background" && Platform.OS === "android") session.leave();
     });
     return () => {
       listener.remove();

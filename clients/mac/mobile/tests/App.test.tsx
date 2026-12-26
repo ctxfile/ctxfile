@@ -773,6 +773,47 @@ describe("the connection", () => {
     await appState("active");
     expect(computer.tried).toHaveLength(1);
   });
+  it("starts nothing by itself after someone left the app on Android", async () => {
+    jest.useFakeTimers();
+    const system = Platform.OS;
+    Platform.OS = "android";
+    try {
+      await open();
+      await press("Start talking");
+      await appState("background");
+      expect(computer.commands()).toEqual(["start", "stop"]);
+      await appState("active");
+      await press("Start talking");
+      await change(() => computer.talk());
+      computer.view = state();
+      await change(() => computer.drop());
+      await appState("background");
+      await act(() => jest.advanceTimersByTimeAsync(1_000));
+      expect(screen.getByLabelText("Studio, connected")).toBeOnTheScreen();
+      expect(computer.commands()).toEqual(["start", "stop", "start"]);
+    } finally {
+      Platform.OS = system;
+      jest.useRealTimers();
+    }
+  });
+  it("says when the computer took too long to start, and tries again", async () => {
+    jest.useFakeTimers();
+    await open();
+    await press("Start talking");
+    await act(() => jest.advanceTimersByTimeAsync(6_000));
+    await change(() => computer.talk());
+    expect(screen.getByText("The conversation didn’t start")).toBeOnTheScreen();
+    await press("Not now");
+    expect(screen.queryByText("The conversation didn’t start")).toBeNull();
+    await press("Start talking");
+    await act(() => jest.advanceTimersByTimeAsync(6_000));
+    await change(() => computer.talk());
+    await press("Start again");
+    await change(() => computer.talk());
+    expect(screen.queryByText("The conversation didn’t start")).toBeNull();
+    expect(screen.getByRole("button", { name: "End" })).toBeOnTheScreen();
+    jest.useRealTimers();
+  });
 });
 
 describe("memory", () => {

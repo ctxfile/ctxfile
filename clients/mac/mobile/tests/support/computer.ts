@@ -47,6 +47,8 @@ export class Computer {
   /** How many milliseconds the computer's clock is ahead of the phone's. */
   ahead = 0;
   view = state();
+  /** What it calls the phone. The real one picks another for every connection. */
+  id = "phone-1";
   private line?: { socket: FakeSocket; link: SecureLink };
 
   /** Replaces the global WebSocket until the returned function is called. */
@@ -74,7 +76,7 @@ export class Computer {
       const greeting = { key: this.key, stationNonce: nonce, screenNonce: hello.nonce };
       if (hello.proof !== screenProof(greeting, hello.name)) return socket.drop(4401);
       this.line = { socket, link: new SecureLink(greeting, "station") };
-      this.send({ type: "welcome", id: "phone-1", now: Date.now() + this.ahead, state: this.view });
+      this.send({ type: "welcome", id: this.id, now: Date.now() + this.ahead, state: this.view });
     };
     socket.deliver(JSON.stringify({ type: "challenge", version: this.version, nonce }));
   }
@@ -95,7 +97,7 @@ export class Computer {
   }
   /** What the station answers when this phone starts a conversation. */
   talk(change: Partial<VoiceState> = {}) {
-    this.show({ phase: "listening", floor: "phone-1", ...change });
+    this.show({ phase: "listening", floor: this.id, ...change });
   }
   drop(code?: number) {
     this.line?.socket.drop(code);
