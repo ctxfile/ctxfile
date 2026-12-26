@@ -704,6 +704,13 @@ describe("the rules", () => {
     ["the user's words with signs between them", "https://google.com/search?q=open.-..mail", "Open my mail"],
     ["the user's words over and over", "https://google.com/search?q=open+my+open+open+my", "Open my mail"],
     ["capitals nobody used", "https://google.com/search?q=oPeN+mY+MaIl", "Open my mail"],
+    ["a path that says the user's words again and again", "https://example.test/two/one/two/one", "Open one two on example.test"],
+    ["a path in another order", "https://example.test/two/one", "Open one two on example.test"],
+    ["values in another order", "https://example.test/?one=two&two=one", "Open one two on example.test"],
+    ["a value that repeats the path", "https://example.test/one/two?q=one", "Open one two on example.test"],
+    ["a word three times", "https://example.test/one/one/one", "Open one two on example.test"],
+    ["two words twice", "https://example.test/one/one/two/two", "Open one two on example.test"],
+    ["everyday words in a row", "https://example.test/mail/home/inbox/mail", "Open example.test"],
   ])("after reading, asks about %s", (_what, value, task) => {
     const url = address(value);
     expect(url && carries(url, { task, read: true })).toBe(true);
@@ -712,6 +719,10 @@ describe("the rules", () => {
     ["https://github.com/ctxfile/ctxfile", "Open the ctxfile repo on GitHub"],
     ["https://www.example.com/flights", "Open the flights page on example.com"],
     ["https://shop.example.com", "Open the shop at example.com"],
+    ["https://example.test/one/two", "Open one two on example.test"],
+    ["https://example.test/search?q=one+two", "Open one two on example.test"],
+    ["https://example.com/mail/inbox", "Open the mail inbox on example.com"],
+    ["https://mail.google.com/mail/?authuser=ada@example.com#inbox", "Open ada@example.com in Gmail"],
     ["http://192.168.1.1", "Open 192.168.1.1"],
   ])("after reading, still opens %s when the user said so", (value, task) => {
     const url = address(value);

@@ -6,21 +6,26 @@ const sameWord = (word: string, said: string) => {
   return word === said || word === small || word === small.charAt(0).toUpperCase() + small.slice(1);
 };
 
+const wordsIn = (text: string) => text.match(word) ?? [];
+/** Whether the user said all of these words, in this order. Each word they said counts once. */
+function inOrder(used: string[], task: string): boolean {
+  const said = wordsIn(task);
+  let next = 0;
+  return used.every((item) => {
+    const at = said.findIndex((other, index) => index >= next && sameWord(item, other));
+    next = at + 1;
+    return at >= 0;
+  });
+}
+
 /**
  * Whether a text is nothing but words the user said, in the order they said them. Anything else may be
  * something an agent read on screen, and odd marks, capitals or repeated words can spell that out too.
  */
 export function isSaid(text: string, task: string): boolean {
   if (!text) return true;
-  const said = task.match(word) ?? [];
-  const used = text.match(word) ?? [];
-  let next = 0;
-  const inOrder = used.every((item) => {
-    const at = said.findIndex((other, index) => index >= next && sameWord(item, other));
-    next = at + 1;
-    return at >= 0;
-  });
-  return used.length > 0 && inOrder && text.split(word).every((gap) => plainly.test(gap) || task.includes(gap));
+  const used = wordsIn(text);
+  return used.length > 0 && inOrder(used, task) && text.split(word).every((gap) => plainly.test(gap) || task.includes(gap));
 }
 
 function decoded(value: string) {
@@ -104,10 +109,21 @@ function named(host: string, task: string): string | undefined {
 }
 
 const searches = /^(?:google\.[a-z.]{2,6}|bing\.com|duckduckgo\.com|ecosia\.org)$/;
-/** Parts of everyday addresses that say nothing. */
+/** Parts of everyday addresses that say nothing, as long as there is only one of them in each place. */
 const plain = new Set(["mail", "authuser", "inbox", "search", "q", "home"]);
 /** Long enough to hold more than the name of a page. */
 const LONG = 60;
+
+/** Without the first part that says nothing. A row of them could spell something. */
+function telling(parts: string[]): string[] {
+  const at = parts.findIndex((part) => plain.has(part));
+  return parts.filter((part, index) => part && index !== at);
+}
+/** A project often has the name of its owner, so two equal parts next to each other count as one, once. */
+function once(parts: string[]): string[] {
+  const at = parts.findIndex((part, index) => index > 0 && part === parts[index - 1]);
+  return parts.filter((_, index) => index !== at);
+}
 
 /**
  * An address can carry off what an agent just read, in any part of it. Once it has read something, only what
@@ -122,9 +138,13 @@ export function carries(url: URL, { task, read }: { task: string; read: boolean 
   const site = named(host, task);
   // A number instead of a name is usually something in the user's own network.
   if (!site && (read || /^[\d.]+$/.test(host))) return true;
-  // The name of a value can hold a message as well as the value.
-  if (![...keys, ...values].every((part) => plain.has(part) || said(part))) return true;
   const beside = site ? host.slice(0, -site.length) : host;
-  if (!read) return beside.length + url.pathname.length > LONG && !said(beside + url.pathname);
-  return ![beside, url.port, ...url.pathname.split("/")].every((part) => plain.has(part) || said(part));
+  if (!read) {
+    // The name of a value can hold a message as well as the value.
+    if (![...keys, ...values].every((part) => plain.has(part) || said(part))) return true;
+    return beside.length + url.pathname.length > LONG && !said(beside + url.pathname);
+  }
+  // Each part may be the user's words, and all of them together, again and again or in another order, still spell something.
+  const parts = once([beside, url.port, ...telling(url.pathname.split("/")), ...telling(keys), ...telling(values)].filter(Boolean));
+  return !parts.every(said) || !inOrder(parts.flatMap((part) => wordsIn(decoded(part))), task);
 }
