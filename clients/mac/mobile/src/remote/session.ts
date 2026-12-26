@@ -12,6 +12,9 @@ export interface SoundPort {
   levels: () => Levels;
 }
 
+/** The most the computer takes in one message. It drops a longer one without a word (see "text" in channel.ts). */
+export const LONGEST = 6_000;
+
 /** Why there is no conversation on this phone. "late": the computer took too long to start it. */
 export type Problem = "microphone" | "sound" | "late";
 
@@ -114,11 +117,14 @@ export class Session {
     this.sound.clear();
     this.remote.send({ type: "interrupt" });
   }
-  async say(text: string) {
+  /** Whether it went out. If not, the words are still the user's to keep. */
+  async say(text: string): Promise<boolean> {
     const words = text.trim();
-    if (!words) return;
+    if (!words || words.length > LONGEST) return false;
     const { shown } = this;
-    if (this.view.talking || (await this.start())) this.remote.send({ type: "text", text: words, provider: shown?.id });
+    if (!this.view.talking && !(await this.start())) return false;
+    this.remote.send({ type: "text", text: words, provider: shown?.id });
+    return true;
   }
   cancel(job: string) {
     this.remote.send({ type: "cancel", job });

@@ -135,10 +135,10 @@ export interface Caption {
 
 /** The latest question until its reply begins, then only the reply, so neither covers the scene. */
 export function captions(lines: Line[]): { you?: Caption; voice?: Caption } {
-  const you = lines.findLast((line) => line.who === "you");
-  const voice = lines.findLast((line) => line.who === "voice");
-  const current = voice && (voice.id > (you?.id ?? 0) || !voice.final);
-  return current ? { voice: { id: voice.id, text: recent(voice.text) } } : { you };
+  // Told apart by their places, not their numbers: a question can be written down after its reply has begun.
+  const [asked, said] = [lines.findLastIndex(({ who }) => who === "you"), lines.findLastIndex(({ who }) => who === "voice")];
+  const [you, voice] = [lines[asked], lines[said]];
+  return voice && (said > asked || !voice.final) ? { voice: { id: voice.id, text: recent(voice.text) } } : { you };
 }
 
 export function status({ phase, muted, provider }: VoiceState): string {

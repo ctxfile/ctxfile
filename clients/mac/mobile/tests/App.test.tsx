@@ -381,6 +381,24 @@ describe("talking", () => {
     await fireEvent(screen.getByLabelText("Message"), "submitEditing");
     await waitFor(() => expect(computer.commands()).toEqual(["start", "text", "text"]));
   });
+  it("keeps a message that is too long to send, and says so", async () => {
+    await open(state({ provider: { ...state().provider, label: "Practice", typed: true } }));
+    const field = screen.getByLabelText("Message");
+    await fireEvent.changeText(field, "a".repeat(6_001) + "  ");
+    expect(screen.getByText("This message is too long to send.")).toBeOnTheScreen();
+    expect(screen.getByText("Take out 1 character.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await fireEvent(field, "submitEditing");
+    expect(computer.received).toEqual([]);
+    expect(screen.getByLabelText("Message")).toBe(field);
+    await fireEvent.changeText(field, "a".repeat(7_234));
+    expect(screen.getByText("Take out 1,234 characters.")).toBeOnTheScreen();
+    await fireEvent.changeText(field, " " + "a".repeat(6_000) + " ");
+    expect(screen.queryByText("This message is too long to send.")).toBeNull();
+    await press("Send");
+    await waitFor(() => expect(computer.received.at(-1)).toEqual({ type: "text", text: "a".repeat(6_000), provider: "grok" }));
+    expect(screen.getByLabelText("Message").props).toMatchObject({ defaultValue: "" });
+  });
   it("never writes into the message while someone types, which loses fast typing on a busy phone", async () => {
     await open(state({ provider: { ...state().provider, label: "Practice", typed: true } }));
     const field = screen.getByLabelText("Message");
@@ -405,6 +423,35 @@ describe("talking", () => {
     await change(() => computer.show({ notice: "The voice key wasn’t accepted. Check it in voice settings." }));
     expect(screen.getByText(/wasn’t accepted/)).toBeOnTheScreen();
   });
+  it("shows the same message again when it happens again", async () => {
+    const notice = "The voice key wasn’t accepted. Check it in voice settings.";
+    await open();
+    await converse();
+    await change(() => computer.show({ phase: "idle", floor: undefined, notice }));
+    await press("Dismiss message");
+    // Hearing about it once more is not another time.
+    await change(() => computer.show({ jobs: [job()] }));
+    expect(screen.queryByText(notice)).toBeNull();
+    await press("Start talking");
+    await change(() => computer.show({ notice }));
+    expect(screen.getByText(notice)).toBeOnTheScreen();
+  });
+  it("shows a refused name each time it is refused", async () => {
+    const notice = "Grok is already an agent’s name. Pick another one.";
+    await open(state({ name: "ctxfile", preferences: {} }));
+    const refused = async () => {
+      await press("Settings");
+      await press("Your voice agent: ctxfile");
+      await fireEvent.changeText(screen.getByLabelText("Name"), "Grok");
+      await press("Save name");
+      await change(() => computer.show({ notice }));
+      expect(screen.getByText(notice)).toBeOnTheScreen();
+      await press("Dismiss message");
+      expect(screen.queryByText(notice)).toBeNull();
+    };
+    await refused();
+    await refused();
+  });
 });
 
 describe("agents at work", () => {
@@ -425,6 +472,24 @@ describe("agents at work", () => {
     expect(Haptics.notificationAsync).toHaveBeenCalledWith("success");
     await press("Dismiss result");
     expect(screen.queryByText("Call it Basket.")).toBeNull();
+  });
+  it("shows new work that got the number of a result put away before the computer started again", async () => {
+    const old = job({ id: "job-1", state: "done", startedAt: 1_000, endedAt: 2_000, excerpt: "Old result." });
+    await open(state({ jobs: [old] }));
+    await press("Dismiss result");
+    await change(() => computer.show({ jobs: [{ ...old }] }));
+    expect(screen.queryByText("Old result.")).toBeNull();
+    await change(() => computer.show({ jobs: [{ ...old, startedAt: 9_000, endedAt: 9_500, excerpt: "New result." }] }));
+    expect(screen.getByText("New result.")).toBeOnTheScreen();
+  });
+  it("doesn’t show another discussion in the place of the one that was open", async () => {
+    const said = (text: string) => ({ status: "", open: false, stands: [], turns: [{ agent: "claude" as const, round: 0, text }] });
+    const old = job({ id: "job-1", state: "done", startedAt: 1_000, endedAt: 2_000, agents: ["claude", "grok"], discussion: said("Keep it small.") });
+    await open(state({ jobs: [old] }));
+    await press("Read the discussion");
+    expect(screen.getByText("Keep it small.")).toBeOnTheScreen();
+    await change(() => computer.show({ jobs: [{ ...old, startedAt: 9_000, endedAt: 9_500, discussion: said("Something else.") }] }));
+    expect(screen.queryByText("Something else.")).toBeNull();
   });
   it("credits each agent with its model as it answers", async () => {
     const team = job({ kind: "team", lead: "claude", agents: ["claude", "chatgpt"] });
@@ -732,6 +797,33 @@ describe("the connection", () => {
     await press("Start talking");
     expect(computer.commands()).toEqual(["start"]);
   });
+  it.each([
+    ["can’t start", () => Promise.resolve(null)],
+    ["never finish starting", () => new Promise(() => undefined)],
+  ])("names the agents in the picture when graphics %s, so they can be opened", async (_how, requestAdapter) => {
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+    Object.assign(navigator, { gpu: { requestAdapter } });
+    jest.useFakeTimers();
+    await open();
+    await fireEvent(screen.getByTestId("scene", { includeHiddenElements: true }), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } } });
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    const spot = (name: string) => {
+      const label = screen.getByRole("button", { name: name + ", ready" }).parent;
+      const { value } = label?.props.jestAnimatedStyle as { value: { opacity: number; transform: [{ translateX: number }, { translateY: number }] } };
+      const { opacity, transform } = value;
+      expect(opacity).toBe(1);
+      return { x: transform[0].translateX + 56, y: transform[1].translateY };
+    };
+    const [left, middle, right] = [spot("ChatGPT"), spot("Gemini"), spot("Muse")];
+    expect(middle.x).toBeCloseTo(200, 0);
+    expect(left.x + right.x).toBeCloseTo(400, 0);
+    expect(left.x).toBeGreaterThan(20);
+    expect(middle.y).toBeLessThan(left.y);
+    expect(left.y).toBeLessThan(400);
+    await press("Claude, ready");
+    expect(screen.getByRole("header", { name: "Claude" })).toBeOnTheScreen();
+    jest.useRealTimers();
+  });
   it("explains what to check when the computer can't be found, and connects once it is there", async () => {
     jest.useFakeTimers();
     computer.online = false;
@@ -797,38 +889,36 @@ describe("the connection", () => {
     await press("Try again");
     await waitFor(() => expect(computer.tried).toHaveLength(2));
     await screen.findByText("This code no longer works");
-  it.each([
-    ["can’t start", () => Promise.resolve(null)],
-    ["never finish starting", () => new Promise(() => undefined)],
-  ])("names the agents in the picture when graphics %s, so they can be opened", async (_how, requestAdapter) => {
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
-    Object.assign(navigator, { gpu: { requestAdapter } });
-    jest.useFakeTimers();
-    await open();
-    await fireEvent(screen.getByTestId("scene", { includeHiddenElements: true }), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } } });
-    await act(() => jest.advanceTimersByTimeAsync(100));
-    const spot = (name: string) => {
-      const label = screen.getByRole("button", { name: name + ", ready" }).parent;
-      const { value } = label?.props.jestAnimatedStyle as { value: { opacity: number; transform: [{ translateX: number }, { translateY: number }] } };
-      const { opacity, transform } = value;
-      expect(opacity).toBe(1);
-      return { x: transform[0].translateX + 56, y: transform[1].translateY };
-    };
-    const [left, middle, right] = [spot("ChatGPT"), spot("Gemini"), spot("Muse")];
-    expect(middle.x).toBeCloseTo(200, 0);
-    expect(left.x + right.x).toBeCloseTo(400, 0);
-    expect(left.x).toBeGreaterThan(20);
-    expect(middle.y).toBeLessThan(left.y);
-    expect(left.y).toBeLessThan(400);
-    await press("Claude, ready");
-    expect(screen.getByRole("header", { name: "Claude" })).toBeOnTheScreen();
-    jest.useRealTimers();
-  });
     await press("Scan the new code");
     await screen.findByText(/Point at the code/);
     await change(() => mockCamera.scan?.({ data: pairingLink({ ...pairing, key: computer.key }) }));
     await screen.findByLabelText("Studio, connected");
     expect(parsePairing(mockSaved.get("pairing") ?? "")?.key).toBe(computer.key);
+  });
+  it.each(["the form", "the denied camera", "a pasted link"])("goes back from scanning again without the camera, from %s", async (place) => {
+    camera(false);
+    computer.key = "z".repeat(43);
+    mockSaved.set("pairing", link);
+    await render(<App />);
+    await screen.findByText("This code no longer works");
+    await press("Scan the new code");
+    await screen.findByText("Talk to every agent on your computer.");
+    if (place === "the denied camera") {
+      await press("Scan the code");
+      await screen.findByText("Turn on the camera");
+      await press("Close");
+    }
+    if (place === "a pasted link") await press("Paste a link instead");
+    await press("Cancel");
+    expect(screen.queryByText("Talk to every agent on your computer.")).toBeNull();
+    computer.key = pairing.key;
+    await press("Try again");
+    await screen.findByLabelText("Studio, connected");
+  });
+  it("offers no way back when there is nothing to go back to", async () => {
+    await render(<App />);
+    await screen.findByText("Talk to every agent on your computer.");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });
   it("asks for an update when the versions are too far apart", async () => {
     computer.version = 99;
@@ -921,31 +1011,6 @@ describe("memory", () => {
   it("makes way for the reason when the computer turns this phone away", async () => {
     await open();
     await press("Memory");
-  });
-  it.each(["the form", "the denied camera", "a pasted link"])("goes back from scanning again without the camera, from %s", async (place) => {
-    camera(false);
-    computer.key = "z".repeat(43);
-    mockSaved.set("pairing", link);
-    await render(<App />);
-    await screen.findByText("This code no longer works");
-    await press("Scan the new code");
-    await screen.findByText("Talk to every agent on your computer.");
-    if (place === "the denied camera") {
-      await press("Scan the code");
-      await screen.findByText("Turn on the camera");
-      await press("Close");
-    }
-    if (place === "a pasted link") await press("Paste a link instead");
-    await press("Cancel");
-    expect(screen.queryByText("Talk to every agent on your computer.")).toBeNull();
-    computer.key = pairing.key;
-    await press("Try again");
-    await screen.findByLabelText("Studio, connected");
-  });
-  it("offers no way back when there is nothing to go back to", async () => {
-    await render(<App />);
-    await screen.findByText("Talk to every agent on your computer.");
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await change(() => computer.send({ type: "map", map: { points: [point("core", "Everything"), point("project", "cart")], links: [[0, 1]], reach: 2, hidden: 0 } }));
     computer.key = "z".repeat(43);
     await change(() => computer.drop());

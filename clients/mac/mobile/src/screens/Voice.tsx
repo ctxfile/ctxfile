@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn, FadeOut, LinearTransition, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { agentNames, DEFAULT_NAME, type AgentID, type VoiceState } from "../../../shared/voice";
+import { agentNames, DEFAULT_NAME, type AgentID, type JobView, type VoiceState } from "../../../shared/voice";
 import type { Session, View as Remote } from "../remote/session";
 import type { Spot } from "../scene/Scene";
 import { AgentLabels } from "../ui/AgentLabels";
@@ -41,9 +41,11 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
   const { height } = useWindowDimensions();
   const [settings, setSettings] = useState<"main" | "name" | "preferences">();
   const [shown, setShown] = useState<AgentID>();
-  const [read, setRead] = useState<string>();
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [read, setRead] = useState<JobView>();
+  const [dismissed, setDismissed] = useState<JobView[]>([]);
   const [notice, setNotice] = useState<string>();
+  // Put away until it is over. If it comes back, it happened again.
+  if (notice && voice && !voice.notice) setNotice(undefined);
   // Kept here, so a message half typed survives a lost connection.
   const [draft, setDraft] = useState("");
   const [message, setMessage] = useState(0);
@@ -54,12 +56,12 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
     setDraft(start);
     setMessage((count) => count + 1);
   };
-  const send = (text: string) => {
-    void session.say(text);
-    begin("");
+  const send = async (text: string) => {
+    if (await session.say(text)) begin("");
   };
   const agent = voice?.agents.find(({ id }) => id === shown);
-  const talk = voice?.jobs.find(({ id }) => id === read);
+  const talk = voice?.jobs.find((job) => read && same(job, read));
+  const hidden = new Set(voice?.jobs.filter((job) => dismissed.some((old) => same(job, old))).map(({ id }) => id));
   const request = voice?.request;
   const news = voice?.notice && voice.notice !== notice ? voice.notice : undefined;
 
@@ -99,13 +101,13 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
               {voice ? <Words voice={voice} computer={computer} /> : <Looking computer={computer} slow={slow} />}
               {cards(voice?.jobs ?? [], hidden).map((job) => (
                 <JobCard
-                  key={job.id}
+                  key={job.id + " " + job.startedAt}
                   job={job}
                   ahead={remote.ahead}
                   workers={voice?.agents.filter((agent) => agent.job === job.id) ?? []}
-                  onRead={() => setRead(job.id)}
+                  onRead={() => setRead(job)}
                   onStop={() => session.cancel(job.id)}
-                  onDismiss={() => setHidden((old) => new Set([...old, job.id]))}
+                  onDismiss={() => setDismissed((old) => [...old, job])}
                 />
               ))}
             </ScrollView>
@@ -120,7 +122,7 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
                 </Glass>
               </Animated.View>
             ) : null}
-            {typed ? <MessageField key={message} draft={draft} onDraft={setDraft} onSend={send} /> : null}
+            {typed ? <MessageField key={message} draft={draft} onDraft={setDraft} onSend={(text) => void send(text)} /> : null}
             <Controls remote={remote} session={session} />
           </View>
         </Behind>
@@ -197,6 +199,9 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
     </Layers>
   );
 }
+
+/** The computer counts its jobs from one again after a restart, so a number alone can mean two of them. */
+const same = (one: JobView, other: JobView) => one.id === other.id && one.startedAt === other.startedAt;
 
 /** A tap you can feel when work ends, since the phone may be in a pocket or face down. */
 function useFinishFeedback(voice: VoiceState | undefined) {

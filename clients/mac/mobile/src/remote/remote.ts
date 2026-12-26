@@ -165,6 +165,8 @@ export class Remote {
       }
       if (command.type === "mute") this.quiet = command.on;
       if (command.type === "stop") this.hangUp();
+      // As the computer does. When the same thing goes wrong again, it is news again.
+      if (this.told && (command.type === "start" || command.type === "name" || command.type === "prefer")) this.told = { ...this.told, notice: undefined };
     }
     this.update({});
   }
