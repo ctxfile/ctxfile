@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import type { SessionDigest } from "../../engine/types.js";
 import { hasNamesake, loosely, realPath } from "../../paths.js";
 import { UserError } from "../../user-error.js";
 import type { Connector } from "../types.js";
+import { copyDatabase } from "./database-copy.js";
 import { buildDigest, type Turn } from "./digest.js";
 import { modifiedAt, newestSessions } from "./transcript.js";
 
@@ -200,7 +201,7 @@ function composerSessions(cursorUserDir: string, maxSessions: number, maxTokens:
   const copyPath = path.join(tmpDir, "state.vscdb");
   let db: Database.Database | null = null;
   try {
-    copyFileSync(dbPath, copyPath);
+    copyDatabase(dbPath, copyPath);
     db = new Database(copyPath, { readonly: true });
 
     const rows = db.prepare("SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'").all() as {

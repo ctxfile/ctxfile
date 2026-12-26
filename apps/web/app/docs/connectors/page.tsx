@@ -120,7 +120,7 @@ export default function Connectors() {
       </div>
       <p>
         SQLite-backed stores (OpenCode, Hermes) may be locked by the live tool mid-write, so the
-        connector <em>copies the database (with its WAL/SHM sidecars where present), opens the copy read-only,
+        connector <em>copies the database (with its WAL file where present), opens the copy read-only,
         and deletes it afterwards</em>. Tool output, reasoning traces, and system/injected turns are excluded
         from digests everywhere; only real user and assistant turns count.
       </p>

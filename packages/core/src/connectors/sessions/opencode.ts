@@ -1,9 +1,10 @@
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { SessionDigest } from "../../engine/types.js";
 import type { Connector } from "../types.js";
+import { copyDatabase } from "./database-copy.js";
 import { buildDigest, type Turn } from "./digest.js";
 
 /**
@@ -13,7 +14,7 @@ import { buildDigest, type Turn } from "./digest.js";
  * `session.directory` records the cwd each session ran in, which scopes the
  * global DB to this project; conversation text lives as JSON blobs in the
  * `message` (role) and `part` (text blocks) tables. We read a COPY of the DB
- * plus its WAL/SHM sidecars, read-only, never checkpointing.
+ * plus its WAL sidecar, read-only, never checkpointing.
  */
 
 export interface OpenCodeConnectorOptions {
@@ -90,10 +91,7 @@ export function createOpenCodeConnector(options: OpenCodeConnectorOptions = {}):
       const copyPath = path.join(tmpDir, "opencode.db");
       let db: Database.Database | null = null;
       try {
-        copyFileSync(dbPath, copyPath);
-        for (const suffix of ["-wal", "-shm"]) {
-          if (existsSync(dbPath + suffix)) copyFileSync(dbPath + suffix, copyPath + suffix);
-        }
+        copyDatabase(dbPath, copyPath);
         db = new Database(copyPath, { readonly: true });
 
         const root = config.root;
