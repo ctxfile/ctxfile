@@ -177,9 +177,7 @@ struct MemoryCenter: View {
                 Task { await model.forgetMessage(message) }
             }
         } message: { _ in
-            Text(
-                "This removal will sync to the connected vault. Provider histories and earlier exports keep their copies."
-            )
+            Text(model.removalNote)
         }
     }
 

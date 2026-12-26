@@ -124,6 +124,8 @@ struct Connection: Codable {
     var vaultStatus = ""
     var vaultChecked: Date?
     var checkingVault = false
+    /// Counts up when a vault is disconnected.
+    @ObservationIgnored var vaultSession = 0
     var saving = false
     var registering = false
     var registrations: [String: String] = [:]

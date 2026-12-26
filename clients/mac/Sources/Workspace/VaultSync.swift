@@ -20,16 +20,26 @@ extension WorkspaceModel {
     }
 
     func disconnectVault(forget: (() throws -> Void)? = nil) {
-        guard !checkingVault else { return }
         // The passphrase goes first. While it is still there, so is the button that removes it.
         do { if let forget { try forget() } else { try secrets.write(nil, "vault-sync") } } catch {
-            vaultStatus = "The passphrase is still saved. Allow Keychain access, then disconnect again."
-            return report(error, fallback: .keychain)
+            report(error, fallback: .keychain)
+            vaultStatus = "The vault passphrase is still saved. Allow Keychain access, then disconnect again in Memory Center."
+            notice = vaultStatus
+            return
         }
         preferences.removeObject(forKey: "vaultBinding")
         vaultBinding = nil
         vaultChecked = nil
         vaultStatus = "Disconnected"
+        // A check still under way belongs to the vault that is gone now. It has nothing more to say or save.
+        vaultSession += 1
+        checkingVault = false
+    }
+
+    /// What becomes of the other copies when a shared message is removed. The vault covers one project.
+    var removalNote: String {
+        let synced = vaultBinding != nil && vaultBinding?.root == root
+        return (synced ? "This removal will sync to the connected vault. " : "") + "Provider histories and earlier exports keep their copies."
     }
 
     func syncVault(
@@ -38,11 +48,14 @@ extension WorkspaceModel {
     ) async {
         guard automatic, !checkingVault, let target = connect ?? vaultBinding else { return }
         guard connect == nil || (isAutomatic && target.root == root && vaultBinding == nil) else { return }
+        let session = vaultSession
         checkingVault = true
         vaultStatus = "Checking vault…"
         defer {
-            checkingVault = false
-            vaultChecked = Date()
+            if session == vaultSession {
+                checkingVault = false
+                vaultChecked = Date()
+            }
         }
         do {
             let secret: String
@@ -56,20 +69,29 @@ extension WorkspaceModel {
             }
             let response = try await run(
                 Request(action: "vaultSync", key: secret, root: target.root, vault: target.vault))
+            guard session == vaultSession else { return }
             guard let applied = response.applied, let pushed = response.pushed else { throw WorkspaceFailure.sync }
-            if connect != nil && automatic {
-                let data = try JSONEncoder().encode(target)
-                try secrets.write(Data(secret.utf8), "vault-sync")
-                preferences.set(data, forKey: "vaultBinding")
-                vaultBinding = target
-            }
             if applied > 0 { lastSync.removeAll() }
             vaultStatus = "Received \(applied) · Sent \(pushed) · \(Date().formatted(date: .omitted, time: .shortened))"
             if let conflicts = response.conflicts, conflicts > 0 {
                 vaultStatus += " · \(conflicts) conflicts. Review shared tasks."
             }
+            if connect != nil && automatic { keepUnlocked(target, secret: secret) }
         } catch {
+            guard session == vaultSession else { return }
             vaultStatus = "Couldn’t sync. Check your connection, project and vault unlock."
+        }
+    }
+
+    /// The records have already been exchanged, whatever comes of saving the passphrase.
+    private func keepUnlocked(_ target: VaultBinding, secret: String) {
+        do {
+            let data = try JSONEncoder().encode(target)
+            try secrets.write(Data(secret.utf8), "vault-sync")
+            preferences.set(data, forKey: "vaultBinding")
+            vaultBinding = target
+        } catch {
+            vaultStatus += "\nThe passphrase couldn’t be saved, so the vault won’t keep syncing. Allow Keychain access, then unlock it again."
         }
     }
 }

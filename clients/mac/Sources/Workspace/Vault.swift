@@ -14,6 +14,11 @@ final class KeyMemory: Sendable {
         keep(name, data, changed: changed)
         return data
     }
+    /// Forgets a secret as soon as it has really been deleted.
+    func remove(_ name: String, delete: () throws -> Void) rethrows {
+        try delete()
+        keep(name, nil, changed: nil)
+    }
     func keep(_ name: String, _ data: Data?, changed: Date?) {
         held.withLock { $0[name] = data.flatMap { data in changed.map { (data, $0) } } }
     }
@@ -49,9 +54,10 @@ enum Keychain {
     static func set(_ data: Data?, for name: String) throws {
         let attributes = query(name)
         guard let data else {
-            let status = SecItemDelete(attributes as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw WorkspaceFailure.keychain }
-            return
+            return try memory.remove(name) {
+                let status = SecItemDelete(attributes as CFDictionary)
+                guard status == errSecSuccess || status == errSecItemNotFound else { throw WorkspaceFailure.keychain }
+            }
         }
         let value = [kSecValueData as String: data]
         var status = SecItemUpdate(attributes as CFDictionary, value as CFDictionary)
