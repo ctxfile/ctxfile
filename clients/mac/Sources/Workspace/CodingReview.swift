@@ -104,10 +104,10 @@ struct ModelSettings: View {
                 let value: String? = identifier.isEmpty ? nil : identifier
                 if preferred || model.defaultLead == agent {
                     model.defaultLead = preferred ? agent : nil
-                    UserDefaults.standard.set(model.defaultLead?.rawValue, forKey: "defaultLead")
+                    model.preferences.set(model.defaultLead?.rawValue, forKey: "defaultLead")
                 }
                 model.modelIDs[agent] = value
-                UserDefaults.standard.set(value, forKey: "model." + agent.rawValue)
+                model.preferences.set(value, forKey: "model." + agent.rawValue)
                 model.panel = nil
             }.disabled(!identifier.isEmpty && identifier.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}/) == nil)
                 .buttonStyle(.borderedProminent)

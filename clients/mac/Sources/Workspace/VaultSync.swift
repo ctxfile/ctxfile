@@ -13,20 +13,20 @@ struct VaultBinding: Codable, Equatable {
 
 extension WorkspaceModel {
     func restoreVault() {
-        guard let data = UserDefaults.standard.data(forKey: "vaultBinding") else { return }
+        guard let data = preferences.data(forKey: "vaultBinding") else { return }
         do { vaultBinding = try JSONDecoder().decode(VaultBinding.self, from: data) } catch {
             report(error, fallback: .sync)
         }
     }
 
-    func disconnectVault(forget: () throws -> Void = { try Keychain.set(nil, for: "vault-sync") }) {
+    func disconnectVault(forget: (() throws -> Void)? = nil) {
         guard !checkingVault else { return }
         // The passphrase goes first. While it is still there, so is the button that removes it.
-        do { try forget() } catch {
+        do { if let forget { try forget() } else { try secrets.write(nil, "vault-sync") } } catch {
             vaultStatus = "The passphrase is still saved. Allow Keychain access, then disconnect again."
             return report(error, fallback: .keychain)
         }
-        UserDefaults.standard.removeObject(forKey: "vaultBinding")
+        preferences.removeObject(forKey: "vaultBinding")
         vaultBinding = nil
         vaultChecked = nil
         vaultStatus = "Disconnected"
@@ -49,7 +49,7 @@ extension WorkspaceModel {
             if let passphrase {
                 secret = passphrase
             } else {
-                guard let data = try Keychain.read("vault-sync"),
+                guard let data = try secrets.read("vault-sync"),
                     let value = String(data: data, encoding: .utf8)
                 else { throw WorkspaceFailure.keychain }
                 secret = value
@@ -59,8 +59,8 @@ extension WorkspaceModel {
             guard let applied = response.applied, let pushed = response.pushed else { throw WorkspaceFailure.sync }
             if connect != nil && automatic {
                 let data = try JSONEncoder().encode(target)
-                try Keychain.set(Data(secret.utf8), for: "vault-sync")
-                UserDefaults.standard.set(data, forKey: "vaultBinding")
+                try secrets.write(Data(secret.utf8), "vault-sync")
+                preferences.set(data, forKey: "vaultBinding")
                 vaultBinding = target
             }
             if applied > 0 { lastSync.removeAll() }

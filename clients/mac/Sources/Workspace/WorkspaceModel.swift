@@ -136,12 +136,16 @@ struct Connection: Codable {
     var lastSync: [UUID: Date] = [:]
     private var loaded = false
     private var loadedAPI = false
-    private var historyUnavailable = false
+    /// Why saved threads can't be opened or updated until the app starts again.
+    private var historyProblem: WorkspaceFailure?
     private var tasks: [Agent: Task<Void, Never>] = [:]
     /// Empty threads the person moved on from while the voice was on. They aren't shown unless an agent answers in one.
     private var left: [UUID: Conversation] = [:]
     let browser = BrowserPool()
     let voice: VoiceModel
+    @ObservationIgnored private let history: History
+    @ObservationIgnored let secrets: Secrets
+    @ObservationIgnored let preferences: UserDefaults
     var look = Look.saved() { didSet { look.save(); look.wear() } }
 
     var locked: Bool { busy || !running.isEmpty }
@@ -164,33 +168,36 @@ struct Connection: Codable {
         notice = reason.message
     }
 
-    init(voice: VoiceModel = VoiceModel()) { self.voice = voice }
+    /// Tests hand in their own file, secrets and preferences.
+    init(voice: VoiceModel = VoiceModel(), history: History = History(), secrets: Secrets = Secrets(), preferences: UserDefaults = .standard) {
+        self.voice = voice
+        self.history = history
+        self.secrets = secrets
+        self.preferences = preferences
+    }
 
     func load() {
         guard !loaded else { return }
         loaded = true
-        if let name = UserDefaults.standard.string(forKey: "defaultLead"),
+        if let name = preferences.string(forKey: "defaultLead"),
             let value = Agent(rawValue: name), Agent.web.contains(value)
         {
             defaultLead = value
         }
         for agent in Agent.web {
-            modelIDs[agent] = UserDefaults.standard.string(forKey: "model." + agent.rawValue)
+            modelIDs[agent] = preferences.string(forKey: "model." + agent.rawValue)
         }
         do {
-            recent = try History.load()
-            saving = FileManager.default.fileExists(atPath: History.file.path)
+            recent = try history.load()
+            saving = history.exists
             restoreVault()
-            let preference = UserDefaults.standard.string(forKey: "syncPreference")
+            let preference = preferences.string(forKey: "syncPreference")
             automatic = saving && preference == "automatic"
             paused = preference == "paused"
             if automatic, !recent.isEmpty { active = recent.removeFirst() }
-            registrations = UserDefaults.standard.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
+            registrations = preferences.dictionary(forKey: "connectedClients") as? [String: String] ?? [:]
             showingSetup = preference == nil || (!saving && preference == "automatic")
-        } catch {
-            historyUnavailable = true
-            report(error, fallback: .history)
-        }
+        } catch { stopSaving(error) }
         connectVoice()
     }
 
@@ -208,14 +215,14 @@ struct Connection: Codable {
     }
 
     func connection(for agent: Agent) throws -> Connection? {
-        guard let data = try Keychain.read(agent.rawValue) else { return nil }
+        guard let data = try secrets.read(agent.rawValue) else { return nil }
         return try JSONDecoder().decode(Connection.self, from: data)
     }
 
     func update(_ agent: Agent, model: String, key: String, endpoint: String? = nil, remove: Bool = false) {
         do {
             if remove {
-                try Keychain.set(nil, for: agent.rawValue)
+                try secrets.write(nil, agent.rawValue)
                 connected[agent] = nil
                 if agent == .custom { customEndpoint = nil }
                 useAPI.remove(agent)
@@ -224,7 +231,7 @@ struct Connection: Codable {
                 let value = try Connection.validated(
                     agent: agent, model: model, key: key, endpoint: endpoint,
                     previous: connection(for: agent))
-                try Keychain.set(JSONEncoder().encode(value), for: agent.rawValue)
+                try secrets.write(JSONEncoder().encode(value), agent.rawValue)
                 connected[agent] = value.model
                 if agent == .custom { customEndpoint = endpoint }
                 selected.insert(agent)
@@ -235,36 +242,43 @@ struct Connection: Codable {
     }
 
     func enableHistory() {
-        guard !historyUnavailable else {
-            notice = WorkspaceFailure.history.message
+        if let historyProblem {
+            notice = historyProblem.message
             return
         }
         do {
-            try History.save(savedThreads)
+            try history.save(savedThreads)
             saving = true
-        } catch { report(error, fallback: .history) }
+        } catch { saveFailed(error) }
+    }
+
+    private func stopSaving(_ error: Error) {
+        saving = false
+        historyProblem = error as? WorkspaceFailure ?? .history
+        report(error, fallback: .history)
+    }
+
+    private func saveFailed(_ error: Error) {
+        if error as? WorkspaceFailure == .historyInUse { stopSaving(error) } else { report(error, fallback: .history) }
     }
 
     func eraseHistory() {
         do {
-            if FileManager.default.fileExists(atPath: History.file.path) {
-                try FileManager.default.removeItem(at: History.file)
-            }
+            try history.erase()
             setAutomatic(false)
             disconnectVault()
             saving = false
             recent = []
             left = [:]
-            active = Conversation()
-            draft = ""
+            active = Conversation(temporary: draft.isEmpty ? nil : active.temporary)
             failures = [:]
-            historyUnavailable = false
+            historyProblem = nil
         } catch { report(error, fallback: .history) }
     }
 
     func persist() {
         guard saving else { return }
-        do { try History.save(savedThreads) } catch { report(error, fallback: .history) }
+        do { try history.save(savedThreads) } catch { saveFailed(error) }
     }
 
     func open(_ conversation: Conversation = Conversation()) {

@@ -94,7 +94,7 @@ extension WorkspaceModel {
         shareReplies = false
         paused = !value && (paused || automatic)
         automatic = value
-        UserDefaults.standard.set(value ? "automatic" : paused ? "paused" : "off", forKey: "syncPreference")
+        preferences.set(value ? "automatic" : paused ? "paused" : "off", forKey: "syncPreference")
         showingSetup = false
         hints.removeAll()
         syncErrors.removeAll()
@@ -109,7 +109,7 @@ extension WorkspaceModel {
             let reply = try await run(Request(action: "registerClients"))
             guard let results = reply.registrations else { throw WorkspaceFailure.sync }
             registrations = results
-            UserDefaults.standard.set(results, forKey: "connectedClients")
+            preferences.set(results, forKey: "connectedClients")
         } catch { report(error, fallback: .sync) }
     }
 
