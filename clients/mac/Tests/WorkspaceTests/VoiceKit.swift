@@ -138,7 +138,7 @@ final class FakeNames: NameListening {
 }
 
 func state(_ phase: String = "idle", floor: String? = nil, muted: Bool = false, typed: Bool = false,
-                   jobs: [[String: Any]] = [], name: String = "Jarvis", calls: Int? = nil, announcing: Bool = false) throws -> StationFrame {
+                   jobs: [[String: Any]] = [], name: String = "Jarvis", calls: Int? = nil, announcing: Bool = false, quiet: Bool = false) throws -> StationFrame {
     var object = try #require(JSONSerialization.jsonObject(with: lines("voice-frames.jsonl")[1]) as? [String: Any])
     var state = try #require(object["state"] as? [String: Any])
     var provider = try #require(state["provider"] as? [String: Any])
@@ -150,6 +150,7 @@ func state(_ phase: String = "idle", floor: String? = nil, muted: Bool = false, 
     state["jobs"] = jobs
     state["name"] = name
     state["setup"] = calls.map { ["named": name != VoiceState.unnamed, "calls": $0] }
+    if quiet { state["lines"] = [Any]() }
     if announcing { state["announcing"] = true }
     object["state"] = state
     return try JSONDecoder().decode(StationFrame.self, from: JSONSerialization.data(withJSONObject: object))
@@ -190,6 +191,12 @@ func job(_ id: String, _ status: String) -> [String: Any] {
 
     func wait(_ seconds: Double = 0.2) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 
+    /// Lets time go by for what the view does by itself. That runs only while the test waits like this.
+    func leaveAlone(_ seconds: Double) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+        wait()
+    }
+
     /// Everything that is written or named on screen.
     var words: [String] {
         elements.flatMap { element -> [String] in
@@ -206,6 +213,8 @@ func job(_ id: String, _ status: String) -> [String: Any] {
         wait()
         return true
     }
+    /// Takes the cursor out of every field.
+    func leave() { window.makeFirstResponder(nil) }
     /// What the field with this placeholder holds.
     func text(in placeholder: String) -> String? { field(placeholder)?.stringValue }
     private func field(_ placeholder: String) -> NSTextField? {

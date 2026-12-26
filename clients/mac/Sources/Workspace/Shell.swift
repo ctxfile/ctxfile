@@ -61,7 +61,7 @@ private struct VoiceMenu: View {
             }
         }
         Divider()
-        if voice.live { Button("End conversation") { voice.end() } } else { Button("Start talking") { Task { await voice.begin() } } }
+        ConversationButton(voice: voice)
         Button(voice.muted ? "Unmute" : "Mute") { voice.mute() }
         Divider()
         Button("Open voice mode") { open() }
