@@ -839,6 +839,21 @@ describe("memory", () => {
     expect(screen.getByText("Saved memory is off for voice.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "1 project" })).toBeNull();
   });
+  it("makes way for the reason when the computer turns this phone away", async () => {
+    await open();
+    await press("Memory");
+    await change(() => computer.send({ type: "map", map: { points: [point("core", "Everything"), point("project", "cart")], links: [[0, 1]], reach: 2, hidden: 0 } }));
+    computer.key = "z".repeat(43);
+    await change(() => computer.drop());
+    await screen.findByText("This code no longer works");
+    expect(screen.queryByRole("switch", { name: "1 project", includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close memory", includeHiddenElements: true })).toBeNull();
+    // It doesn't open again by itself either.
+    computer.key = pairing.key;
+    await press("Try again");
+    await screen.findByLabelText("Studio, connected");
+    expect(screen.queryByRole("button", { name: "Close memory" })).toBeNull();
+  });
   it("can’t be opened without the computer", async () => {
     await open();
     computer.online = false;

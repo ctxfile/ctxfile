@@ -152,6 +152,8 @@ function Paired({ pairing, places, onForget, onScan }: PairedProps) {
   const [session] = useState(() => connect(pairing));
   const remote = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [memory, setMemory] = useState(false);
+  // Nothing is left to show there, and why is said on the screen behind it.
+  if (memory && (remote.link === "refused" || remote.link === "outdated")) setMemory(false);
   const still = useReducedMotion();
   const { talking } = remote;
   const mood = useMemo(() => moodOf(remote, talking, still), [remote, still, talking]);

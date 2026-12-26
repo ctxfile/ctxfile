@@ -77,7 +77,7 @@ export function Voice({ computer, session, remote, places, onForget, onScan, onM
                 {link === "joined" ? (voice?.project?.split(/[\\/]/).at(-1) ?? "Connected") : "Looking for it"}
               </Text>
             </View>
-            <Button label="Memory" hint="Shows everything your agents remember" icon={{ ios: "point.3.connected.trianglepath.dotted", android: "hub" }} compact disabled={link !== "joined"} onPress={onMemory} />
+            <Button label="Memory" hint="Shows what your agents remember" icon={{ ios: "point.3.connected.trianglepath.dotted", android: "hub" }} compact disabled={link !== "joined"} onPress={onMemory} />
             <Button label="Settings" icon={{ ios: "slider.horizontal.3", android: "tune" }} compact onPress={() => setSettings("main")} />
           </View>
 

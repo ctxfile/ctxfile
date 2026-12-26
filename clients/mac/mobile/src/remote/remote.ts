@@ -47,7 +47,7 @@ export interface Snapshot {
   /** How many milliseconds the computer's clock is ahead of this phone's. */
   ahead: number;
   voice?: VoiceState;
-  /** Missing until this phone has asked for it. */
+  /** Missing until this phone has asked for it, and once the computer may no longer share it. */
   memory?: MemoryView;
 }
 
@@ -327,7 +327,7 @@ export class Remote {
 
   private turnedAway(link: "refused" | "outdated") {
     this.drop();
-    this.update({ link, id: undefined, voice: undefined });
+    this.update({ link, id: undefined, voice: undefined, memory: undefined });
     this.timers.retry = setTimeout(() => this.connect(), this.options.recheck ?? 90_000);
   }
 
@@ -336,7 +336,10 @@ export class Remote {
     if (this.talking && id) this.cut = { at: Date.now(), id };
     this.drop();
     this.options.clear();
-    this.update({ link: "looking", slow: this.attempts > 1, id: undefined, voice: undefined });
+    const slow = this.attempts > 1;
+    // A phone that was shut out can't tell that from a computer it can't reach. So only a short drop leaves what was shared.
+    const memory = slow ? undefined : this.snapshot.memory;
+    this.update({ link: "looking", slow, id: undefined, voice: undefined, memory });
   }
 
   private again() {

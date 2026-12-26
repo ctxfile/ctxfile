@@ -177,6 +177,11 @@ export function legend({ points }: MemoryMap): { kind: MapKind; count: number }[
   return kinds.map((kind) => ({ kind, count: points.filter((point) => point.kind === kind).length })).filter(({ count }) => count);
 }
 
+/** How a sentence about what didn't fit on the map begins. */
+export function omitted({ hidden }: MemoryMap): string {
+  return hidden + (hidden === 1 ? " older item isn’t" : " older items aren’t");
+}
+
 /** Everything one step away: what it belongs to, what hangs from it, and who was involved. */
 export function ties({ points, links }: MemoryMap, index: number): number[] {
   return links.flatMap(([from, to]) => (from === index ? [to] : to === index ? [from] : [])).filter((at) => points[at] && points[at].kind !== "core");

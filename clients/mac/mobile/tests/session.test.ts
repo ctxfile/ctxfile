@@ -137,6 +137,39 @@ describe("an answer that comes too late", () => {
   });
 });
 
+describe("what the computer shared of its memory", () => {
+  const map = { points: [{ id: "core", kind: "core" as const, title: "Everything", note: "", place: [0, 0, 0] as [number, number, number], size: 1 }], links: [], reach: 1, hidden: 0 };
+  beforeEach(async () => {
+    await join();
+    session.recall();
+    computer.send({ type: "map", map });
+    expect(session.getSnapshot().memory?.map).toEqual(map);
+  });
+  it("is gone once the computer no longer takes this phone’s code", async () => {
+    computer.key = "z".repeat(43);
+    computer.drop();
+    await pass(500);
+    expect(session.getSnapshot()).toMatchObject({ link: "refused", memory: undefined });
+  });
+  it("is gone once the versions no longer fit", async () => {
+    computer.version = 99;
+    computer.drop();
+    await pass(500);
+    expect(session.getSnapshot()).toMatchObject({ link: "outdated", memory: undefined });
+  });
+  it("is gone when the computer stays away, which is all a phone sees when it is shut out there", async () => {
+    computer.online = false;
+    computer.drop();
+    expect(session.getSnapshot().memory?.map).toEqual(map);
+    await pass(3_000);
+    expect(session.getSnapshot()).toMatchObject({ link: "looking", slow: true, memory: undefined });
+  });
+  it("stays through a short drop", async () => {
+    await reconnect();
+    expect(session.getSnapshot().memory?.map).toEqual(map);
+  });
+});
+
 describe("switching from typing to a voice that listens", () => {
   it("ends the conversation once, with its setup", async () => {
     await join(state({ provider: typed }));

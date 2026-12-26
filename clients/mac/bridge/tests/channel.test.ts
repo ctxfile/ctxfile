@@ -81,6 +81,25 @@ describe("phone channel", () => {
     expect(other.find("map")).toBeUndefined();
   });
 
+  it("takes the map back from the phone that has it once memory is no longer shared", async () => {
+    const [reading, other] = [connect(channel.port), connect(channel.port)];
+    await vi.waitFor(() => expect(reading.find("welcome") && other.find("welcome")).toBeTruthy());
+    const share = (memory: boolean) => {
+      kit.harness.settings = { ...kit.harness.settings, memory };
+      kit.station.configure({ provider: "scripted", key: "key" });
+    };
+    share(true);
+    reading.send({ type: "map" });
+    await vi.waitFor(() => expect(reading.find("map")?.map).toBeDefined());
+    share(false);
+    share(false);
+    await vi.waitFor(() => expect(reading.find("map")?.problem).toContain("Turn on automatic memory"));
+    expect(reading.find("map")).not.toHaveProperty("map");
+    // Once is enough, and nobody else needs to know.
+    expect(reading.frames.filter(({ type }) => type === "map")).toHaveLength(2);
+    expect(other.find("map")).toBeUndefined();
+  });
+
   it("pairs without sending the key and shows nothing readable on the network afterwards", async () => {
     const phone = connect(channel.port);
     await vi.waitFor(() => expect(phone.find("welcome")).toBeDefined());

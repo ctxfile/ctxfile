@@ -12,7 +12,7 @@ import { MapSymbol } from "../ui/MapSymbol";
 import { Behind, Layers } from "../ui/layers";
 import { Sheet } from "../ui/Sheet";
 import { Front, themed, useLook } from "../ui/look";
-import { counted, legend, search, since, ties } from "../view";
+import { counted, legend, omitted, search, since, ties } from "../view";
 
 interface MemoryProps {
   computer: string;
@@ -43,15 +43,18 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
   const [hidden, setHidden] = useState<ReadonlySet<MapKind>>(new Set());
   const [finding, setFinding] = useState(false);
   const [asked, setAsked] = useState(0);
-  /** The request that got no answer in time. */
-  const [late, setLate] = useState<number>();
+  /** The latest request got no answer in time. */
+  const [late, setLate] = useState(false);
   const [card, setCard] = useState(0);
 
   useEffect(() => {
     if (!joined) return;
     onLoad();
-    const timer = setTimeout(() => setLate(asked), PATIENCE);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => setLate(true), PATIENCE);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
   }, [asked, joined, onLoad, version]);
 
   const index = map.points.findIndex(({ id }) => id === chosen);
@@ -68,7 +71,7 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
     },
     [map],
   );
-  const problem = memory?.problem ?? (late === asked && !memory ? computer + " didn’t answer. Check that ctxfile is open there, then try again." : undefined);
+  const problem = memory?.problem ?? (late && !memory ? computer + " didn’t answer. Check that ctxfile is open there, then try again." : undefined);
   const nothing = memory?.map && map.points.length <= 1;
 
   return (
@@ -114,7 +117,8 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
                 <Card map={map} index={index} point={point} tall={height * 0.42} onChoose={choose} />
               </Animated.View>
             ) : map.points.length > 1 ? (
-              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={{ paddingBottom: bottom + 12 }}>
+              <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={[styles.foot, { paddingBottom: bottom + 12 }]}>
+                {map.hidden ? <Text style={[type.small, styles.centered]}>{omitted(map) + " shown here."}</Text> : null}
                 <Legend
                   map={map}
                   hidden={hidden}
@@ -123,7 +127,7 @@ export function Memory({ computer, memory, joined, version, onLoad, onClose }: M
               </Animated.View>
             ) : null}
           </Behind>
-          {finding ? (
+          {finding && map.points.length > 1 ? (
             <Finder
               map={map}
               onClose={() => setFinding(false)}
@@ -253,6 +257,7 @@ function Finder({ map, onChoose, onClose }: { map: MemoryMap; onChoose: (index: 
           ))}
         </View>
         {found.length > LISTED ? <Text style={type.small}>{"And " + (found.length - LISTED) + " more. Search to narrow it down."}</Text> : null}
+        {map.hidden ? <Text style={type.small}>{omitted(map) + " searched here."}</Text> : null}
       </Sheet>
     </KeyboardAvoidingView>
   );
@@ -272,6 +277,7 @@ const useStyles = themed(({ color }) =>
     body: { gap: 10, paddingTop: 8, paddingBottom: 16, paddingRight: 10 },
     row: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 6 },
     pressed: { opacity: 0.6 },
+    foot: { gap: 8 },
     legend: { gap: 8, paddingHorizontal: 18 },
     chip: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, borderRadius: 22, backgroundColor: color.chip, borderWidth: StyleSheet.hairlineWidth, borderColor: color.line },
     off: { opacity: 0.45 },
