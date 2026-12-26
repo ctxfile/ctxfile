@@ -203,12 +203,26 @@ export interface VaultView {
   tasks: TaskRecord[];
   /** Lowercased titles of threads frozen for tasks. */
   frozenThreads: string[];
+  /** What is private: lowercased thread titles, and the ids of the sessions in
+      those threads. None of it is in the rest of the view, and nothing may be
+      added to it through the vault. */
+  hidden: { threads: string[]; sessions: string[] };
 }
 
 /** Rebuilds the queryable view a local IngestStore would give, from nothing
-    but decrypted payloads. Tombstoned records are dropped; a session whose
-    thread payload never arrived still yields a thread summary. */
-export function buildVaultView(payloads: SyncPayload[]): VaultView {
+    but decrypted payloads. Tombstoned records and private threads are dropped;
+    a session whose thread payload never arrived still yields a thread summary. */
+export function buildVaultView(everything: SyncPayload[]): VaultView {
+  const privateTitles = new Set(everything.flatMap((p) => (p.kind === "thread" && p.private === true ? [p.title.toLowerCase()] : [])));
+  const isHidden = (p: SyncPayload): boolean => {
+    const title = p.kind === "thread" ? p.title : p.kind === "session" ? p.thread_title : p.kind === "task" ? p.thread : null;
+    return title !== null && privateTitles.has(title.toLowerCase());
+  };
+  const payloads = everything.filter((p) => !isHidden(p));
+  const hidden = {
+    threads: [...privateTitles],
+    sessions: everything.flatMap((p) => (p.kind === "session" && isHidden(p) ? [p.session_id] : [])),
+  };
   const sessionPayloads = payloads
     .filter((p): p is SessionSyncPayload => p.kind === "session" && !p.deleted)
     .sort((a, b) => a.updated_at - b.updated_at || a.session_id.localeCompare(b.session_id));
@@ -267,5 +281,5 @@ export function buildVaultView(payloads: SyncPayload[]): VaultView {
     freezes.set(key, { frozen_at: Math.max(prior.frozen_at, p.frozen_at), unfrozen_at: Math.max(prior.unfrozen_at, p.unfrozen_at) });
   }
   const frozenThreads = [...freezes.entries()].filter(([, f]) => freezePayloadFrozen(f)).map(([key]) => key);
-  return { threads, sessions, memories, tasks, frozenThreads };
+  return { threads, sessions, memories, tasks, frozenThreads, hidden };
 }

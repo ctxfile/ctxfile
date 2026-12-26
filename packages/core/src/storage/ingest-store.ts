@@ -793,11 +793,17 @@ export class IngestStore {
   // that sync through the same vault converge regardless of order.
   // -------------------------------------------------------------------------
 
-  /** Everything syncable for this root, tombstones included (plus global memory). */
+  /** Everything syncable for this root, tombstones included (plus global
+      memory). What is in a private thread is marked to stay on this device.
+      Only what the vault knew before gets the news that it is private,
+      removed, over or frozen, and nothing else with it. */
   exportSyncEntries(root: string): SyncEntry[] {
     const entries: SyncEntry[] = this.memory.exportSyncEntries(root);
     const sessionRows = this.db.prepare(`${SESSION_SELECT} WHERE s.root = ?`).all(root) as Row[];
+    const hidden = this.privateTitles(root);
     for (const row of sessionRows) {
+      const isHidden = row.thread_title !== null && hidden.has(row.thread_title.toLowerCase());
+      const naturalId = `session:${row.harness}:${row.session_id}`;
       const payload: SessionSyncPayload = {
         kind: "session",
         harness: row.harness,
@@ -825,10 +831,11 @@ export class IngestStore {
         deleted: row.deleted === 1,
       };
       entries.push({
-        naturalId: `session:${row.harness}:${row.session_id}`,
+        naturalId,
         version: row.updated_at,
         deleted: row.deleted === 1,
-        payload: textEncoder.encode(JSON.stringify(payload)),
+        payload: textEncoder.encode(JSON.stringify(row.deleted === 1 ? withoutText(payload) : payload)),
+        ...(isHidden ? (row.deleted === 1 ? { onlyWith: naturalId } : { withheld: true }) : {}),
       });
     }
     // Of two threads with one place in the vault, the last one counts.
@@ -854,16 +861,24 @@ export class IngestStore {
         private: row.private === 1,
         private_at: markedAt(row),
       };
+      const naturalId = `thread:${row.title.toLowerCase()}`;
       entries.push({
-        naturalId: `thread:${row.title.toLowerCase()}`,
+        naturalId,
         version: row.last_active,
         deleted: row.deleted === 1,
         merges: true,
         payload: textEncoder.encode(JSON.stringify(payload)),
+        ...(row.private === 1 ? { onlyWith: naturalId } : {}),
       });
     }
-    entries.push(...this.tasks.exportSyncEntries(root), ...this.tasks.exportFreezeEntries(root));
+    entries.push(...this.tasks.exportSyncEntries(root, hidden), ...this.tasks.exportFreezeEntries(root, hidden));
     return entries;
+  }
+
+  /** Lowercased, as in the vault's ids. */
+  private privateTitles(root: string): Set<string> {
+    const rows = this.db.prepare("SELECT title FROM threads WHERE root = ? AND private = 1").all(root) as { title: string }[];
+    return new Set(rows.map(({ title }) => title.toLowerCase()));
   }
 
   /** Applies decrypted sync entries; returns how many changed local state.
@@ -1105,6 +1120,22 @@ function markedAt(thread: { private?: boolean | number; private_at?: number; las
   const at = thread.private_at;
   if (typeof at === "number" && Number.isFinite(at) && at > 0) return at;
   return thread.private ? thread.last_active : 0;
+}
+
+/** A removed entry says only that it is gone. */
+function withoutText(payload: SessionSyncPayload): SessionSyncPayload {
+  return {
+    ...payload,
+    summary: "",
+    key_decisions: [],
+    files_touched: [],
+    open_items: [],
+    state: null,
+    gotchas: [],
+    artifacts: [],
+    suggested_first_prompt: null,
+    transcript: null,
+  };
 }
 
 /** Records that are merged field by field, so each version of them counts. */

@@ -374,20 +374,26 @@ export class TaskStore {
   // pull the relay's newer version always wins over local unpushed changes.
   // -------------------------------------------------------------------------
 
-  exportSyncEntries(root: string): SyncEntry[] {
+  /** `hidden` are the private threads, by lowercased title. An open task there
+      stays on this device. One that is over is over everywhere, but how it
+      went stays here too. */
+  exportSyncEntries(root: string, hidden: ReadonlySet<string> = new Set()): SyncEntry[] {
     const rows = this.db.prepare("SELECT root, task_id, doc, synced_version, updated_at FROM tasks WHERE root = ?").all(root) as TaskRow[];
     const entries: SyncEntry[] = [];
     for (const row of rows) {
       const task = this.parse(row);
       if (!task) continue;
-      const payload: TaskSyncPayload = { kind: "task", ...task };
+      const isHidden = hidden.has(task.thread.toLowerCase());
+      const payload: TaskSyncPayload = { kind: "task", ...task, ...(isHidden ? { result: null, reason: null, pending_effect: null, effect_decisions: [] } : {}) };
+      const naturalId = `task:${task.task_id}`;
       entries.push({
-        naturalId: `task:${task.task_id}`,
+        naturalId,
         version: task.updated_at,
         deleted: task.deleted,
         payload: textEncoder.encode(JSON.stringify(payload)),
         // A task never pushed must not exist on the relay yet (null).
         baseVersion: row.synced_version,
+        ...(isHidden ? (isOpenState(task.state) && !task.deleted ? { withheld: true } : { onlyWith: naturalId }) : {}),
       });
     }
     return entries;
@@ -395,7 +401,7 @@ export class TaskStore {
 
   /** One freeze record per thread that was ever frozen or unfrozen, versioned
       by its latest decision. */
-  exportFreezeEntries(root: string): SyncEntry[] {
+  exportFreezeEntries(root: string, hidden: ReadonlySet<string> = new Set()): SyncEntry[] {
     const rows = this.db
       .prepare("SELECT title, tasks_frozen_at, tasks_unfrozen_at FROM threads WHERE root = ? AND (tasks_frozen_at > 0 OR tasks_unfrozen_at > 0)")
       .all(root) as { title: string; tasks_frozen_at: number; tasks_unfrozen_at: number }[];
@@ -412,6 +418,7 @@ export class TaskStore {
         deleted: false,
         merges: true,
         payload: textEncoder.encode(JSON.stringify(payload)),
+        ...(hidden.has(row.title.toLowerCase()) ? { onlyWith: `thread:${row.title.toLowerCase()}` } : {}),
       };
     });
   }

@@ -161,13 +161,17 @@ it("keeps a private thread private however its name is written", async () => {
 });
 
 it("leaves out what is in a private thread it has never heard of", async () => {
-  save("studio", "Surprise party", "gift", 1_000);
-  mark("studio", "Surprise party", true);
   const key = await unlocked();
-  // The command line shares everything between the user's own computers.
   const { cache, root } = place("studio");
-  const store = new IngestStore(join(cache, "ingest.db"));
-  await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), key).push().finally(() => store.close());
+  async function commandLineSync() {
+    const store = new IngestStore(join(cache, "ingest.db"));
+    await new SyncClient(store.syncSource(sharedRoot(cache, root)), new HttpRelayStore(url, token), key).push().finally(() => store.close());
+  }
+  // It became private only after the command line had shared it.
+  save("studio", "Surprise party", "gift", 1_000);
+  await commandLineSync();
+  mark("studio", "Surprise party", true);
+  await commandLineSync();
   expect(await kept()).toContain("gift");
   await sync("laptop");
   expect(seen("laptop")).toEqual({ threads: {}, sessions: [] });

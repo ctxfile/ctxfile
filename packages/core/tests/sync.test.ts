@@ -267,6 +267,8 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
 
   it("a thread's private flag syncs across devices (M2)", async () => {
     storeA.ingest(rootA, input("priv-1", "Sensitive HR matter.", "claude", "HR review"), 20_000, "save_session");
+    // Only a thread the vault already has is worth a mark there.
+    await clientA.sync();
     const threadId = storeA.listThreads(rootA).find((t) => t.title === "HR review")?.id as number;
     expect(storeA.setThreadPrivate(rootA, threadId, true)).toBe(true);
     await clientA.sync();
@@ -293,7 +295,9 @@ describe("sync client E2E (M2: two stores converge through a stub relay)", () =>
       await clientB.sync();
       expect(thread(storeB, rootB, "Offer")).toMatchObject({ private: true, lastActiveAt: new Date(32_000).toISOString() });
       await clientA.sync();
-      expect(thread(storeA, rootA, "Offer")).toMatchObject({ private: true, sessionCount: 2 });
+      // What B added to the thread, which is private now, stays on B.
+      expect(thread(storeA, rootA, "Offer")).toMatchObject({ private: true, sessionCount: 1 });
+      expect(thread(storeB, rootB, "Offer")).toMatchObject({ private: true, sessionCount: 2 });
       expect(await clientB.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
       expect(await clientA.sync()).toEqual({ pushed: 0, applied: 0, conflicts: 0 });
     });

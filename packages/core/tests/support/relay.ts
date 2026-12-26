@@ -5,9 +5,9 @@ import { RelayConflictError, type RelayPutOptions, type RelayStore, type SyncBlo
 export class TestRelay implements RelayStore {
   readonly blobs = new Map<string, { meta: SyncBlobMeta; data: Uint8Array }>();
   gets = 0;
+  stored = 0;
   /** Runs before a write is looked at, to fail it or let another device in. */
-  beforePut: (id: string, stored: number) => void | Promise<void> = () => undefined;
-  private stored = 0;
+  beforePut: (id: string) => void | Promise<void> = () => undefined;
 
   async list(): Promise<SyncBlobMeta[]> {
     return [...this.blobs.values()].map(({ meta }) => ({ ...meta }));
@@ -19,7 +19,7 @@ export class TestRelay implements RelayStore {
   }
 
   async put(id: string, meta: SyncBlobMeta, data: Uint8Array, { ifVersion }: RelayPutOptions = {}): Promise<boolean> {
-    await this.beforePut(id, this.stored);
+    await this.beforePut(id);
     const existing = this.blobs.get(id);
     if (ifVersion !== undefined && (existing?.meta.version ?? null) !== ifVersion) throw new RelayConflictError(id, existing?.meta ?? null);
     if (existing && existing.meta.version >= meta.version) return false;

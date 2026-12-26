@@ -105,20 +105,28 @@ describe("the private mark of a thread", () => {
     await settled([a, b, c]);
   });
 
-  it("arrives later when the upload was cut off before it", async () => {
+  it("arrives in the end, wherever the upload was cut off", async () => {
     const [a, b] = (await sharedBy("a", "b")) as [Computer, Computer];
-    a.mark("Plan", true, 2_000);
-    a.save("Plan", "second", 3_000);
-    // One more record gets through, then the connection is gone.
-    relay.beforePut = (_id, stored) => {
-      if (stored >= 3) throw new Error("connection lost");
-    };
-    await expect(a.sync()).rejects.toThrow("connection lost");
-    relay.beforePut = () => undefined;
-    await b.sync();
-    await rounds([a, b]);
-    expect([a.isPrivate("Plan"), b.isPrivate("Plan")]).toEqual([true, true]);
-    await settled([a, b]);
+    for (const through of [0, 1, 2, 3]) {
+      const title = `Plan ${through}`;
+      const at = 10_000 * (through + 1);
+      a.save(title, `${title} first`, at);
+      await rounds([a, b]);
+      a.save("Plan", `more ${through}`, at + 1);
+      a.mark(title, true, at + 2);
+      a.save(title, `${title} second`, at + 3);
+      // Some records get through, then the connection is gone.
+      const before = relay.stored;
+      relay.beforePut = () => {
+        if (relay.stored - before >= through) throw new Error("connection lost");
+      };
+      await a.sync().catch((error: unknown) => expect(error).toMatchObject({ message: "connection lost" }));
+      relay.beforePut = () => undefined;
+      await b.sync();
+      await rounds([a, b]);
+      expect([a.isPrivate(title), b.isPrivate(title)]).toEqual([true, true]);
+      await settled([a, b]);
+    }
   });
 
   it("is not missed when an entry of an older build came without its thread", async () => {
@@ -240,6 +248,97 @@ describe("the private mark of a thread", () => {
     if (blocked) mark.run();
     other.close();
     expect(a.isPrivate("Plan")).toBe(true);
+  });
+});
+
+describe("what is in a private thread", () => {
+  const post = ({ store }: Computer, title: string, now: number) => {
+    const posted = store.tasks.post(
+      root,
+      { thread: "Plan", title, instructions: `${title} at once`, input_artifacts: [], assignee: "any", capabilities: ["read:thread"] },
+      { kind: "agent", harness: "claude", door: "stdio", client: null, token: null },
+      { now }
+    );
+    if (!posted.ok) throw new Error(posted.error);
+    return posted.task.task_id;
+  };
+  /** Everything someone with the key could read on the relay. */
+  async function kept(): Promise<string> {
+    const texts = await Promise.all([...relay.blobs].map(async ([id, { data }]) => new TextDecoder().decode(await decryptBlob(key, data, id))));
+    return texts.join("\n");
+  }
+
+  it("never gets into the vault, and neither does its name", async () => {
+    const a = computer("a");
+    a.save("Plan", "gift", 1_000);
+    post(a, "Order the cake", 1_100);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 1_200, via: "cli" });
+    a.mark("Plan", true, 1_300);
+    a.save("Work", "report", 1_400);
+    await a.sync();
+    expect(await kept()).toContain("report");
+    expect(await kept()).not.toMatch(/Plan|gift|cake/);
+    await settled([a]);
+  });
+
+  it("stays on this computer from then on, when the vault knew the thread before", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "first", 1_000);
+    await rounds([a, b]);
+    a.mark("Plan", true, 2_000);
+    a.save("Plan", "second", 3_000);
+    a.save("Plan", "first", 3_100);
+    post(a, "Order the cake", 3_200);
+    await rounds([a, b]);
+    expect(b.isPrivate("Plan")).toBe(true);
+    expect(b.sessions()).toEqual(["first"]);
+    expect(await kept()).not.toMatch(/second|cake/);
+    expect(await onRelay("session:claude:first")).toMatchObject({ updated_at: 1_000 });
+    b.save("Plan", "third", 4_000);
+    await rounds([b, a]);
+    expect(await kept()).not.toContain("third");
+    await settled([a, b]);
+    // Shared again, all of it.
+    a.mark("Plan", false, 5_000);
+    await rounds([a, b]);
+    expect(a.sessions()).toEqual(["first", "second", "third"]);
+    expect(b.sessions()).toEqual(["first", "second", "third"]);
+    await settled([a, b]);
+  });
+
+  it("can still be removed, stopped and frozen everywhere, without a new word about it", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "first", 1_000);
+    const task = post(a, "Order the cake", 1_100);
+    await rounds([a, b]);
+    a.mark("Plan", true, 2_000);
+    a.save("Plan", "second", 2_500);
+    for (const { id } of a.store.list(root)) a.store.remove(root, id, 3_000);
+    expect(a.store.tasks.humanAction(root, task, { kind: "cancel", reason: "because of the surprise" }, { now: 3_100, via: "cli" }).ok).toBe(true);
+    a.store.tasks.freezeThread(root, "Plan", true, { now: 3_200, via: "cli" });
+    await rounds([a, b]);
+    expect(b.sessions()).toEqual([]);
+    expect(b.store.tasks.get(root, task, 3_300)?.state).toBe("canceled");
+    expect(b.store.tasks.isFrozen(root, "Plan")).toBe(true);
+    expect(await kept()).not.toMatch(/About first|second|surprise/);
+    await settled([a, b]);
+  });
+
+  it("isn't uploaded when the thread became private while the sync was running", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.save("Plan", "first", 1_000);
+    await rounds([a, b]);
+    a.mark("Plan", true, 2_000);
+    b.save("Plan", "second", 3_000);
+    let done = false;
+    relay.beforePut = async () => {
+      if (done) return;
+      done = true;
+      await a.sync();
+    };
+    await b.sync();
+    expect(b.isPrivate("Plan")).toBe(true);
+    expect(await kept()).not.toContain("second");
   });
 });
 

@@ -818,6 +818,7 @@ async function handleFederationRedeem(ctx: RelayContext, req: http.IncomingMessa
   const dataKey = unwrapDataKey(ctx.keyring, vault);
   const payloads = await loadVaultPayloads(db, dataKey, vault);
   const wanted = doc.thread_title.toLowerCase();
+  if (payloads.some((p) => p.kind === "thread" && p.private === true && p.title.toLowerCase() === wanted)) return deny("the granted thread is private now");
   // Thread-scoped: imported memory (person/project-wide) never crosses orgs.
   const scoped = payloads.filter((p) =>
     p.kind === "thread"
