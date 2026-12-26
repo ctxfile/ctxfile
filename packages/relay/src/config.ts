@@ -41,8 +41,16 @@ export const DEFAULT_RELAY_PORT = 5959;
 
 /** The address others reach this relay at; grants name it. A relay on Fly knows its own when nothing is set. */
 export function relayPublicUrl({ host, port }: Pick<RelayConfig, "host" | "port">, env: NodeJS.ProcessEnv = process.env): string {
-  const url = env.CTXFILE_RELAY_PUBLIC_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : `http://${host}:${port}`);
+  const url = env.CTXFILE_RELAY_PUBLIC_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : `http://${host.includes(":") ? `[${host}]` : host}:${port}`);
   return url.replace(/\/+$/, "");
+}
+
+/** Who can open an address. A relay in a container or behind a proxy listens on
+    every network ("0.0.0.0", "::"), which is no address anyone can open. */
+export function reachOf(publicUrl: string): "others" | "this computer" | "unknown" {
+  const hostname = URL.canParse(publicUrl) ? new URL(publicUrl).hostname : "";
+  if (["", "0.0.0.0", "[::]"].includes(hostname)) return "unknown";
+  return hostname === "localhost" || hostname === "[::1]" || hostname.startsWith("127.") ? "this computer" : "others";
 }
 
 export function loadRelayConfig(overrides: RelayConfigOverrides = {}, env: NodeJS.ProcessEnv = process.env): RelayConfig {

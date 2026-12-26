@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { approvalKeyId, type SyncBlobMeta, type TaskRecord } from "ctxfile";
 import { relayPublicUrl, type RelayConfig } from "./config.js";
 import { threadForPartner } from "./federation.js";
+import { GrantRefused, issueFederationGrant, issueHandoffGrant, mcpUrlFor, type GrantRequest } from "./grants.js";
 import { loadKeyring, type MasterKeyring } from "./keyring.js";
 import {
   createVaultMcpServer,
@@ -15,7 +16,6 @@ import {
 } from "./mcp.js";
 import {
   loadOrCreateOrgIdentity,
-  signGrantDoc,
   verifyGrantSig,
   verifyRedemption,
   type FederationGrantDoc,
@@ -23,7 +23,7 @@ import {
 } from "./org.js";
 import { PushService, type AddTargetInput } from "./push.js";
 import { RelayDb, type NewVault, type TokenRow, type VaultRow } from "./store.js";
-import { clearViewCache, loadVaultPayloads, storedThreadTitle, unwrapDataKey } from "./vault-view.js";
+import { clearViewCache, loadVaultPayloads, unwrapDataKey } from "./vault-view.js";
 import { VERSION } from "./version.js";
 
 /**
@@ -495,27 +495,14 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 403, { error: "grant issuance requires a device token with write:sessions" });
         return;
       }
-      if (vault.mode !== "standard") {
-        json(res, 400, { error: "handoff grants need a standard vault; a strict vault cannot be served by the relay" });
-        return;
-      }
-      const body = (await readBody(req)) as { thread?: unknown; days?: number; permission?: string };
-      const thread = typeof body.thread === "string" ? storedThreadTitle(body.thread) : "";
-      if (!thread) {
-        json(res, 400, { error: "grant requires thread (the thread title to share)" });
-        return;
-      }
-      const permission = body.permission === "read+ingest" ? "read+ingest" : "read";
-      const days = Math.min(Math.max(body.days ?? 7, 1), 90);
-      const expiresAt = Date.now() + days * 86_400_000;
-      const grantToken = db.createToken(vault.id, `grant:${thread}`, [], {
-        kind: "grant",
-        grantThread: thread,
-        grantPermission: permission,
-        expiresAt,
+      const issued = issueHandoffGrant(db, vault, token.name, (await readBody(req)) as GrantRequest);
+      json(res, 200, {
+        grant_token: issued.token,
+        thread: issued.thread,
+        permission: issued.permission,
+        expires_at: issued.expiresAt,
+        mcp_url: mcpUrlFor(ctx.publicUrl),
       });
-      db.audit({ vaultId: vault.id, actor: token.name, action: "grant.issue", detail: { thread, permission, days } });
-      json(res, 200, { grant_token: grantToken, thread, permission, expires_at: expiresAt, mcp_url: `${ctx.publicUrl}/mcp` });
       return;
     }
 
@@ -554,39 +541,9 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
         json(res, 403, { error: "federation grants require a device token with write:sessions" });
         return;
       }
-      if (vault.mode !== "standard") {
-        json(res, 400, { error: "federation requires a standard vault on the issuing hub" });
-        return;
-      }
-      const body = (await readBody(req)) as { thread?: unknown; audience_org?: unknown; days?: number; permission?: string };
-      const thread = typeof body.thread === "string" ? storedThreadTitle(body.thread) : "";
-      if (!thread || typeof body.audience_org !== "string" || !body.audience_org) {
-        json(res, 400, { error: "federation grant requires thread and audience_org" });
-        return;
-      }
-      const doc: FederationGrantDoc = {
-        gid: randomUUID(),
-        issuer_org: ctx.org.orgId,
-        issuer_url: ctx.publicUrl,
-        audience_org: body.audience_org,
-        vault_id: vault.id,
-        thread_title: thread,
-        permission: body.permission === "read+ingest" ? "read+ingest" : "read",
-        exp: Date.now() + Math.min(Math.max(body.days ?? 7, 1), 90) * 86_400_000,
-      };
-      const sig = signGrantDoc(ctx.org, doc);
-      db.saveFederationGrant({
-        id: doc.gid,
-        vault_id: vault.id,
-        thread_title: doc.thread_title,
-        audience_org: doc.audience_org,
-        permission: doc.permission,
-        expires_at: doc.exp,
-        doc_json: JSON.stringify(doc),
-        sig_b64: sig,
-      });
-      db.audit({ vaultId: vault.id, actor: token.name, action: "federation.issue", detail: { gid: doc.gid, audience: doc.audience_org, thread: doc.thread_title }, orgId: ctx.org.orgId });
-      json(res, 200, { grant_b64: Buffer.from(JSON.stringify({ doc, sig })).toString("base64url") });
+      const body = (await readBody(req)) as GrantRequest & { audience_org?: unknown };
+      const issued = issueFederationGrant(ctx, vault, token.name, { ...body, audienceOrg: body.audience_org, issuerUrl: ctx.publicUrl });
+      json(res, 200, { grant_b64: issued.grantB64 });
       return;
     }
 
@@ -765,6 +722,10 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
 
   const httpServer = http.createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
+      if (error instanceof GrantRefused) {
+        json(res, 400, { error: error.message });
+        return;
+      }
       console.error(`ctxfile-relay: ${error instanceof Error ? error.message : String(error)}`);
       if (!res.headersSent) json(res, 500, { error: "internal error" });
       else res.end();
@@ -776,7 +737,7 @@ export async function startRelay(ctx: RelayContext): Promise<RunningRelay> {
     httpServer.listen(config.port, config.host, () => resolve());
   });
   boundPort = (httpServer.address() as AddressInfo).port;
-  const publicUrl = ctx.publicUrl.includes(":0") ? `http://${config.host}:${boundPort}` : ctx.publicUrl;
+  const publicUrl = ctx.publicUrl === relayPublicUrl(config) ? relayPublicUrl({ host: config.host, port: boundPort }) : ctx.publicUrl;
   ctx.publicUrl = publicUrl;
 
   return {

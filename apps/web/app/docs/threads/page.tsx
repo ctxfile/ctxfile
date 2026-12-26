@@ -116,10 +116,12 @@ session  { ..., thread_id, continues_from }   // an ingested digest`}</pre>
 
       <h2>Person-to-person takeover</h2>
       <p>
-        With a Sync relay you can share one thread through a <strong>handoff grant</strong>: a token for that
-        thread alone, read-only unless you allow more, which expires after seven days by default and can be
-        revoked. Run <code>ctxfile-relay grants issue --vault &lt;id&gt; --thread &lt;title&gt;</code> on the
-        relay. The recipient adds the relay&apos;s <code>/mcp</code> address with that token to their AI tool, and
+        With a Sync relay and a Standard vault you can share one thread through a{" "}
+        <strong>handoff grant</strong>: a token for that thread alone, read-only unless you allow more, which
+        expires after seven days by default and can be revoked. A Strict vault cannot be shared this way, since
+        the relay cannot read it. On the relay&apos;s computer, run{" "}
+        <code>ctxfile-relay grants issue --vault &lt;id&gt; --thread &lt;title&gt; --data-dir &lt;folder&gt;</code>{" "}
+        with the data folder the relay was started with. The recipient adds the relay&apos;s <code>/mcp</code> address with that token to their AI tool, and
         their agent calls <code>continue_thread</code>. The relay writes down every use of the grant. See{" "}
         <Link href="/docs/sync">Sync</Link>. There is no shared context for several users yet.
       </p>

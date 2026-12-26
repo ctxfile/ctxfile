@@ -1,11 +1,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadRelayConfig, type RelayConfigOverrides } from "./config.js";
 import { redeemFederatedGrant } from "./federation.js";
-import { createRelayContext, startRelay } from "./http.js";
+import { issueFederationGrant, issueHandoffGrant, recipientAdvice } from "./grants.js";
+import { createRelayContext, startRelay, type RelayContext } from "./http.js";
 import { newMasterKey } from "./keyring.js";
 import { keyringStatus, retireKeyFile, rewrapAll } from "./keyring-admin.js";
 import { relayGateStats } from "./stats.js";
-import { DEVICE_SCOPES } from "./store.js";
+import { DEVICE_SCOPES, type VaultRow } from "./store.js";
 import { VERSION } from "./version.js";
 
 const USAGE = `ctxfile-relay v${VERSION} — the ctxfile relay / self-hosted hub
@@ -81,6 +82,15 @@ function overridesFrom(flags: Flags): RelayConfigOverrides {
     orgId: flags.org,
     registration: flags.registration === "closed" ? "closed" : flags.registration === "open" ? "open" : undefined,
   };
+}
+
+/** The vault a command names. A running relay does not see what is written to another data folder. */
+function vaultHere({ db, config }: RelayContext, vaultId: string): VaultRow {
+  const vault = db.getVault(vaultId);
+  if (vault) return vault;
+  throw new Error(
+    `no vault ${vaultId} in ${config.dataDir}. Use the data folder that the relay runs with (--data-dir, or CTXFILE_RELAY_DATA); 'ctxfile-relay vaults' lists what is in it`
+  );
 }
 
 async function main(): Promise<void> {
@@ -173,8 +183,9 @@ async function main(): Promise<void> {
     if (command === "tokens" && sub === "create") {
       if (!flags.vault || !flags.name) throw new Error("tokens create requires --vault and --name");
       const scopes = (flags.scopes ?? DEVICE_SCOPES.join(",")).split(",").map((s) => s.trim());
-      const token = ctx.db.createToken(flags.vault, flags.name, scopes);
-      ctx.db.audit({ vaultId: flags.vault, actor: "cli", action: "token.create", detail: { name: flags.name, scopes } });
+      const vault = vaultHere(ctx, flags.vault);
+      const token = ctx.db.createToken(vault.id, flags.name, scopes);
+      ctx.db.audit({ vaultId: vault.id, actor: "cli", action: "token.create", detail: { name: flags.name, scopes } });
       process.stdout.write(`${token}\n`);
       console.error("ctxfile-relay: token printed once above; store it in a password manager");
       return;
@@ -188,18 +199,11 @@ async function main(): Promise<void> {
     }
     if (command === "grants" && sub === "issue") {
       if (!flags.vault || !flags.thread) throw new Error("grants issue requires --vault and --thread");
-      const permission = flags.permission === "read+ingest" ? "read+ingest" : "read";
-      const days = Math.min(Math.max(Number(flags.days ?? 7), 1), 90);
-      const token = ctx.db.createToken(flags.vault, `grant:${flags.thread}`, [], {
-        kind: "grant",
-        grantThread: flags.thread,
-        grantPermission: permission,
-        expiresAt: Date.now() + days * 86_400_000,
-      });
-      ctx.db.audit({ vaultId: flags.vault, actor: "cli", action: "grant.issue", detail: { thread: flags.thread, permission, days } });
-      process.stdout.write(`${token}\n`);
+      const vault = vaultHere(ctx, flags.vault);
+      const issued = issueHandoffGrant(ctx.db, vault, "cli", { thread: flags.thread, permission: flags.permission, days: flags.days });
+      process.stdout.write(`${issued.token}\n`);
       console.error(
-        `ctxfile-relay: handoff grant for thread "${flags.thread}" (${permission}, ${days}d). Recipient adds ${ctx.publicUrl}/mcp with this bearer token.`
+        `ctxfile-relay: handoff grant for thread "${issued.thread}" (${issued.permission}, ${issued.days}d). ${recipientAdvice(ctx.publicUrl)}`
       );
       return;
     }
@@ -219,33 +223,14 @@ async function main(): Promise<void> {
       if (!flags.vault || !flags.thread || !flags.audience) {
         throw new Error("federation issue requires --vault, --thread, and --audience");
       }
-      // Issue through the same code path HTTP uses, without the server: sign
-      // and persist directly.
-      const { randomUUID } = await import("node:crypto");
-      const { signGrantDoc } = await import("./org.js");
-      const doc = {
-        gid: randomUUID(),
-        issuer_org: ctx.org.orgId,
-        issuer_url: flags.url ?? ctx.publicUrl,
-        audience_org: flags.audience,
-        vault_id: flags.vault,
-        thread_title: flags.thread,
-        permission: (flags.permission === "read+ingest" ? "read+ingest" : "read") as "read" | "read+ingest",
-        exp: Date.now() + Math.min(Math.max(Number(flags.days ?? 7), 1), 90) * 86_400_000,
-      };
-      const sig = signGrantDoc(ctx.org, doc);
-      ctx.db.saveFederationGrant({
-        id: doc.gid,
-        vault_id: doc.vault_id,
-        thread_title: doc.thread_title,
-        audience_org: doc.audience_org,
-        permission: doc.permission,
-        expires_at: doc.exp,
-        doc_json: JSON.stringify(doc),
-        sig_b64: sig,
+      const { grantB64, doc } = issueFederationGrant(ctx, vaultHere(ctx, flags.vault), "cli", {
+        thread: flags.thread,
+        audienceOrg: flags.audience,
+        permission: flags.permission,
+        days: flags.days,
+        issuerUrl: flags.url ?? ctx.publicUrl,
       });
-      ctx.db.audit({ vaultId: doc.vault_id, actor: "cli", action: "federation.issue", detail: { gid: doc.gid, audience: doc.audience_org }, orgId: ctx.org.orgId });
-      process.stdout.write(`${Buffer.from(JSON.stringify({ doc, sig })).toString("base64url")}\n`);
+      process.stdout.write(`${grantB64}\n`);
       console.error(`ctxfile-relay: federation grant for "${doc.thread_title}" -> org "${doc.audience_org}" (expires ${new Date(doc.exp).toISOString()})`);
       return;
     }
