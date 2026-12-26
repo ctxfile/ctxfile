@@ -88,6 +88,9 @@ export interface MemorySyncPayload {
   created_at: number;
   updated_at: number;
   deleted: boolean;
+  /** When the user last approved or rejected it, in ms; 0 when they never did.
+      The latest wins, whatever else happened to it. Absent from older builds. */
+  decided_at?: number;
 }
 
 /** One cross-agent task: the full record, exactly as the local store keeps it. */

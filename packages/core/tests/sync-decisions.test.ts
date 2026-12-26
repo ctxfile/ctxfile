@@ -5,6 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestInputSchema } from "../src/ingest.js";
+import { memoryId, memoryInputSchema } from "../src/memory.js";
 import { IngestStore } from "../src/storage/ingest-store.js";
 import { SyncClient } from "../src/sync/client.js";
 import { decryptBlob, deriveBlobId, encryptBlob } from "../src/sync/crypto.js";
@@ -41,6 +42,11 @@ function computer(name: string) {
     if (!found) throw new Error(`${name} has no thread ${title}`);
     return found;
   };
+  const fact = (text: string) => {
+    const found = store.memory.list(root).find((f) => f.text === text);
+    if (!found) throw new Error(`${name} doesn't know ${text}`);
+    return found;
+  };
   return {
     store,
     client,
@@ -55,6 +61,11 @@ function computer(name: string) {
     mark: (title: string, isPrivate: boolean, at: number) => expect(store.setThreadPrivate(root, thread(title).id, isPrivate, at)).toBe(true),
     isPrivate: (title: string) => thread(title).private,
     active: (title: string) => Date.parse(thread(title).lastActiveAt),
+    learn: (text: string, at: number, category: "preference" | "instruction" = "preference") =>
+      store.memory.import(root, memoryInputSchema.parse({ ctxfile_memory_schema: "1", source: { harness: "claude" }, scope: "project", complete: true, entries: [{ category, text, origin: "stored", date: null }] }), at),
+    reject: (text: string, at: number) => expect(store.memory.reject(root, fact(text).id, at)).toBe(true),
+    approve: (text: string, at: number) => expect(store.memory.approve(root, fact(text).id, at)).toBe(true),
+    facts: () => Object.fromEntries(store.memory.list(root).map(({ text, status }) => [text, status])),
     sessions: () => store.list(root).map(({ sessionId }) => sessionId).sort(),
   };
 }
@@ -306,6 +317,30 @@ describe("what is in a private thread", () => {
     await settled([a, b]);
   });
 
+  it("keeps the rules the user stated there on this computer too", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    const say = (title: string, id: string, rule: string, at: number) => {
+      const session = { session_id: id, summary: `About ${id}`, thread: title, user_directives: [rule] };
+      a.store.ingest(root, ingestInputSchema.parse({ ctxfile_ingest_schema: "2", source: { harness: "claude" }, session }), at, "save_session");
+    };
+    a.save("Plan", "first", 1_000);
+    a.mark("Plan", true, 2_000);
+    say("Plan", "second", "Never mention the cake", 3_000);
+    say("Plan", "third", "Always run the tests", 3_100);
+    say("Work", "fourth", "Always run the tests", 3_200);
+    await rounds([a, b]);
+    expect(Object.keys(a.facts())).toHaveLength(2);
+    expect(b.facts()).toEqual({ "Always run the tests": "pending" });
+    a.approve("Never mention the cake", 4_000);
+    await rounds([a, b]);
+    expect(await kept()).not.toContain("cake");
+    expect(a.store.memory.contextMemory(root)?.project.map(({ text }) => text)).toEqual(["Never mention the cake"]);
+    await settled([a, b]);
+    a.mark("Plan", false, 5_000);
+    await rounds([a, b]);
+    expect(b.facts()).toEqual({ "Always run the tests": "pending", "Never mention the cake": "active" });
+  });
+
   it("can still be removed, stopped and frozen everywhere, without a new word about it", async () => {
     const [a, b] = [computer("a"), computer("b")];
     a.save("Plan", "first", 1_000);
@@ -339,6 +374,91 @@ describe("what is in a private thread", () => {
     await b.sync();
     expect(b.isPrivate("Plan")).toBe(true);
     expect(await kept()).not.toContain("second");
+  });
+});
+
+describe("what the user said about a memory", () => {
+  const naturalId = (text: string, category: "preference" | "instruction" = "preference") => `memory:project:${memoryId("project", category, text)}`;
+
+  it("holds when another computer hears of the same thing again before it knows", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.learn("Likes tabs", 1_000);
+    await rounds([a, b]);
+    a.reject("Likes tabs", 2_000);
+    await a.sync();
+    b.learn("Likes tabs", 3_000);
+    await rounds([b, a]);
+    expect([a.facts(), b.facts()]).toEqual([{}, {}]);
+    await settled([a, b]);
+    expect(b.learn("Likes tabs", 4_000).skippedRejected).toBe(1);
+  });
+
+  it("is the last thing the user said, and no when it was said at the same time", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    for (const [text, no, yes, result] of [
+      ["Use pnpm", 2_000, 3_000, { "Use pnpm": "active" }],
+      ["Use yarn", 3_000, 2_000, {}],
+      ["Use npm", 2_000, 2_000, {}],
+    ] as const) {
+      a.learn(text, 1_000, "instruction");
+      await rounds([a, b]);
+      a.reject(text, no);
+      b.approve(text, yes);
+      await rounds([a, b]);
+      expect(a.facts()).toMatchObject(result);
+      expect(b.facts()).toEqual(a.facts());
+      expect(text in a.facts()).toBe(text in result);
+      await settled([a, b]);
+    }
+  });
+
+  it("isn't undone by an older build that heard of the same thing again", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.learn("Likes tabs", 1_000);
+    a.learn("Use pnpm", 1_000, "instruction");
+    await rounds([a, b]);
+    a.reject("Likes tabs", 2_000);
+    a.approve("Use pnpm", 2_000);
+    await a.sync();
+    // An older build takes no notice, and doesn't pass on, when something was decided.
+    for (const [id, status] of [[naturalId("Likes tabs"), "active"], [naturalId("Use pnpm", "instruction"), "pending"]] as const) {
+      await olderBuildWrites(id, 9_000, { ...(await onRelay(id)), deleted: false, status, updated_at: 9_000, decided_at: undefined });
+    }
+    await rounds([b, a]);
+    expect([a.facts(), b.facts()]).toEqual([{ "Use pnpm": "active" }, { "Use pnpm": "active" }]);
+    // The older build takes what has the higher version, so the decision has to be in there.
+    expect(await onRelay(naturalId("Likes tabs"))).toMatchObject({ deleted: true, updated_at: 9_001 });
+    expect(await onRelay(naturalId("Use pnpm", "instruction"))).toMatchObject({ status: "active", updated_at: 9_001 });
+    await settled([a, b]);
+  });
+
+  it("can still be said on an older build", async () => {
+    const a = computer("a");
+    a.learn("Likes tabs", 1_000);
+    a.learn("Use pnpm", 1_000, "instruction");
+    await a.sync();
+    for (const [id, said] of [[naturalId("Likes tabs"), { deleted: true }], [naturalId("Use pnpm", "instruction"), { status: "active" }]] as const) {
+      await olderBuildWrites(id, 2_000, { ...(await onRelay(id)), ...said, updated_at: 2_000, decided_at: undefined });
+    }
+    await rounds([a]);
+    expect(a.facts()).toEqual({ "Use pnpm": "active" });
+    await settled([a]);
+  });
+
+  it("holds from before this version too", async () => {
+    const [a, b] = [computer("a"), computer("b")];
+    a.learn("Likes tabs", 1_000);
+    await rounds([a, b]);
+    a.reject("Likes tabs", 2_000);
+    a.store.close();
+    const db = new Database(path.join(dir, "a.db"));
+    db.exec("ALTER TABLE memories DROP COLUMN decided_at");
+    db.close();
+    const upgraded = computer("a");
+    b.learn("Likes tabs", 3_000);
+    await rounds([b, upgraded]);
+    expect([upgraded.facts(), b.facts()]).toEqual([{}, {}]);
+    await settled([upgraded, b]);
   });
 });
 

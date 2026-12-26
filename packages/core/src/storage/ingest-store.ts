@@ -317,6 +317,7 @@ export class IngestStore {
         for (const { id } of others) {
           this.db.prepare("UPDATE ingest_sessions SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
           this.db.prepare("UPDATE thread_events SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
+          this.db.prepare("UPDATE memories SET thread_id = ? WHERE thread_id = ?").run(kept.id, id);
           this.db.prepare("DELETE FROM threads WHERE id = ?").run(id);
         }
       }
@@ -617,7 +618,8 @@ export class IngestStore {
         complete: true,
         entries: directives.map((text) => ({ category: "instruction", text, verbatim: true, origin: "stored", date: null })),
       },
-      now
+      now,
+      result.threadId
     );
     return { ...result, directives: imported };
   }
@@ -852,7 +854,8 @@ export class IngestStore {
       Only what the vault knew before gets the news that it is private,
       removed, over or frozen, and nothing else with it. */
   exportSyncEntries(root: string): SyncEntry[] {
-    const entries: SyncEntry[] = this.memory.exportSyncEntries(root);
+    const privateThreads = this.db.prepare("SELECT id FROM threads WHERE private = 1").all() as { id: number }[];
+    const entries: SyncEntry[] = this.memory.exportSyncEntries(root, new Set(privateThreads.map(({ id }) => id)));
     const sessionRows = this.db.prepare(`${SESSION_SELECT} WHERE s.root = ?`).all(root) as Row[];
     const hidden = this.privateTitles(root);
     for (const row of sessionRows) {
@@ -1153,7 +1156,10 @@ export class IngestStore {
       )
       .all() as (Omit<MapRows["entries"][number], "decisions"> & { decisions: string })[];
     const facts = this.db
-      .prepare("SELECT id, root, text, status, sources, updated_at AS at FROM memories WHERE deleted = 0 ORDER BY updated_at DESC, id DESC")
+      .prepare(
+        `SELECT m.id, m.root, m.text, m.status, m.sources, m.updated_at AS at FROM memories m LEFT JOIN threads t ON t.id = m.thread_id
+         WHERE m.deleted = 0 AND COALESCE(t.private, 0) = 0 ORDER BY m.updated_at DESC, m.id DESC`
+      )
       .all() as (Omit<MapRows["facts"][number], "sources"> & { sources: string })[];
     return {
       threads,
@@ -1194,7 +1200,7 @@ function withoutText(payload: SessionSyncPayload): SessionSyncPayload {
 
 /** Records that are merged field by field, so each version of them counts. */
 function isMerged({ kind }: SyncPayload): boolean {
-  return kind === "thread" || kind === "task_freeze";
+  return kind === "thread" || kind === "task_freeze" || kind === "memory";
 }
 
 function parseHistory(json: string): { summary: string; updatedAt: string }[] {

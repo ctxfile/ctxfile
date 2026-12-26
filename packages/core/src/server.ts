@@ -97,7 +97,7 @@ export function createServerForRuntime(
   const surface = options.surface ?? "stdio";
   const scopes = options.scopes;
   const allowed = (scope: ServeScope): boolean => scopes === undefined || scopes.includes(scope);
-  const getContext = (scope: ContextScope) => service.getContext(scope);
+  const getContext = (scope: ContextScope) => service.getContext(scope, { withPrivate: surface === "stdio" });
 
   const server = new McpServer({ name: "ctxfile", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
   const clientName = (): string | null => server.server.getClientVersion()?.name ?? null;

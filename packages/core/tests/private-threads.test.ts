@@ -90,6 +90,18 @@ describe("a private thread", () => {
     expect((await call("get_context")).text).not.toContain("velvet plan");
   });
 
+  it("keeps the rules that were stated there on this computer", async () => {
+    const here = await connect("stdio");
+    await here.call("save_session", { thread: PRIVATE, session_id: "rules", summary: "Rules.", user_directives: ["Never mention candles"] });
+    await here.call("save_session", { thread: "Work", session_id: "work", summary: "Rules.", user_directives: ["Always run the tests"] });
+    const remote = await connect("http");
+    expect((await remote.call("get_context")).text).toMatch(/pending[\\"]+:1/);
+    store().memory.approveAllPending(root);
+    expect((await here.call("get_context")).text).toContain("Never mention candles");
+    expect((await remote.call("get_context")).text).toContain("Always run the tests");
+    expect((await remote.call("get_context")).text).not.toContain("candles");
+  });
+
   it("isn't picked up on its own, only by its name", async () => {
     const { call } = await connect("stdio");
     const assumed = await call("continue_thread");
