@@ -42,8 +42,8 @@ export function buildDistillContext(sessions: IngestedSession[]): string {
 }
 
 export function parseDistillOutput(raw: string): { title: string; prompt: string } | null {
-  // Tolerant of thinking-model preambles and markdown bolding.
-  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*/g, "");
+  // Tolerant of thinking-model preambles and bold labels. Only those: in the prompt, ** can be part of a path.
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*(TITLE|PROMPT):(.*?)\*\*/g, "$1:$2");
   const titleMatch = cleaned.match(/TITLE:\s*(.+)/);
   const promptMatch = cleaned.match(/PROMPT:\s*([\s\S]+)/);
   if (!titleMatch?.[1] || !promptMatch?.[1]) return null;

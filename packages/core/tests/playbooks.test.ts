@@ -82,6 +82,10 @@ describe("distillation", () => {
       title: "Plan pathways around constraints",
     });
     expect(parseDistillOutput("no structure at all")).toBeNull();
+    const files = "Check every file in src/**/*.ts for <problem>, **never** skip one, then run the tests.";
+    for (const raw of [`TITLE: Check files\nPROMPT: ${files}`, `**TITLE:** Check files\n\n**PROMPT:** ${files}`, `**TITLE: Check files**\n**PROMPT:**\n${files}`]) {
+      expect(parseDistillOutput(raw)).toEqual({ title: "Check files", prompt: files });
+    }
 
     const fake: Provider = {
       name: "fake/model",
