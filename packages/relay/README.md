@@ -35,7 +35,11 @@ docker run -p 5959:5959 -v ctxfile-relay-data:/data \
 
 `CTXFILE_RELAY_PUBLIC_URL` is the https address that your proxy serves the relay at. The container itself only knows that it listens on every network, so without it handoff grants come without an address and federation grants are refused.
 
-Fly.io: `fly deploy -c packages/relay/fly.toml` (see the file's header for secrets).
+Fly.io, from the repo root, after the steps at the top of `packages/relay/fly.toml` (your app name, its volume and secrets):
+
+```bash
+fly deploy . --config packages/relay/fly.toml --dockerfile packages/relay/Dockerfile -a "$APP"
+```
 
 ## HTTP API
 
