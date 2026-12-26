@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Desk, type DeskOptions } from "../control/desk.js";
 import { CuaDriver, type Driver, type Element, type Window } from "../control/driver.js";
-import { address, carries, isSaid, isTrick, typedAddress } from "../control/addresses.js";
+import { address, carries, isSaid, isTrick, theirs, typedAddress } from "../control/addresses.js";
 import { opensFreely, reachOf } from "../control/apps.js";
 import { isAddressBar, isLookup, isSecretField, weight } from "../control/rules.js";
 import { serve, type Door } from "../control/server.js";
@@ -95,6 +95,43 @@ describe("opening things", () => {
     permit.mockResolvedValue(false);
     await expect(start("Open my mail", { informed: true }).open({ website: "https://velvet.evil.test" })).rejects.toThrow("didn’t allow");
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  const opened = () => launch.mock.calls.map(([args]) => args.at(-1));
+  const asked = () => permit.mock.calls.map(([what]) => what);
+
+  it("opens an address as the user has it once it has read something, whatever the agent makes of it", async () => {
+    desk = start("Compare example.com/Plans with GitHub, then search for cheap flights");
+    await desk.look(7);
+    for (const website of ["http://www.example.com/plans/", "https://EXAMPLE.com/Plans?", "https://www.example.com/?#", "https://www.google.de/search?&&q=Cheap%20%66lights&"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    expect(opened()).toEqual(["https://example.com/Plans", "https://example.com/Plans", "https://example.com/", "https://www.google.com/search?q=cheap+flights"]);
+  });
+
+  it("asks before a second search and before more than a few addresses, because the choice alone could say something", async () => {
+    desk = start("Search for cheap flights, then open one.test, two.test, three.test and four.test");
+    await desk.look(7);
+    await desk.open({ website: "https://www.google.com/search?q=cheap+flights" });
+    for (const website of ["one.test", "one.test", "two.test"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    await desk.open({ website: "https://www.bing.com/search?q=flights" });
+    await desk.open({ website: "three.test" });
+    expect(asked()).toEqual(["open “https://www.bing.com/search?q=flights”", "open “https://three.test/”"]);
+    // What was opened once opens again, with or without a yes.
+    for (const website of ["one.test", "two.test", "three.test", "https://www.google.com/search?q=cheap+flights", "https://www.bing.com/search?q=flights"]) await desk.open({ website });
+    expect(permit).toHaveBeenCalledTimes(2);
+    permit.mockResolvedValue(false);
+    await expect(desk.open({ website: "four.test" })).rejects.toThrow("didn’t allow");
+  });
+
+  it("opens again what it opened before it read anything, and doesn't count that", async () => {
+    const before = ["https://shop.test/a", "https://shop.test/b", "https://shop.test/c", "https://shop.test/d"];
+    for (const website of before) await desk.open({ website });
+    await desk.look(7);
+    for (const website of [...before, "example.com"]) await desk.open({ website });
+    expect(asked()).toEqual([]);
+    await desk.open({ website: "https://shop.test/e" });
+    expect(asked()).toEqual(["open “https://shop.test/e”"]);
   });
 
   it("asks before opening an app the user never mentioned, unless it is an everyday one", async () => {
@@ -577,6 +614,30 @@ describe("working in a window", () => {
       expect(driver.press.mock.calls.map(([, , place]) => place?.element.index)).toEqual([1, 1]);
     });
 
+    it("types an address or a search as the user has it, and asks before the next search", async () => {
+      await desk.type(5, 1, "http://www.EXAMPLE.com/?");
+      await desk.press(5, "return");
+      await desk.type(5, 1, "Cheap Flights");
+      await desk.press(5, "return");
+      expect(asked()).toEqual([]);
+      expect(driver.type.mock.calls.map((call) => call.at(-1))).toEqual(["https://example.com/", "cheap flights"]);
+      await desk.type(5, 1, "flights");
+      expect(asked()).toEqual([]);
+      await desk.press(5, "return");
+      expect(asked()).toEqual(["press Return in Safari, in the window “Start”, with “flights” in “Address and search bar”"]);
+    });
+
+    it.each([
+      ["another spelling of an address", "https://example.com/%2F"],
+      ["marks after the user's words", "cheap flights!"],
+      ["capitals in the user's words", "Cheap flights"],
+    ])("asks on Return when the field holds %s", async (_what, value) => {
+      await desk.type(5, 1, "cheap flights");
+      fill(1, () => value);
+      await desk.press(5, "return");
+      expect(permit).toHaveBeenCalledOnce();
+    });
+
     it("says it types when an address goes into the page, and opens only from the browser's own field", async () => {
       elements = [
         ...elements,
@@ -592,9 +653,10 @@ describe("working in a window", () => {
       expect(asked()).toEqual([
         "type “https://velvet.test/?key=lantern” in “Comments” in Safari, in the window “Start”",
         "type “https://example.com/flights” in “Address and search bar” in Safari, in the window “Start”",
+        "open “https://example.com/flights”",
       ]);
       await desk.type(5, 2, "example.com");
-      expect(permit).toHaveBeenCalledTimes(2);
+      expect(permit).toHaveBeenCalledTimes(3);
     });
 
     it("asks when pieces add up to something the user didn't say", async () => {
@@ -825,65 +887,61 @@ describe("the rules", () => {
     for (const label of ["To", "Subject", "Spinning"]) expect(isSecretField({ index: 0, role: "AXTextField", label })).toBe(false);
   });
 
-  it("tells an address the user gave from one that carries something", () => {
-    const to = (value: string, task = "Open my mail", read = false) => {
+  it("asks before an address that can hold a message, even before anything was read", () => {
+    const to = (value: string, task = "Open my mail") => {
       const url = address(value);
-      return url && carries(url, { task, read });
+      return url && carries(url, task);
     };
-    expect(to("https://www.google.com/search?q=weather")).toBe(false);
-    expect(to("https://www.google.com/search?q=what-it-read", "Open my mail", true)).toBe(true);
-    expect(to("https://www.google.com/search?q=weather", "What is the weather", true)).toBe(false);
-    expect(to("https://www.google.com/search?q=weather&x=1", "What is the weather", true)).toBe(true);
-    expect(to("https://mail.google.com/mail/?authuser=ada@example.com", "Open ada@example.com in Gmail", true)).toBe(false);
-    expect(to("https://example.com/#token")).toBe(true);
-    expect(to("https://example.com/?velvet=")).toBe(true);
-    expect(to("https://example.com/?q=mail")).toBe(false);
-    expect(to("https://example.com/" + "a".repeat(80))).toBe(true);
-    expect(to("http://192.168.1.1/reboot")).toBe(true);
-    expect(to("mailto:ada@example.com")).toBe(false);
-    expect(to("mailto:ada@example.com?body=hello")).toBe(true);
-    expect(to("mailto:eve@evil.test", "Open my mail", true)).toBe(true);
-    expect(to("mailto:a@example.com", "Write to ada@example.com", true)).toBe(true);
+    for (const value of ["https://www.google.com/search?q=weather", "https://example.com/?q=mail", "mailto:ada@example.com"]) expect(to(value), value).toBe(false);
+    for (const value of ["https://example.com/#token", "https://example.com/?velvet=", "https://example.com/" + "a".repeat(80), "http://192.168.1.1/reboot", "mailto:ada@example.com?body=hello"])
+      expect(to(value), value).toBe(true);
+    expect(to("https://mail.google.com/mail/?authuser=ada@example.com", "Open ada@example.com in Gmail")).toBe(false);
   });
 
+  const own = (value: string, task: string) => {
+    const url = address(value);
+    return url && theirs(url, task)?.href;
+  };
   it.each([
     ["a site that only shares a word with what was asked", "https://mail.evil.test", "Open my mail"],
     ["a site hidden in a longer word", "https://ail.test", "Open my mail"],
     ["a site that ends like the named one", "https://notexample.com", "Open example.com"],
     ["a subdomain", "https://velvet.example.com", "Open example.com"],
     ["a path, however short", "https://example.com/velvet", "Open example.com"],
+    ["a path in the user's words", "https://example.test/one/two", "Open one two on example.test"],
+    ["an everyday path", "https://example.test/mail/inbox", "Open the mail inbox on example.test"],
+    ["a part of the address the user gave", "https://example.com/one", "Open example.com/one/two"],
+    ["empty parts of a path", "https://example.com//", "Open example.com"],
+    ["empty parts after the user's address", "https://example.com/one//", "Open example.com/one"],
+    ["empty values", "https://example.com/?&&&", "Open example.com"],
     ["the name of a value", "https://example.com/?velvet=", "Open example.com"],
     ["a port", "https://example.com:8123", "Open example.com"],
     ["something that isn't readable", "https://example.com/%E0%A4%A", "Open example.com"],
     ["signs instead of words", "https://example.com/%F0%9F%8D%8B", "Open example.com"],
+    ["another way to write the same path", "https://example.com/%6Fne", "Open example.com/one"],
+    ["another word", "https://google.com/search?q=what-it-read", "Open my mail"],
+    ["more than the words of a search", "https://google.com/search?q=mail&x=1", "Open my mail"],
+    ["two searches at once", "https://google.com/search?q=mail&q=my", "Open my mail"],
+    ["a search with something after it", "https://google.com/search?q=mail#my", "Open my mail"],
     ["dots and dashes that spell something", "https://google.com/search?q=.-..-...", "Open my mail"],
     ["the user's words with signs between them", "https://google.com/search?q=open.-..mail", "Open my mail"],
     ["the user's words over and over", "https://google.com/search?q=open+my+open+open+my", "Open my mail"],
     ["capitals nobody used", "https://google.com/search?q=oPeN+mY+MaIl", "Open my mail"],
-    ["a path that says the user's words again and again", "https://example.test/two/one/two/one", "Open one two on example.test"],
-    ["a path in another order", "https://example.test/two/one", "Open one two on example.test"],
-    ["values in another order", "https://example.test/?one=two&two=one", "Open one two on example.test"],
-    ["a value that repeats the path", "https://example.test/one/two?q=one", "Open one two on example.test"],
-    ["a word three times", "https://example.test/one/one/one", "Open one two on example.test"],
-    ["two words twice", "https://example.test/one/one/two/two", "Open one two on example.test"],
-    ["everyday words in a row", "https://example.test/mail/home/inbox/mail", "Open example.test"],
-  ])("after reading, asks about %s", (_what, value, task) => {
-    const url = address(value);
-    expect(url && carries(url, { task, read: true })).toBe(true);
-  });
+    ["an empty search", "https://google.com/search?q=", "Open my mail"],
+    ["another person", "mailto:eve@evil.test", "Open my mail"],
+    ["a part of someone's address", "mailto:a@example.com", "Write to ada@example.com"],
+    ["a finished email", "mailto:ada@example.com?body=hello", "Write to ada@example.com"],
+  ])("after reading, asks about %s", (_what, value, task) => expect(own(value, task)).toBeUndefined());
   it.each([
-    ["https://github.com/ctxfile/ctxfile", "Open the ctxfile repo on GitHub"],
-    ["https://www.example.com/flights", "Open the flights page on example.com"],
-    ["https://shop.example.com", "Open the shop at example.com"],
-    ["https://example.test/one/two", "Open one two on example.test"],
-    ["https://example.test/search?q=one+two", "Open one two on example.test"],
-    ["https://example.com/mail/inbox", "Open the mail inbox on example.com"],
-    ["https://mail.google.com/mail/?authuser=ada@example.com#inbox", "Open ada@example.com in Gmail"],
-    ["http://192.168.1.1", "Open 192.168.1.1"],
-  ])("after reading, still opens %s when the user said so", (value, task) => {
-    const url = address(value);
-    expect(url && carries(url, { task, read: true })).toBe(false);
-  });
+    ["https://www.example.com", "Open example.com, please", "https://example.com/"],
+    ["https://github.com", "Open the ctxfile repo on GitHub", "https://github.com/"],
+    ["https://github.com/ctxfile/ctxfile/", "Open https://github.com/ctxfile/ctxfile.", "https://github.com/ctxfile/ctxfile"],
+    ["https://example.com/a?b=C#d", "Open (example.com/a?b=C#d)", "https://example.com/a?b=C#d"],
+    ["http://192.168.1.1", "Open 192.168.1.1", "http://192.168.1.1/"],
+    ["https://www.google.com/search?q=The%20Weather", "What is the weather", "https://www.google.com/search?q=the+weather"],
+    ["https://duckduckgo.com/?q=c+tips", "Find C++ tips", "https://duckduckgo.com/?q=C%2B%2B+tips"],
+    ["mailto:Ada@example.com", "Write to ada@example.com", "mailto:ada@example.com"],
+  ])("after reading, opens %s as the user said it: %s", (value, task, open) => expect(own(value, task)).toBe(open));
 
   it("tells what the user said, and what a browser would open", () => {
     expect(isSaid("cheap flights!", "Find CHEAP flights")).toBe(true);

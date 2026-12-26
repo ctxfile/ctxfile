@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { clean } from "../protection.js";
 import type { Direction, Driver, Element, Key, View, Window } from "./driver.js";
-import { address, carries, isSaid, isTrick, typedAddress } from "./addresses.js";
+import { address, asSaid, carries, isSaid, isSearch, isTrick, search, theirs, typedAddress } from "./addresses.js";
 import { opensFreely, reachOf, type Reach } from "./apps.js";
 import { heldBy, isAddressBar, isChoice, isField, isLookup, isMenu, isSecretField, meaning, weight, written } from "./rules.js";
 
@@ -37,6 +37,8 @@ const kindred = ({ role, label }: Element) => role + "\0" + label;
 const known = (element: Element) => element.index + "\0" + kindred(element);
 const LONGEST = 30_000;
 const FIELDS = 5;
+/** How many of the user's own addresses open without a question after something was read. */
+const ADDRESSES = 3;
 type Place = Window & { bundle: string; reach: Reach };
 /** One element of a window, as both were when it was last read. */
 interface Spot {
@@ -95,6 +97,11 @@ export class Desk {
   /** Whether it has read anything that may have come from anyone, on screen or before. */
   private hasRead: boolean;
 
+  /** Addresses that open again without a question: the user said yes to them, or they opened without one. */
+  private readonly settled = new Set<string>();
+  /** Those of the user's own addresses that opened without a question after something was read. */
+  private readonly unasked: URL[] = [];
+
   constructor(private readonly options: DeskOptions) {
     this.hasRead = !!options.informed;
   }
@@ -128,6 +135,22 @@ export class Desk {
     if (this.closed) throw new Refused("The user stopped this.");
   }
 
+  /**
+   * The address to open without a question, if there is one. Once something was read it is the user's own,
+   * and only a few of them open like that: which ones an agent picks could say something too.
+   */
+  private free(url: URL): URL | undefined {
+    if (this.settled.has(url.href)) return url;
+    if (!this.hasRead) return carries(url, this.options.task) ? undefined : url;
+    const own = theirs(url, this.options.task);
+    if (!own || this.settled.has(own.href)) return own;
+    return this.unasked.length < ADDRESSES && !(isSearch(own) && this.unasked.some(isSearch)) ? own : undefined;
+  }
+  private settleOn(url: URL, asked: boolean) {
+    if (!asked && this.hasRead && !this.settled.has(url.href)) this.unasked.push(url);
+    this.settled.add(url.href);
+  }
+
   async open({ app, website }: { app?: string; website?: string }): Promise<string> {
     if (this.closed) throw new Refused("The user stopped this.");
     const launch = this.options.launch ?? open;
@@ -138,11 +161,14 @@ export class Desk {
     const place = url ? (url.protocol === "mailto:" ? "a new email" : url.hostname.replace(/^www\./, "")) : "";
     const { task } = this.options;
     const stranger = app && !opensFreely(app, task) ? quote(app) : "";
-    if (url && carries(url, { task, read: this.hasRead })) await this.ask("open " + whole(url.href) + (stranger && " in " + stranger));
+    const own = url && this.free(url);
+    if (url && !own) await this.ask("open " + whole(url.href) + (stranger && " in " + stranger));
     else if (stranger) await this.ask("open " + stranger);
+    const target = own ?? url;
+    if (target) this.settleOn(target, !own);
     this.options.step("Opening " + (place || app));
     try {
-      await launch([...(app ? ["-a", app] : []), ...(url ? [url.href] : [])]);
+      await launch([...(app ? ["-a", app] : []), ...(target ? [target.href] : [])]);
     } catch {
       throw new Refused(app ? "There is no app called " + app + " here." : "That couldn’t be opened.");
     }
@@ -293,25 +319,37 @@ export class Desk {
     return "Pressed " + name + ". Look at the window again to see what happened.";
   }
 
+  /** What a browser opens for a text in its own address field. Anywhere else an address is only text that somebody can read. */
+  private opens({ window: { reach }, view, element }: Spot, text: string): URL | undefined {
+    if (reach === "own" || reach === "shared" || !isAddressBar(element, view.elements)) return;
+    return typedAddress(text) ?? search(text.trim());
+  }
   /**
    * What goes beyond the user's own words, if anything does: an address to open, or text.
    * A page in a browser can read text as it is typed, and so can everyone who shares a document.
    */
-  private beyond({ window: { reach }, view, element }: Pick<Spot, "window" | "view" | "element">, text: string): URL | "text" | undefined {
-    if (reach === "own") return;
-    const { task } = this.options;
-    // Anywhere else an address is only text that somebody can read.
-    const url = reach !== "shared" && isAddressBar(element, view.elements) ? typedAddress(text) : undefined;
-    if (url) return carries(url, { task, read: this.hasRead }) ? url : undefined;
-    return isSaid(text, task) ? undefined : "text";
+  private beyond(spot: Spot, text: string): URL | "text" | undefined {
+    if (spot.window.reach === "own") return;
+    const url = typedAddress(text) && this.opens(spot, text);
+    if (url) return this.free(url)?.href === url.href ? undefined : url;
+    return isSaid(text, this.options.task) ? undefined : "text";
+  }
+  /** The user's own spelling of what is typed into an address field. Pieces with marks around them stay as they are. */
+  private spelled(spot: Spot, text: string): string {
+    const url = this.opens(spot, text);
+    if (!url) return text;
+    if (!typedAddress(text)) return (/^[\p{L}\p{N}](?:.*[\p{L}\p{N}])?$/u.test(text) && asSaid(text, this.options.task)) || text;
+    const own = this.free(url);
+    return own && own.href !== url.href ? own.href : text;
   }
   /** Fields that open what is typed in them would run some of it instead. */
   private refuseTricks({ reach }: Place, text = "") {
     if (reach !== "own" && reach !== "shared" && isTrick(text)) throw new Refused("Only websites can be opened.");
   }
 
-  async type(id: number, index: number, text: string): Promise<string> {
+  async type(id: number, index: number, given: string): Promise<string> {
     let spot = await this.element(id, index);
+    const text = this.spelled(spot, given);
     const { window, element } = spot;
     if (!isField(element)) throw new Refused("That isn’t a text field.");
     if (isSecretField(element)) throw new Refused("Passwords, codes and card details are only for the user to type. Ask them to do it.");
@@ -328,6 +366,8 @@ export class Desk {
     const lines = /[\r\n]/.test(text) && "type several lines" + where + ", starting with " + whole(text);
     const what = lines || (over instanceof URL ? "open " + whole(over.href) : (over || adds) && "type " + whole(text) + where + (adds ? ", which makes " + whole(all) : ""));
     if (what) spot = await this.confirm(what, spot);
+    const url = typedAddress(text) && this.opens(spot, text);
+    if (url) this.settleOn(url, !!over);
     this.options.step("Typing in " + window.app);
     await (await this.hands()).type(spot.window, spot.view, spot.element, text);
     const others = (this.fields.get(id) ?? []).filter((field) => field !== last);
@@ -350,9 +390,13 @@ export class Desk {
     if (!isLookup(element, spot.view.elements) || !focused) return this.confirm(all, spot);
     if (window.reach === "own") return spot;
     const agreed = field && steady(field.title) === steady(window.title) ? field.agreed?.trim() : undefined;
-    const over = [value, field?.text].flatMap((text) => (text && text.trim() !== agreed ? [this.beyond(spot, text)] : [])).find(Boolean);
-    if (over instanceof URL) return this.confirm("open " + whole(over.href), spot);
-    return over || value === undefined ? this.confirm(all, spot) : spot;
+    const texts = [value, field?.text].flatMap((text) => (text?.trim() && text.trim() !== agreed ? [text] : []));
+    const over = texts.map((text) => this.beyond(spot, text)).find(Boolean);
+    const urls = texts.flatMap((text) => this.opens(spot, text) ?? []);
+    const asks = !!over || value === undefined || urls.some((url) => this.free(url)?.href !== url.href);
+    const now = asks ? await this.confirm(over instanceof URL ? "open " + whole(over.href) : all, spot) : spot;
+    for (const url of urls.slice(0, 1)) this.settleOn(url, asks);
+    return now;
   }
 
   async press(id: number, key: Key, index?: number): Promise<string> {
